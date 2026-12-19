@@ -102,7 +102,8 @@ pub struct KeyDescriptor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicKeyInfo {
     pub algorithm: KeyAlg,
-    /// Uncompressed SEC1 point (65 bytes for P-256).
+    /// Public point: uncompressed SEC1 (65 bytes) for P-256, or the x-only
+    /// coordinate (32 bytes) for secp256k1/Nostr.
     pub point: Vec<u8>,
     /// SHA-256 over the SEC1 point (display fingerprint).
     pub fingerprint_sha256: [u8; 32],
