@@ -38,6 +38,10 @@ also provides explicit digest signing for HSM-style operations.
   `config/nostr-policy.json`), the event ID is computed on the device, and
   the event is signed with BIP340 Schnorr after local approval. The host
   chooses relays and broadcasts.
+- **Host CLI** (`signer-cli`): `nostr sign`, `nostr pubkey`, `digest`, and
+  `status` against the simulator. It prints the review, approves through the
+  simulator console, signs, verifies the signature, and emits JSON. The
+  `scripts/e2e-nostr.sh` flow is independently verified in CI.
 - **Optional Satochip Nostr key** (`trusted-satochip`): the APDU layer for
   Satochip v0.14-0.2+ Nostr Schnorr (`INS 0x7C` bypass, `INS 0x7B` sign) and
   a `SignBackend` adapter over a card trait. The real secure-channel client

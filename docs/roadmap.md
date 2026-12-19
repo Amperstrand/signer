@@ -56,9 +56,11 @@ See [firmware-signing.md](firmware-signing.md).
 `trusted-nostr` now parses unsigned NIP-01 events, enforces a configurable
 policy (kinds, tags, content/tag bounds, clock skew, delegation), computes
 the event ID on the device, and signs it with BIP340 Schnorr through
-`SignBackend`. The simulator uses a software secp256k1 key; the demo verifies
-the signature with the Python `secp256k1` package. See
-[nostr.md](nostr.md).
+`SignBackend`. `signer-cli` provides `nostr sign`, `nostr pubkey`, `digest`,
+and `status` against the simulator; `scripts/e2e-nostr.sh` verifies the
+event ID, BIP340 signature, review content, and P-256 digest signature
+independently. The simulator uses a software secp256k1 key. See
+[nostr.md](nostr.md) and [cli.md](cli.md).
 
 Remaining: the Satochip secure-channel client. `trusted-satochip` now has
 the Nostr APDU layer (`INS 0x7C` P2=1 bypass, `INS 0x7B` sign) and a
