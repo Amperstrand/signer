@@ -16,13 +16,19 @@ Scenarios (all disposable, no production identities):
   7. tampered-csr      flipped byte -> proof-of-possession rejected
   8. malformed-der     garbage content -> rejected (SW 6A80)
   9. oversized         total > MAX_CONTENT (64 KiB) -> rejected
+ 10. digest-signing    explicit digest-only approval; signature verified
+ 11. result-binding    result is cleared after cleanup
+ 12. no-approve-apdu   INS 0x54 is not implemented (6D00)
+ 13. malformed-apdu    Lc longer than the buffer -> 6700
+ 14. firmware-manifest semantic manifest review + DER signature verified
+ 15. pin-lockout       three wrong PINs -> 6983
 
 Outputs into --out (default build/evidence):
   ca_root.pem, cert.pem, cert.pem.verify.txt, cert.pem.text.txt,
   review.png, approved.png, completed.png, rejected.png, cancelled.png,
   results.json (machine-readable), trusted-audit.jsonl
 """
-import argparse, json, os, socket, struct, subprocess, sys, time
+import argparse, hashlib, json, os, socket, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -289,7 +295,6 @@ def main():
     # The host computes a digest; the terminal sees only the digest and the
     # trusted UI labels it "DIGEST ONLY". The signature is over the digest.
     message = b"firmware-release-test"
-    import hashlib
     digest = hashlib.sha256(message).digest()
     _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
     _, sw = card.xch(apdu(0x80, INS_VERIFY, data=PIN.encode().ljust(8, b"\xFF")))
@@ -377,7 +382,7 @@ def main():
         from cryptography.exceptions import InvalidSignature
         ca_pub = x509.load_pem_x509_certificate(open(ca_pem, "rb").read()).public_key()
         try:
-            ca_pub.verify(fw_sig, __import__("hashlib").sha256(manifest).digest(),
+            ca_pub.verify(fw_sig, hashlib.sha256(manifest).digest(),
                           ec.ECDSA(Prehashed(hashes.SHA256())))
             results["firmware_manifest_signature_valid"] = True
         except InvalidSignature:
