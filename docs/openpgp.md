@@ -7,8 +7,11 @@ a mode of the CA parser.
 
 ## Minimum viable shape
 
-- Start with Ed25519/Curve25519 or RSA-2048; do not implement every OpenPGP
-  algorithm.
+- Start with one algorithm and do not implement every OpenPGP algorithm.
+  The only locally tested OpenPGP applet is SmartPGP built `rsa_up_to_4096`
+  on a J3R180, so RSA-2048 is the lowest-risk first target for a card-backed
+  path; Ed25519/Curve25519 is a cleaner software target but has no local
+  card oracle yet.
 - Parse only the signature packet and the key fingerprint; reject anything
   outside the profile.
 - Display key fingerprint, signer user ID, document hash, signature type,

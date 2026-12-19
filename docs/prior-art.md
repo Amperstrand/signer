@@ -177,3 +177,31 @@ runtime. Survey of open-source applets:
 - specte-rs (MIT-declared, no LICENSE file shipped — see `history/BLOCKERS.md` B5): pattern
   reuse only; no source copied except where individually attributed.
 - Pico HSM (AGPL-3.0), Satochip (AGPL-3.0): no code reused; protocol/idea only.
+
+
+## 9. Local prior art (2026-12-19 survey)
+
+- Nostr host/client oracles: `/storage/src/cdk/crates/cdk-nostr`
+  (nostr-sdk), `/storage/src/seedling-m1/internal/nip46` (Go NIP-46 client),
+  `/storage/src/tollgate-rust-parity/.../nostr_event.rs` (minimal NIP-01 +
+  Schnorr), `/storage/src/tollgate-lab/.../nostr_events.py` and
+  `/storage/src/prta-rust-v2/lib/nostr.py` (Python event-ID/Schnorr oracles).
+- Satochip clients: `/home/ubuntu/specte-virt/specte-rs` branch
+  `pr-gate-474` (`rust/satochip`, MIT) and
+  `/storage/src/specter-javacard/tests/host/satochip-client` (MIT, protocol
+  spec + golden vectors; authentikey check missing). Neither has Schnorr.
+- Applet source for semantics (AGPL-3.0, read-only):
+  `/storage/src/satochip-applet-farm`, `/storage/src/cardbench-satochip`.
+- JavaCard/secure-channel and virtual-card harnesses:
+  `/storage/src/specter-javacard` (MIT) and
+  `/storage/src/ccid-firmware-rs/tests/hardware/host/vjavacard`.
+- Bootloader/key storage: `/storage/src/specter-diy/bootloader`,
+  `/storage/src/ccid-firmware-rs/docs/SECURITY_AND_BOOTLOADER.md`,
+  `/storage/src/microfips/docs/adr/0002-flash-key-storage.md`.
+- HIL/e2e patterns: `/storage/src/ccid-firmware-rs/tests/hardware/labgrid`,
+  `/storage/src/embassy-stm32f469i-disco/tests/on_target.rs`,
+  `/storage/src/microfips/crates/microfips-core/tests/golden_vectors*`,
+  `/storage/src/fips-lab/fips_lab` (board safety/preflight), and
+  `/storage/src/seedling-m1/scripts/sb-e2e.sh` (negative-path peer).
+- No Rust OpenPGP code exists locally; the only OpenPGP artifacts are
+  ccid-firmware-rs soak/lifecycle harnesses and SmartPGP setup scripts.

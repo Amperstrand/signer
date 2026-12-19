@@ -77,6 +77,7 @@ crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)
 scripts/trusted/          end-to-end demo and evidence generator
 scripts/e2e-nostr.sh     CLI e2e: Nostr + digest, independently verified
 docs/                     architecture, threat model, APDU contract, CLI, roadmap
+docs/research/            prior-art and library survey (Nostr/PGP/HSM)
 docs/history/             the original prototype reports, kept verbatim
 provenance/patches/       the three original ccid-firmware-rs patches
 firmware/                 STM32F469 blink-only bring-up binary + notes

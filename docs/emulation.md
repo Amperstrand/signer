@@ -16,11 +16,13 @@ the physical device. **A pass at one tier is not a pass at the next.**
 
 ## What exists for tier C/D
 
-- `ccid-firmware-rs` has a Renode lane:
-  `tests/hardware/renode/run_f469_usbip.py`, `f469-usbip.resc.tmpl`,
-  `stm32f469-ccid.repl.tmpl`, and `test_f469_renode_usbip.py`. It builds the
-  firmware for `thumbv7em-none-eabihf`, boots Renode with a USB/IP socket,
-  and speaks CCID over it.
+- Upstream `ccid-firmware-rs` (at or after the signer's base `f42d94e`) has a
+  Renode lane: `tests/hardware/renode/run_f469_usbip.py`,
+  `f469-usbip.resc.tmpl`, `stm32f469-ccid.repl.tmpl`, and
+  `test_f469_renode_usbip.py`. The local clone in this workspace
+  (`deef391`, 2026-11-02) predates that, so fetch the upstream ref before
+  reusing it. It builds the firmware for `thumbv7em-none-eabihf`, boots
+  Renode with a USB/IP socket, and speaks CCID over it.
 - `specte-rs` uses a host loopback (the real device application with a card
   image and a console) before the board; its gate records which tier each
   story reached.

@@ -14,8 +14,8 @@ immediately.
 | `stm32-ccid` | STM32F469 CCID stamp, Cherry ST-2xxx profile | `stm32f469-ccid/USBDevice`, `stm32f469-stlink/SerialPort` | **free** |
 | `f469-specter-film` | STM32F469I-DISCO specter film rig | `f469-specter-vcp` serial, `s20-camera` | **held by `ubuntu@ai-legion-small` since 2026-12-16**, owner-assigned to the boltcard bench (phone screen/camera) |
 | `stm32-f746` | STM32F746-DISCO | serial + USB | free |
-| `vcard-satochip` | virtual Satochip in jCardSim behind the specte-rs bridge | network service | free at last query; may be leased by CI, check first |
-| `vcard-javacard` | virtual JavaCard | network service | available |
+| `vcard-satochip` | virtual Satochip in jCardSim behind the vjavacard bridge (`ccid-firmware-rs/tests/hardware/host/vjavacard`) | network service | free at last query; may be leased by CI, check first |
+| `vcard-javacard` | virtual JavaCard behind the same vjavacard bridge | network service | available |
 
 The F469 is therefore available, but the seat with the display/camera is
 currently reserved. `stm32-ccid` is the better seat for flashing and CCID

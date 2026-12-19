@@ -59,11 +59,12 @@ on-card; signatures are not byte-reproducible, so verify rather than compare.
 
 ## `specte-rs` client changes
 
-Add to `rust/satochip/src/protocol.rs`:
+Add to `rust/satochip/src/protocol.rs` (use the applet's name,
+`INS_TAPROOT_TWEAK_PRIVKEY`):
 
 ```rust
-pub const TAPROOT_TWEAK_PRIVATE_KEY: u8 = 0x7C;
-pub const SIGN_SCHNORR_HASH: u8 = 0x7B;
+pub const INS_TAPROOT_TWEAK_PRIVKEY: u8 = 0x7C;
+pub const INS_SIGN_SCHNORR_HASH: u8 = 0x7B;
 pub const TAPROOT_BYPASS_TWEAK: u8 = 0x01;
 ```
 
@@ -123,14 +124,45 @@ Use a dedicated BIP32 path for Nostr (for example a NIP-06-style account
 path) so the Nostr key is not the CA key. Pin the card authentikey at first
 use and refuse a swapped card before sending the PIN.
 
+### Version hazards
+
+- **Before v0.16-0.1, `SignSchnorrHash` destroys the staged key.** A second
+  signature then uses the previous nonce as the private key, putting the key
+  one discrete log away from exposure. Either re-stage before every signature
+  (the sketch above does) or refuse Schnorr below v0.16-0.1. Do not treat
+  v0.14-0.2 as a repeated-signature target without this rule.
+- **v0.16 transient keys are cleared on deselect/reset.** Derive, stage, and
+  sign in one card session.
+- Status words to map: `0x9C06` PIN not validated, `0x9C4A` feature disabled,
+  `0x9C13` nothing staged, `0x9C43` tweak error, `0x9C4C` invalid nonce.
+- The applet names the instruction `INS_TAPROOT_TWEAK_PRIVKEY`; keep that
+  name in the Rust constant to avoid drift.
+
+### Local client sources
+
+- `specte-rs` Satochip client is on local branch `pr-gate-474` at
+  `/home/ubuntu/specte-virt/specte-rs` (`rust/satochip`), not on `main`.
+  It has the secure channel, PIN, BIP32, authentikey pinning, and recovery,
+  but no Schnorr constants/methods.
+- A second MIT client exists at
+  `/storage/src/specter-javacard/tests/host/satochip-client`, with a
+  machine-readable protocol spec and golden vectors. It does not verify the
+  authentikey signature in `channel.rs::init_response`, so do not use it as
+  the sole trust base without adding that check.
+- Applet source for semantics (AGPL-3.0, read-only):
+  `/storage/src/satochip-applet-farm` and
+  `/storage/src/cardbench-satochip/SatochipApplet`.
+
 ## Test plan
 
 1. **Mock card** (done in `trusted-satochip`): APDU shapes, response parsing,
    backend routing, signature verification.
 2. **Virtual Satochip**: `vcard-satochip` place (jCardSim behind the
-   specte-rs bridge), applet v0.14-0.2 and v0.16-0.1. Run the Nostr flow
-   through `trusted-sim` with a `SatochipNostrBackend` replacing the
-   software key. Verify the event ID and BIP340 signature on the host.
+   vjavacard bridge in `ccid-firmware-rs/tests/hardware/host/vjavacard`),
+   applet v0.14-0.2 and v0.16-0.1. Run the Nostr flow through `trusted-sim`
+   with a `SatochipNostrBackend` replacing the software key. Verify the event
+   ID and BIP340 signature on the host. On v0.14-0.2, re-stage before every
+   signature; prefer v0.16-0.1+ for repeated signing.
 3. **Real card**: lease the reader place, personalize a test card, repeat the
    same flow. Record the applet version and card authentikey fingerprint.
 4. **Negative paths**: feature disabled, 2FA enabled, wrong PIN, swapped
@@ -145,7 +177,11 @@ use and refuse a swapped card before sending the PIN.
 - Satochip applet source `SignSchnorrHash` / `TaprootTweakPrivateKey`:
   <https://github.com/Toporin/SatochipApplet>
 - `specte-rs` Satochip client:
-  <https://github.com/Amperstrand/specte-rs> (`rust/satochip`)
+  <https://github.com/Amperstrand/specte-rs> (`rust/satochip`, local branch
+  `pr-gate-474`)
+- `specter-javacard` Satochip client:
+  `/storage/src/specter-javacard/tests/host/satochip-client` (MIT, with
+  protocol spec and golden vectors)
 
 ## Labgrid
 

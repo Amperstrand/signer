@@ -106,9 +106,13 @@ The relevant applet commands are:
   key (or of `get_extended_key(path, for_signing=true)`), not an ECDSA
   compressed point.
 
-`specte-rs` already has a Satochip client (`rust/satochip`) with secure
-channel, PIN, BIP32, and ECDSA `sign_hash`, but it does not expose the
-Schnorr commands. The intended integration is:
+`specte-rs` already has a Satochip client (`rust/satochip`, local branch
+`pr-gate-474` at `/home/ubuntu/specte-virt/specte-rs`) with secure channel,
+PIN, BIP32, authentikey pinning, and ECDSA `sign_hash`, but it does not
+expose the Schnorr commands. A second MIT client exists at
+`/storage/src/specter-javacard/tests/host/satochip-client`; it does not
+verify the authentikey signature, so use it only with that check added. The
+intended integration is:
 
 1. Add `sign_schnorr_hash` and `taproot_bypass` to that client (or a trimmed
    Nostr-only client), reusing its channel and PIN logic.
@@ -116,7 +120,10 @@ Schnorr commands. The intended integration is:
    `public_key` returns the x-only key, `sign_schnorr` stages the path and
    signs the event ID, and `auth_state`/`verify_pin` delegate to the card.
 3. Use a dedicated BIP32 path (for example a NIP-06-style account path) so the
-   Nostr key is not the CA key.
+   Nostr key is not the CA key. On applet versions before v0.16-0.1,
+   `SignSchnorrHash` destroys the staged key; re-stage before every signature
+   or refuse Schnorr below v0.16. On v0.16 the derived/staged keys are
+   transient, so derive, stage, and sign in one session.
 
 The applet's feature policy must allow `nostr` (and `schnorr`); a card with
 2FA enabled is out of scope for this prototype. The card's authentikey should
