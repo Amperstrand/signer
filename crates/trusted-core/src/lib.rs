@@ -229,20 +229,25 @@ impl Terminal {
         match result {
             Ok(mut rev) => {
                 // Prepend the key field (display): backend is the authority
-                // for key identity; the application cannot fake it.
-                let key_field = self
-                    .backend
-                    .public_key(key_id)
-                    .map(|pk| {
-                        Field::new(
-                            "Signing key",
-                            &alloc::format!(
-                                "id {key_id} · sha256 {}…",
-                                crate::app::hex_lower(&pk.fingerprint_sha256[..8])
-                            ),
-                        )
-                    })
-                    .unwrap_or_else(|_| Field::new("Signing key", "unknown"));
+                // for key identity; the application cannot fake it. If the
+                // backend cannot produce the public key, fail closed rather
+                // than showing "unknown" and letting the user approve.
+                let key_field = match self.backend.public_key(key_id) {
+                    Ok(pk) => Field::new(
+                        "Signing key",
+                        &alloc::format!(
+                            "id {key_id} · sha256 {}…",
+                            crate::app::hex_lower(&pk.fingerprint_sha256[..8])
+                        ),
+                    ),
+                    Err(_) => {
+                        if let Some(s) = self.session.as_mut() {
+                            s.state = SessionState::Failed("public-key-unavailable");
+                        }
+                        self.audit(OpKind::Fail, Some("public-key-unavailable"), Some("failed"));
+                        return Err(TerminalError::Backend("public key unavailable"));
+                    }
+                };
                 rev.view.fields.insert(0, key_field);
                 let s = self.session.as_mut().ok_or(TerminalError::NoSession)?;
                 s.state = SessionState::Reviewing;
@@ -441,10 +446,16 @@ impl Terminal {
         };
         // Defense in depth: the terminal verifies its own signature before
         // completing the operation.
-        let ok = self
-            .backend
-            .verify(key_id, &digest, &sig)
-            .map_err(|_| TerminalError::Backend("verify failed"))?;
+        let ok = match self.backend.verify(key_id, &digest, &sig) {
+            Ok(ok) => ok,
+            Err(_) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.state = SessionState::Failed("self-verify-error");
+                }
+                self.audit(OpKind::Fail, Some("self-verify-error"), Some("failed"));
+                return Err(TerminalError::Backend("self-verify-error"));
+            }
+        };
         if !ok {
             if let Some(s) = self.session.as_mut() {
                 s.state = SessionState::Failed("self-verify-failed");
@@ -485,7 +496,16 @@ impl Terminal {
             .iter()
             .find(|a| a.app_id() == s.app)
             .ok_or(TerminalError::Internal("app vanished"))?;
-        let out = app.finalize(&review, &sig)?;
+        let out = match app.finalize(&review, &sig) {
+            Ok(out) => out,
+            Err(e) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.state = SessionState::Failed("finalize-error");
+                }
+                self.audit(OpKind::Fail, Some("finalize-error"), Some("failed"));
+                return Err(e);
+            }
+        };
         let s = self
             .session
             .as_mut()

@@ -133,36 +133,65 @@ fn walk_children<'a>(content: &'a [u8]) -> Result<Vec<Tlv<'a>>, TerminalError> {
 }
 
 fn oid_to_string(content: &[u8]) -> Option<String> {
-    // Decode the DER OID body to dotted notation (bounded, subset sufficient
-    // for the profile's OIDs: two base-128 arcs then subidentifiers).
+    // Decode the DER OID body to dotted notation. The first subidentifier
+    // is base-128 and may be multi-byte (e.g. 2.999); later arcs are decoded
+    // the same way. Non-minimal or truncated subidentifiers are rejected.
     if content.is_empty() {
         return None;
     }
+    let mut i = 0usize;
+    let mut first: u64 = 0;
+    let mut count = 0usize;
+    loop {
+        let b = *content.get(i)?;
+        i += 1;
+        count += 1;
+        if count > 10 || (count == 1 && b == 0x80) {
+            return None;
+        }
+        first = first.checked_mul(128)?.checked_add((b & 0x7F) as u64)?;
+        if b & 0x80 == 0 {
+            break;
+        }
+        if i >= content.len() {
+            return None;
+        }
+    }
     let mut arcs = Vec::new();
-    let first = content[0] as u64;
-    arcs.push(if first < 40 {
-        0
+    if first < 40 {
+        arcs.push(0u64);
+        arcs.push(first);
     } else if first < 80 {
-        1
+        arcs.push(1u64);
+        arcs.push(first - 40);
     } else {
-        2
-    });
-    arcs.push(if first < 80 { first % 40 } else { first - 80 });
+        arcs.push(2u64);
+        arcs.push(first - 80);
+    }
     let mut cur: u64 = 0;
-    let mut started = false;
-    for &b in &content[1..] {
-        cur = (cur << 7) | (b & 0x7F) as u64;
+    let mut count = 0usize;
+    let mut pending = false;
+    for &b in &content[i..] {
+        if !pending {
+            if b == 0x80 {
+                return None;
+            }
+            pending = true;
+            count = 0;
+        }
+        count += 1;
+        if count > 10 {
+            return None;
+        }
+        cur = cur.checked_mul(128)?.checked_add((b & 0x7F) as u64)?;
         if b & 0x80 == 0 {
             arcs.push(cur);
             cur = 0;
-            started = true;
-        } else {
-            started = true;
+            pending = false;
         }
     }
-    let _ = started;
-    if !content[1..].is_empty() && cur != 0 {
-        return None; // truncated subidentifier
+    if pending {
+        return None;
     }
     Some(
         arcs.iter()
@@ -849,14 +878,18 @@ fn parse_ku(bytes: &[u8]) -> Result<u8, TerminalError> {
     if unused > 7 || bs.content.len() != 2 {
         return Err(TerminalError::Unsupported("keyUsage wider than one octet"));
     }
-    // DER named bit lists remove trailing zero bits; a non-zero trailing
-    // bit means the encoding is not canonical.
-    if unused > 0 && bs.content[1] & ((1u16 << unused) - 1) as u8 != 0 {
+    let data = bs.content[1];
+    if data == 0 {
+        return Err(TerminalError::MalformedContent("keyUsage BIT STRING empty"));
+    }
+    // DER named bit lists remove trailing zero bits. The unused-bit count
+    // must be exactly the number of trailing zero bits in the data byte.
+    if unused != data.trailing_zeros() as u8 {
         return Err(TerminalError::MalformedContent(
             "keyUsage BIT STRING not canonical",
         ));
     }
-    Ok(bs.content[1])
+    Ok(data)
 }
 
 // ------------------------------------------------------------- application
@@ -1165,7 +1198,9 @@ mod tests {
         // 03 02 07 80 = BIT STRING, 7 unused bits, digitalSignature.
         assert_eq!(parse_ku(&[0x03, 0x02, 0x07, 0x80]).unwrap(), 0x80);
         assert_eq!(parse_ku(&[0x03, 0x02, 0x05, 0xA0]).unwrap(), 0xA0);
-        assert!(parse_ku(&[0x03, 0x02, 0x05, 0xA1]).is_err()); // trailing bit set
+        assert!(parse_ku(&[0x03, 0x02, 0x05, 0x80]).is_err()); // unused bits not canonical
+        assert!(parse_ku(&[0x03, 0x02, 0x07, 0x81]).is_err()); // trailing bit set
+        assert!(parse_ku(&[0x03, 0x02, 0x05, 0xA1]).is_err()); // unused bits not canonical
         assert!(parse_ku(&[0x03, 0x03, 0x00, 0x80, 0x00]).is_err()); // wider than one octet
         assert!(parse_ku(&[0x04, 0x02, 0x07, 0x80]).is_err()); // not a BIT STRING
     }
@@ -1286,5 +1321,13 @@ mod tests {
                 s
             );
         }
+        // The first subidentifier can be multi-byte (2.999).
+        assert_eq!(
+            oid_to_string(&encode_oid("2.999")).as_deref(),
+            Some("2.999")
+        );
+        // Non-minimal base-128 and truncated subidentifiers are rejected.
+        assert!(oid_to_string(&[0x80]).is_none());
+        assert!(oid_to_string(&[0x2A, 0x80]).is_none());
     }
 }

@@ -40,6 +40,8 @@ struct TestBackend {
     tries_left: u8,
     signed: Vec<[u8; 32]>,
     fail_sign: bool,
+    fail_public_key: bool,
+    fail_verify: bool,
 }
 
 impl TestBackend {
@@ -49,6 +51,8 @@ impl TestBackend {
             tries_left: 3,
             signed: Vec::new(),
             fail_sign: false,
+            fail_public_key: false,
+            fail_verify: false,
         }
     }
 }
@@ -67,6 +71,9 @@ impl SignBackend for TestBackend {
     fn public_key(&self, key_id: u8) -> Result<PublicKeyInfo, BackendError> {
         if key_id != 1 {
             return Err(BackendError::UnknownKey(key_id));
+        }
+        if self.fail_public_key {
+            return Err(BackendError::OperationFailed("public key unavailable"));
         }
         Ok(PublicKeyInfo {
             algorithm: KeyAlg::EcP256,
@@ -131,6 +138,9 @@ impl SignBackend for TestBackend {
     }
 
     fn verify(&self, _key_id: u8, digest: &[u8], sig: &[u8]) -> Result<bool, BackendError> {
+        if self.fail_verify {
+            return Err(BackendError::OperationFailed("verify unavailable"));
+        }
         Ok(sig.len() == 64 && sig.iter().all(|&b| b == digest[0]))
     }
 
@@ -245,6 +255,43 @@ fn timeout_wipes_session_and_deauthenticates() {
     assert!(matches!(t.review(), Err(TerminalError::Timeout)));
     assert_eq!(t.active_session(), None);
     assert!(matches!(t.verify_pin(b"123456"), Ok(()))); // a fresh PIN is allowed
+}
+
+#[test]
+fn review_fails_closed_when_public_key_is_unavailable() {
+    let (mut t, _clock) = terminal_with(TestBackend {
+        fail_public_key: true,
+        ..TestBackend::new()
+    });
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    assert!(matches!(t.review(), Err(TerminalError::Backend(_))));
+    assert_eq!(
+        t.session_state(),
+        Some(SessionState::Failed("public-key-unavailable"))
+    );
+}
+
+#[test]
+fn sign_fails_closed_when_self_verify_errors() {
+    let (mut t, _clock) = terminal_with(TestBackend {
+        fail_verify: true,
+        ..TestBackend::new()
+    });
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.approve().unwrap();
+    assert!(matches!(
+        t.sign_and_result(),
+        Err(TerminalError::Backend(_))
+    ));
+    assert_eq!(
+        t.session_state(),
+        Some(SessionState::Failed("self-verify-error"))
+    );
 }
 
 #[test]
