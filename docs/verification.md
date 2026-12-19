@@ -37,9 +37,9 @@ This runs, in order:
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
 | `trusted-ui` | 1 | paging and action selection |
-| `trusted-sim` integration | 4 | CA flow, digest flow, firmware-manifest flow, status JSON, no APPROVE APDU, malformed Lc, result session binding |
+| `trusted-sim` integration | 5 | CA flow, digest flow, firmware-manifest flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
 
-Total: 46 Rust tests (plus doc tests with zero cases).
+Total: 47 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 

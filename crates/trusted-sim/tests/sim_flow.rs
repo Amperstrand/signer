@@ -183,6 +183,18 @@ fn ca_flow_issues_certificate_and_rejects_early_commit() {
 }
 
 #[test]
+fn wrong_pin_reports_remaining_tries_then_locks() {
+    let mut h = Harness::new("pin");
+    assert_eq!(h.select().unwrap(), vec![0x90, 0x00]);
+    let wrong = [
+        0x80u8, 0x20, 0x00, 0x00, 0x08, b'0', b'0', b'0', b'0', b'0', b'0', 0xFF, 0xFF,
+    ];
+    assert_eq!(apdu(&mut h.sim, &wrong).unwrap_err(), 0x63C2);
+    assert_eq!(apdu(&mut h.sim, &wrong).unwrap_err(), 0x63C1);
+    assert_eq!(apdu(&mut h.sim, &wrong).unwrap_err(), 0x6983);
+}
+
+#[test]
 fn status_json_is_valid_and_actions_never_approve_from_host() {
     let mut h = Harness::new("protocol");
     let status = h.console(r#"{"cmd":"status"}"#);

@@ -338,7 +338,7 @@ pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
                 Err(e) => {
                     sim.last_error = Some(e.clone());
                     Err(match e {
-                        TerminalError::PinWrong { .. } => 0x63C2,
+                        TerminalError::PinWrong { tries_left } => 0x63C0 | tries_left as u16,
                         TerminalError::PinLocked => 0x6983,
                         _ => 0x6982,
                     })
@@ -402,9 +402,16 @@ pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
             for f in fields.iter().skip(page * per).take(per) {
                 out.push(f.name.len() as u8);
                 out.extend_from_slice(f.name.as_bytes());
-                let vlen = f.value.len().min(200);
-                out.push(vlen as u8);
-                out.extend_from_slice(&f.value.as_bytes()[..vlen]);
+                let mut vlen = f.value.len().min(200);
+                while vlen > 0 && !f.value.is_char_boundary(vlen) {
+                    vlen -= 1;
+                }
+                let mut value = f.value[..vlen].to_string();
+                if vlen < f.value.len() {
+                    value.push('…');
+                }
+                out.push(value.len() as u8);
+                out.extend_from_slice(value.as_bytes());
             }
             // Sync the trusted UI to the page the host asked for.
             sim.ui = Screen::review(
