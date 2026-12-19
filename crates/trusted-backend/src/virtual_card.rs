@@ -126,7 +126,10 @@ impl SignBackend for VirtualCardBackend {
         })
     }
 
-    fn auth_state(&self, _key_id: u8) -> Result<AuthState, BackendError> {
+    fn auth_state(&self, key_id: u8) -> Result<AuthState, BackendError> {
+        if self.card.keys.iter().all(|k| k.key_id != key_id) {
+            return Err(BackendError::UnknownKey(key_id));
+        }
         if self.card.pin_verified {
             Ok(AuthState::Verified)
         } else if self.card.pin_tries_left == 0 {
@@ -136,7 +139,10 @@ impl SignBackend for VirtualCardBackend {
         }
     }
 
-    fn verify_pin(&mut self, _key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+    fn verify_pin(&mut self, key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+        if self.card.keys.iter().all(|k| k.key_id != key_id) {
+            return Err(BackendError::UnknownKey(key_id));
+        }
         if self.card.selected.is_none() {
             return Err(BackendError::AuthRequired); // card not selected
         }

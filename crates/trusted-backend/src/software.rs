@@ -120,7 +120,10 @@ impl SignBackend for SoftwareBackend {
         }
     }
 
-    fn verify_pin(&mut self, _key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+    fn verify_pin(&mut self, key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+        if self.keys.iter().all(|k| k.key_id != key_id) {
+            return Err(BackendError::UnknownKey(key_id));
+        }
         if self.pin_tries_left == 0 {
             return Err(BackendError::PinLocked);
         }
@@ -249,6 +252,16 @@ mod tests {
         assert!(matches!(
             be.verify_pin(1, b"123456"),
             Err(BackendError::PinLocked)
+        ));
+    }
+
+    #[test]
+    fn unknown_key_is_rejected_before_pin_state() {
+        let mut be = SoftwareBackend::import_key(1, "k", &test_scalar(0x55)).unwrap();
+        assert!(matches!(be.auth_state(9), Err(BackendError::UnknownKey(9))));
+        assert!(matches!(
+            be.verify_pin(9, b"123456"),
+            Err(BackendError::UnknownKey(9))
         ));
     }
 

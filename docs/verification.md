@@ -34,13 +34,13 @@ This runs, in order:
 |---|---:|---|
 | `trusted-core` unit | 7 | approval-binding sensitivity, session wipe, clock provenance, stable error codes, DER signature conversion |
 | `trusted-core` integration | 8 | PIN before session, no sign before approval, reject/cancel terminal, cleanup deauth, timeout, backend failure leaves no result, public-key failure fails closed, self-verify error fails closed |
-| `trusted-backend` | 9 | sign/verify roundtrip, PIN enforcement and lockout, software vs generated origin, virtual-card session semantics, mock failure injection |
+| `trusted-backend` | 10 | sign/verify roundtrip, PIN enforcement and lockout, unknown key rejection, software vs generated origin, virtual-card session semantics, mock failure injection |
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
 | `trusted-ui` | 1 | paging and action selection |
 | `trusted-sim` integration | 5 | CA flow, digest flow, firmware-manifest flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
 
-Total: 47 Rust tests (plus doc tests with zero cases).
+Total: 48 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 

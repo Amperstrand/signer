@@ -102,7 +102,10 @@ impl SignBackend for MockBackend {
         })
     }
 
-    fn auth_state(&self, _key_id: u8) -> Result<AuthState, BackendError> {
+    fn auth_state(&self, key_id: u8) -> Result<AuthState, BackendError> {
+        if self.keys.iter().all(|k| k.key_id != key_id) {
+            return Err(BackendError::UnknownKey(key_id));
+        }
         if self.pin_verified {
             Ok(AuthState::Verified)
         } else {
@@ -110,7 +113,10 @@ impl SignBackend for MockBackend {
         }
     }
 
-    fn verify_pin(&mut self, _key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+    fn verify_pin(&mut self, key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+        if self.keys.iter().all(|k| k.key_id != key_id) {
+            return Err(BackendError::UnknownKey(key_id));
+        }
         if pin == self.pin.as_slice() {
             self.pin_verified = true;
             Ok(())
