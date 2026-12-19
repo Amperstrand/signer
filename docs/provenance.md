@@ -95,3 +95,17 @@ found three blocking implementation bugs and several protocol issues.
 | APDU framing bug isolated | Fixed; result is session-bound |
 | `TT_SIGN_DIGEST` exists | Not implemented; digest flow uses `TT_BEGIN` with `P1=02`, `P2=02` |
 | `TT_APPROVE` in sketch | Not implemented by design; no host-callable approval |
+
+## Post-review additions
+
+After the review fixes, the tree gained two scoped additions:
+
+- `trusted-firmware`: a host-testable firmware-release manifest application
+  (`AppId 0x16`) with a semantic review and DER signature output. This is a
+  new application, not part of the original prototype.
+- `firmware/stm32f469`: a blink-only board bring-up binary that links for
+  `thumbv7em-none-eabihf`. It has not been run on hardware and is not a
+  signer firmware.
+
+Both are covered by the host test gate and CI; neither changes the security
+claims in this document.
