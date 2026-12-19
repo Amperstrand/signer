@@ -107,8 +107,8 @@ directory is ignored by git because it contains a private key.
 - **Result binding**: after `cleanup`, `TT_RESULT_LEN` returns `6985`.
 - **CLI end-to-end**: `./scripts/e2e-nostr.sh` runs `signer-cli nostr sign`
   and `signer-cli digest`, then independently verifies the NIP-01 event ID,
-  BIP340 signature, review content, NIP-19 `npub`/`note`, and P-256 digest
-  signature.
+  BIP340 signature, review content, NIP-19 `npub`/`note`, the key list, and
+  P-256 digest signature.
 - **Nostr signature**: the demo computes the NIP-01 event ID with Python
   `hashlib` and verifies the 64-byte BIP340 signature with the `secp256k1`
   package; `results.json` reports `nostr_signature_valid: true`.

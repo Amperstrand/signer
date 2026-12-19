@@ -22,6 +22,7 @@ with open(sys.argv[1], "w") as f:
     json.dump(event, f)
 PY
 
+target/debug/signer-cli keys --json > "$tmp/keys.json"
 target/debug/signer-cli nostr sign \
   --event "$tmp/event.json" --set-pubkey --json > "$tmp/signed.json"
 
@@ -29,7 +30,7 @@ target/debug/signer-cli digest \
   --hash 0000000000000000000000000000000000000000000000000000000000000001 \
   --json > "$tmp/digest.json"
 
-python3 - "$tmp/signed.json" "$tmp/digest.json" <<'PY'
+python3 - "$tmp/signed.json" "$tmp/digest.json" "$tmp/keys.json" <<'PY'
 import hashlib, json, sys
 import bech32
 import secp256k1
@@ -39,6 +40,9 @@ from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from cryptography.hazmat.primitives import hashes
 from cryptography.exceptions import InvalidSignature
 
+keys = json.load(open(sys.argv[3]))["keys"]
+assert {k["key_id"] for k in keys} == {1, 2}, keys
+assert any(k["key_id"] == 2 and k["algorithm"].startswith("secp256k1") for k in keys), keys
 signed = json.load(open(sys.argv[1]))
 event = signed["event"]
 canonical = json.dumps(

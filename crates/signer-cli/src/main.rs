@@ -40,6 +40,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// List the simulator's backend keys.
+    Keys {
+        #[arg(long, default_value = "target/debug/trusted-sim")]
+        sim_bin: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Start the simulator and print its status.
     Status {
         #[arg(long, default_value = "target/debug/trusted-sim")]
@@ -364,6 +371,24 @@ fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(),
     Ok(())
 }
 
+fn keys(sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
+    let mut sim = start_sim(sim_bin, None)?;
+    let value = sim.console("keys")?;
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+        );
+    }
+    sim.stop();
+    Ok(())
+}
+
 fn status(sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
     let mut sim = start_sim(sim_bin, None)?;
     let console = sim.console("status")?;
@@ -425,6 +450,7 @@ fn main() -> ExitCode {
             sim_bin,
             json,
         } => digest_sign(hash, sim_bin, json),
+        Cmd::Keys { sim_bin, json } => keys(sim_bin, json),
         Cmd::Status { sim_bin, json } => status(sim_bin, json),
     };
     match result {

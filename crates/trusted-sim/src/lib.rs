@@ -650,6 +650,38 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
             sim.ui.prev_page();
             json_ev("ok", None, None)
         }
+        "keys" => {
+            let keys = sim
+                .terminal
+                .backend()
+                .discover()
+                .map(|keys| {
+                    keys.iter()
+                        .map(|k| {
+                            serde_json::json!({
+                                "key_id": k.key_id,
+                                "label": k.label,
+                                "algorithm": k.algorithm.name(),
+                                "origin": if k.origin == trusted_core::backend::KeyOrigin::Generated {
+                                    "generated"
+                                } else {
+                                    "software"
+                                },
+                                "capabilities": k.capabilities,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            json_ev(
+                "keys",
+                None,
+                Some(alloc::format!(
+                    "\"keys\":{}",
+                    serde_json::to_string(&keys).unwrap_or_else(|_| "[]".into())
+                )),
+            )
+        }
         "ca-pubkey" => {
             let pubkey = sim
                 .terminal

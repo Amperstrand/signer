@@ -69,7 +69,7 @@ crates/trusted-firmware/  firmware-release manifest application
 crates/trusted-nostr/     NIP-01 event parser, policy, BIP340 signer app
 crates/trusted-client/    host TCP card/console client for the simulator
 crates/trusted-satochip/  optional Satochip Nostr APDU layer + backend adapter
-crates/signer-cli/        host CLI: nostr sign, digest sign, pubkey, status
+crates/signer-cli/        host CLI: nostr sign, digest sign, keys, pubkey, status
 config/nostr-policy.json  example device-owned Nostr policy
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens

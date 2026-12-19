@@ -41,6 +41,16 @@ The event JSON must contain exactly `pubkey`, `created_at`, `kind`, `tags`,
 and `content`. `id` and `sig` are rejected. The device computes the event ID
 and applies the policy; the CLI only composes and transports the event.
 
+## Keys
+
+```bash
+target/debug/signer-cli keys --json
+```
+
+Prints the backend descriptors (key id, label, algorithm, origin,
+capabilities). In the simulator this shows the P-256 CA key (id 1) and the
+secp256k1 Nostr key (id 2).
+
 ## Digest / HSM
 
 ```bash
