@@ -1,0 +1,53 @@
+# Agent notes
+
+This is a security-sensitive signer. Read `README.md`,
+`docs/threat-model.md`, and `docs/verification.md` before changing code.
+
+## Gate
+
+Run `./scripts/test.sh` before pushing. It checks formatting, clippy
+(`-D warnings`), all host tests, the STM32F469 target check, the blink
+binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
+
+## Invariants
+
+- The host is untrusted. It may send bytes, request a review, reject/cancel,
+  and fetch a result. It may **not** approve. There is no APPROVE APDU.
+- The terminal builds the authoritative bytes to be signed for content-aware
+  applications. A digest-only operation is labeled DIGEST ONLY and never
+  silently becomes content-aware.
+- Approval is bound to app, key, mechanism, content hash, and payload. A
+  changed request requires fresh approval.
+- Reject/cancel are terminal and never produce a signature.
+- A result is bound to the exact completed session; cleanup or a new session
+  clears it.
+- Do not add a signing path that bypasses `Terminal` or the backend trait.
+- Do not log keys, PINs, or request content. Audit fields are typed and
+  static; no free-text from the request.
+
+## Adding an application
+
+1. Add an `AppId` code and an `Application` implementation.
+2. Parse strictly and boundedly; reject unknown fields, non-canonical DER,
+  and oversized input.
+3. Build the authoritative payload in `review()`; do not sign host-supplied
+  bytes unless the UI explicitly says DIGEST ONLY.
+4. Add unit tests (good, malformed, policy, signature) and a simulator
+   integration test.
+5. Update `docs/apdu.md`, `docs/architecture.md`, and
+   `docs/verification.md`; add a demo scenario if the flow is user-visible.
+
+## Claims
+
+- Host tests and the TCP simulator prove logic and protocol, not hardware.
+- `cargo build --target thumbv7em-none-eabihf` proves the blink binary
+  links; it does not prove the board boots.
+- Do not call a key hardware-backed until the storage path is implemented
+  and independently reviewed (see `docs/key-storage.md`).
+- Do not commit disposable keys or `build/evidence/`; it is ignored because
+  the demo writes a private key there.
+
+## License
+
+GPL-2.0-or-later. Keep new first-party crates under the same license unless
+the owner explicitly decides otherwise.
