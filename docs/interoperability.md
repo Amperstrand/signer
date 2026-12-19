@@ -30,6 +30,12 @@ On hardware the same APDU contract can ride CCID XfrBlock for the AID
 gated by `DRIVER_OPTION_CCID_EXCHANGE_AUTHORIZED` in libccid). The original
 `ccid-firmware-rs` already handles Escape diagnostics, so the seam exists.
 
+The simulator's TCP framing is VPCD-shaped (2-byte big-endian length) but
+adds a prototype `0x81` marker to distinguish a response from an error. A
+real `ifd-vpcd` adapter would need a small shim to strip/add that marker, or
+the simulator would need a compatibility mode. The APDU bytes themselves are
+unchanged.
+
 **Standard vs extension:** standard = digest-only token semantics and
 passthrough of every non-profile APDU. Extension = content-bearing profile
 APDUs plus local approval. There is no silent fallback between them.
@@ -57,7 +63,8 @@ with OpenSC on the bench.
 Requires root/hardware, not available in the original sandbox:
 
 1. Install `opensc pcscd vsmartcard-vpcd`; run `trusted-sim` behind the real
-   VPCD reader (framing-compatible) and smoke-test with `pkcs11-tool`.
+   VPCD reader through a small marker shim and smoke-test with
+   `pkcs11-tool`.
 2. Use SoftHSMv2 as an oracle to diff PKCS#11 mechanism behavior.
 3. Implement the minimal PKCS#11 provider and validate with
    `python-pkcs11`, then OpenSC.
