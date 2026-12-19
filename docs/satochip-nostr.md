@@ -149,7 +149,8 @@ use and refuse a swapped card before sending the PIN.
 
 ## Labgrid
 
-`vcard-satochip` is the virtual Satochip place; it is currently held by a CI
-lease. `stm32-ccid` and `f469-specter-film` are the F469 seats. See
+`vcard-satochip` is the virtual Satochip place; it was free at the last
+query, but a CI lease may hold it. `stm32-ccid` and `f469-specter-film` are
+the F469 seats. See
 [labgrid.md](labgrid.md). Do not personalize or reset a card without an
 owner-authorized window.
