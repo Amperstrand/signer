@@ -1,5 +1,7 @@
 # signer
 
+[![CI](https://github.com/Amperstrand/signer/actions/workflows/ci.yml/badge.svg)](https://github.com/Amperstrand/signer/actions/workflows/ci.yml)
+
 A trusted signer for the **STM32F469**: the device is trusted, the host is
 not. Content is interpreted on the device, the user approves it on the
 device's own display, and only then does the device sign. The first working
