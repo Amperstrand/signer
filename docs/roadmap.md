@@ -62,7 +62,8 @@ event ID, BIP340 signature, review content, and P-256 digest signature
 independently. The simulator uses a software secp256k1 key. See
 [nostr.md](nostr.md) and [cli.md](cli.md).
 
-Remaining: the Satochip secure-channel client. `trusted-satochip` now has
+Next product layer: a keyless NIP-46 bridge in front of the trusted device
+(see [nip46.md](nip46.md)), then the Satochip secure-channel client. `trusted-satochip` now has
 the Nostr APDU layer (`INS 0x7C` P2=1 bypass, `INS 0x7B` sign) and a
 `SatochipNostrBackend` adapter over `SatochipNostrCard`, with a mock card
 test. The Rust client in `specte-rs` only exposes ECDSA `sign_hash`; add the

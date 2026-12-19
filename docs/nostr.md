@@ -163,7 +163,9 @@ BIP340 signature, and prints the signed event plus `event_id`, `pubkey`,
 device-owned `NostrPolicy` for the simulator.
 
 This is a host/simulator product path, not a hardware approval path: on a
-real device the approval would be the LCD/touch event, not the CLI.
+real device the approval would be the LCD/touch event, not the CLI. The
+next product layer is a keyless NIP-46 bridge; see
+[nip46.md](nip46.md).
 
 ## Tests
 
