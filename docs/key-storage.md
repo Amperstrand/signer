@@ -74,8 +74,8 @@ Satochip v0.14-0.2+ supports BIP340 Schnorr for Nostr without key tweaking:
   64-byte signature; `feature_schnorr_policy` must be enabled.
 - The x-only Nostr pubkey is the x coordinate of the staged public key (or
   `get_extended_key(path, for_signing=true)`).
-- `specte-rs`'s `rust/satochip` has the secure channel, PIN, BIP32, and
-  ECDSA `sign_hash`, but not these two commands. Adding them is the missing
+- `specte-rs`'s `rust/satochip` (local branch `pr-gate-474`) has the secure
+  channel, PIN, BIP32, and ECDSA `sign_hash`, but not these two commands. Adding them is the missing
   adapter; a swapped card must be refused via the pinned authentikey before
   the PIN is sent.
 

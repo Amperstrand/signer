@@ -134,7 +134,7 @@ be pinned so a swapped card is refused before the PIN is sent.
 routes `SignBackend` calls through the `SatochipNostrCard` trait. A mock
 card tests the routing and signature verification. The missing piece is the
 real card adapter: the secure-channel/PIN/BIP32 client (best added to
-`specte-rs`'s `rust/satochip`) implementing that trait. The exact commands
+`specte-rs`'s `rust/satochip`, branch `pr-gate-474`) implementing that trait. The exact commands
 and client sketch are in [satochip-nostr.md](satochip-nostr.md).
 
 ## Sources
