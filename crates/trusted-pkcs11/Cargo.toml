@@ -3,7 +3,7 @@ name = "trusted-pkcs11"
 rust-version = "1.99"
 version = "0.1.0"
 edition = "2021"
-description = "Read-only PKCS#11 2.40 provider for the trusted signer simulator (CA key)"
+description = "Read-only PKCS#11 2.40 module for the trusted signer simulator (CA key), built on native-pkcs11"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/Amperstrand/signer"
 publish = false
@@ -13,9 +13,19 @@ name = "trusted_pkcs11"
 crate-type = ["cdylib"]
 
 [dependencies]
-cryptoki-sys = "0.5"
-trusted-client = { path = "../trusted-client" }
+# PKCS#11 state machine and function list; Apache-2.0.
+native-pkcs11 = { version = "0.2.27", features = ["custom-function-list"] }
+native-pkcs11-traits = "0.2.27"
+pkcs11-sys = "0.2.25"
+# RustCrypto: P-256 verification of the token's signatures.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+x509-cert = { version = "0.2", default-features = false }
+tracing = "0.1"
+trusted-client = { path = "../trusted-client" }
+
+[dev-dependencies]
+# The standard Rust PKCS#11 client, used to exercise this module.
+cryptoki = "0.12"
 sha2 = { version = "0.11", default-features = false }
 
 [lints]

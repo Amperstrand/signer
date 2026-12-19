@@ -9,6 +9,8 @@ export CARGO_TARGET_DIR="$PWD/target"
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p trusted-satochip --features mock --all-targets -- -D warnings
+# The PKCS#11 client test loads the built module and starts the built simulator.
+cargo build --locked -p trusted-sim -p trusted-pkcs11
 cargo test --workspace --locked
 cargo test --locked -p trusted-satochip --features mock
 cargo check --locked \

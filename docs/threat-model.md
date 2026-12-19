@@ -59,7 +59,7 @@ it, parses strictly, and rejects what it does not fully understand.
   non-extractability.
 - Audit records are plain JSON lines, not authenticated.
 - The APDU surface is plaintext; no secure messaging yet.
-- The PKCS#11 provider is a read-only simulator surface; it auto-approves in the simulator and is not a production HSM.
+- The PKCS#11 module is a read-only simulator surface: it signs only after the device verifies the PIN, it auto-approves in the simulator, and it is not a production HSM.
 - No physical STM32F469 run, no signer Renode lane, no LCD/touch, and no hardware key storage. The blink image boots under Renode.
 - Long review field values are truncated to 200 bytes in the APDU response;
   the trusted UI shows the full value. A future protocol revision should

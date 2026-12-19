@@ -43,10 +43,12 @@ also provides explicit digest signing for HSM-style operations.
   approves through the simulator console, signs, verifies the signature, and
   emits JSON. `scripts/e2e-nostr.sh` and `scripts/e2e-ca.sh` are
   independently verified in CI.
-- **PKCS#11 provider** (`trusted-pkcs11`): a read-only PKCS#11 2.40 module
-  exposing the simulator's P-256 CA key and certificate. OpenSC
-  `pkcs11-tool` can list slots/mechanisms/objects, sign, and verify across
-  separate processes. `scripts/e2e-pkcs11.sh` is the compatibility test.
+- **PKCS#11 module** (`trusted-pkcs11`): a read-only PKCS#11 2.40 token for
+  the simulator's P-256 CA key and certificate, built on Google's
+  `native-pkcs11` framework. OpenSC `pkcs11-tool` lists it and signs;
+  OpenSSL's PKCS#11 provider loads the key, signs, and runs `openssl ca`
+  against it; the Rust `cryptoki` client is the in-process test.
+  `scripts/e2e-pkcs11.sh` is the compatibility test; see `docs/pkcs11.md`.
 - **Optional Satochip Nostr key** (`trusted-satochip`): the APDU layer for
   Satochip v0.14-0.2+ Nostr Schnorr (`INS 0x7C` bypass, `INS 0x7B` sign) and
   a `SignBackend` adapter over a card trait. The real secure-channel client
@@ -78,7 +80,7 @@ crates/signer-cli/        host CLI: nostr sign, digest sign, keys, pubkey, statu
 config/nostr-policy.json  example device-owned Nostr policy
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens
-crates/trusted-pkcs11/    read-only PKCS#11 2.40 provider (simulator CA key)
+crates/trusted-pkcs11/    read-only PKCS#11 2.40 module on native-pkcs11 (simulator CA key)
 scripts/trusted/          end-to-end demo and evidence generator
 scripts/e2e-nostr.sh     CLI e2e: Nostr + digest, independently verified
 docs/                     architecture, threat model, APDU contract, CLI, roadmap
@@ -111,7 +113,7 @@ target/debug/signer-cli nostr sign --event event.json --set-pubkey --json
 ./scripts/e2e-nostr.sh
 ./scripts/e2e-ca.sh
 
-# PKCS#11 compatibility with OpenSC pkcs11-tool (requires opensc)
+# PKCS#11 compatibility: pkcs11-tool, OpenSSL provider and CA (opensc, pkcs11-provider)
 ./scripts/e2e-pkcs11.sh
 ```
 

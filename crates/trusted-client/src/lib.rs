@@ -28,6 +28,13 @@ pub const INS_STATUS: u8 = 0x5A;
 pub const INS_VERIFY: u8 = 0x20;
 pub const INS_SELECT: u8 = 0xA4;
 
+/// Status word of a completed command.
+pub const SW_OK: u16 = 0x9000;
+/// Profile application code for digest-only signing (`AppId::RawDigest`).
+pub const APP_RAW_DIGEST: u8 = 0x02;
+/// Digest-application mechanism: ECDSA over a submitted SHA-256 digest.
+pub const MECH_RAW_DIGEST: u8 = 0x02;
+
 pub fn apdu(cla: u8, ins: u8, p1: u8, p2: u8, data: &[u8]) -> Vec<u8> {
     let mut out = vec![cla, ins, p1, p2, data.len() as u8];
     out.extend_from_slice(data);
@@ -160,7 +167,79 @@ impl CardClient {
     pub fn status(&mut self) -> std::io::Result<(Vec<u8>, u16)> {
         self.xch(&apdu(0x80, INS_STATUS, 0x00, 0x00, &[]))
     }
+
+    fn expect_ok(&mut self, step: std::io::Result<(Vec<u8>, u16)>) -> CardResult<()> {
+        let (_, sw) = step?;
+        if sw == SW_OK {
+            Ok(())
+        } else {
+            Err(CardError::Refused(sw))
+        }
+    }
+
+    /// Step one of a digest-only signing session: submit a 32-byte digest
+    /// and return review page 0.
+    ///
+    /// The device labels this operation DIGEST ONLY: it has not seen any
+    /// content, and this helper must never be used to imply otherwise.
+    pub fn digest_review(&mut self, digest: &[u8; 32]) -> CardResult<Vec<u8>> {
+        let begin = self.begin(APP_RAW_DIGEST, MECH_RAW_DIGEST, digest.len());
+        self.expect_ok(begin)?;
+        let chunk = self.chunk(digest);
+        self.expect_ok(chunk)?;
+        let (review, sw) = self.review(0)?;
+        if sw != SW_OK {
+            return Err(CardError::Refused(sw));
+        }
+        Ok(review)
+    }
+
+    /// Step two: commit the reviewed session and return the raw `r || s`
+    /// signature (64 bytes for the simulator's P-256 key).
+    pub fn digest_commit(&mut self) -> CardResult<Vec<u8>> {
+        let commit = self.commit();
+        self.expect_ok(commit)?;
+        self.fetch_result()?.ok_or(CardError::NoResult)
+    }
 }
+
+/// Failure of a card step: the transport failed, or the device refused.
+#[derive(Debug)]
+pub enum CardError {
+    Io(std::io::Error),
+    /// The device answered with a status word other than 9000.
+    Refused(u16),
+    /// The command completed but left no result to fetch.
+    NoResult,
+}
+
+impl std::fmt::Display for CardError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "card transport: {e}"),
+            Self::Refused(sw) => write!(f, "card refused with SW {sw:#06x}"),
+            Self::NoResult => write!(f, "card completed without a result"),
+        }
+    }
+}
+
+impl std::error::Error for CardError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for CardError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// Result of a card step that the device may refuse.
+pub type CardResult<T> = Result<T, CardError>;
 
 /// A running `trusted-sim` child process with its console and card surface.
 pub struct SimChild {
@@ -298,4 +377,19 @@ pub fn wait_until(deadline: Instant, mut f: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     f()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trusted_core::backend::Mechanism;
+    use trusted_core::content::AppId;
+
+    /// The digest-signing session must address the application and mechanism
+    /// the device defines, not numbers of the client's own.
+    #[test]
+    fn digest_session_codes_match_the_device() {
+        assert_eq!(APP_RAW_DIGEST, AppId::RawDigest.code());
+        assert_eq!(MECH_RAW_DIGEST, Mechanism::EcdsaP256Prehashed.code());
+    }
 }

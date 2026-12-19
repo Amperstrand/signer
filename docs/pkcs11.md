@@ -1,127 +1,231 @@
-# PKCS#11 provider (poor man's HSM compatibility)
+# PKCS#11 module (poor man's HSM)
 
-Status: **read-only PKCS#11 2.40 provider implemented and tested with OpenSC
-`pkcs11-tool`**. It exposes the simulator's P-256 CA key and certificate so
-common HSM tooling can be learned and tested without hardware. It is not a
-production HSM and does not claim Thales/Luna binary compatibility.
+Status: **implemented and tested** with OpenSC `pkcs11-tool`, OpenSSL's
+PKCS#11 provider (loading the key, signing, and `openssl ca`), and the Rust
+`cryptoki` client. Its behaviour is checked against SoftHSMv2 as the
+reference token. It is not a production HSM and does not claim Thales/Luna
+binary compatibility.
 
-## What it implements
+## What the token is
 
-- One slot, one token, one session.
-- Objects: P-256 private key (`ca-root`), X.509 certificate (`ca-root-cert`),
-  and public key (`ca-root-public`), all with `CKA_ID=01`.
-- Mechanisms: `CKM_ECDSA` and `CKM_ECDSA_SHA256`, sign and verify.
-- `C_GetFunctionList`, `C_Initialize/Finalize`, `C_GetInfo`,
-  `C_GetSlotList/GetSlotInfo/GetTokenInfo`, `C_GetMechanismList/Info`,
-  `C_OpenSession/CloseSession/CloseAllSessions`, `C_GetSessionInfo`,
-  `C_Login/Logout`, `C_FindObjectsInit/FindObjects/Final`,
-  `C_GetAttributeValue`, `C_SignInit/C_Sign`, `C_VerifyInit/C_Verify`.
-- Not implemented: key generation/import, token/PIN initialization or
-  change, RSA/AES, wrap/unwrap, derive, secure channel, persistence across
-  simulator restarts.
+One slot with one read-only token that exposes the simulator's P-256 CA key
+as three objects sharing `CKA_ID = 01`:
+
+| object | label | notes |
+|---|---|---|
+| private key | `ca-root` | signs; sensitive, never extractable, no key material in the module |
+| public key | `ca-root-public` | the SEC1 point and P-256 parameters |
+| certificate | `ca-root-cert` | the root certificate (`CKA_VALUE`) |
+
+- Mechanism: `CKM_ECDSA` over a 32-byte digest. The result is the raw `r || s`
+  pair, 64 bytes, as PKCS#11 v2.40 section 2.3.1 requires ("the concatenation
+  of the ECDSA values r and s ... always of length 2 nLen"). Clients convert
+  it to DER for X.509: OpenSSL's provider does it itself, and `pkcs11-tool`
+  writes it verbatim.
+- Login: `C_Login` verifies the PIN on the device. Login belongs to the
+  token, closing the last session ends it, and `C_SignInit` refuses with
+  `CKR_USER_NOT_LOGGED_IN` until then.
+- Not provided: key generation or import, token or PIN management, RSA, AES,
+  digests on the token, `C_Verify`, wrap/unwrap, and persistence across
+  simulator restarts. All of it returns `CKR_FUNCTION_NOT_SUPPORTED` or
+  `CKR_TOKEN_WRITE_PROTECTED`.
+
+## What is reused, and what is ours
+
+The PKCS#11 state machine is [`native-pkcs11`](https://github.com/google/native-pkcs11)
+(Google, Apache-2.0 2.40-era `0.2.27`): the function list, sessions, object
+search, attributes, sign contexts, and `CKR_FUNCTION_NOT_SUPPORTED` for every
+function it does not implement. It is the framework behind Google's platform
+key-store modules and Cosmian's vendor loaders.
+
+| file | role |
+|---|---|
+| `crates/trusted-pkcs11/src/backend.rs` | the three objects as `native-pkcs11` backend traits |
+| `crates/trusted-pkcs11/src/adapter.rs` | how to reach the simulator, PIN login, the once-per-operation signing rule |
+| `crates/trusted-pkcs11/src/functions.rs` | `C_GetFunctionList` and the entries that must describe the signer |
+| `crates/trusted-pkcs11/tests/client.rs` | the `cryptoki` client test |
+
+`native-pkcs11` models a platform key store with a protected authentication
+path, so a few entries are replaced through its `custom-function-list`
+feature. Each replacement (`signer_C_*`) first delegates to the framework's
+function of the same name, which keeps the argument checks in one place:
+
+| entry | why the framework's version is not enough |
+|---|---|
+| `C_GetFunctionList` | registers the signer backend; the framework's list says version 2.04 |
+| `C_GetInfo`, `C_GetSlotInfo`, `C_GetTokenInfo` | identity strings; the framework reports "google", Cryptoki 3.1, and no login requirement |
+| `C_Initialize`, `C_Finalize` | start and stop the simulator in self-contained mode |
+| `C_Login`, `C_Logout` | the framework accepts any login; here the device verifies the PIN |
+| `C_GetSessionInfo` | the framework reports every session as logged in, so clients never send the PIN |
+| `C_OpenSession`, `C_CloseSession`, `C_CloseAllSessions` | track open sessions, so the last close logs out |
+| `C_SignInit` | require a login before a signing context exists, and start a new device operation |
+| `C_GetMechanismList`, `C_GetMechanismInfo` | advertise ECDSA only; the framework also lists RSA |
+
+Signatures are not transformed: the device already returns `r || s`. RustCrypto
+(`p256`) verifies them in tests, and `x509-cert` checks at start-up that the
+certificate and the public point in the simulator's fixtures describe the same
+key.
+
+## Signing rules
+
+- **DIGEST ONLY.** The module sends the digest to the device's digest
+  application, which reviews it as "DIGEST ONLY - the terminal has NOT seen
+  any content". Hashing happens in the client (OpenSSL hashes in software when
+  the token offers no digest mechanism).
+- **Once per operation.** A client may call `C_Sign` once to learn the
+  signature length and again to fetch it (`pkcs11-tool` does). The device
+  signs at the first call; the second is answered from that result, and a new
+  `C_SignInit` asks the device again. The e2e test asserts one audit `sign`
+  record per client signature.
+- **Fail closed.** If the device refuses or the transport fails during
+  signing, the login is dropped and the next `C_SignInit` reports
+  `CKR_USER_NOT_LOGGED_IN`.
 
 ## Running modes
 
-The module is a `cdylib` at `target/debug/libtrusted_pkcs11.so`.
+The module is `target/debug/libtrusted_pkcs11.so`.
 
-### External simulator (recommended for e2e)
+### External simulator (what `scripts/e2e-pkcs11.sh` uses)
 
-Multiple PKCS#11 processes share one token identity:
+Separate processes share one token identity:
 
 ```bash
-target/debug/trusted-sim --card-port 7450 \
+target/debug/trusted-sim --card-port 7460 \
   --fixtures /tmp/signer/fixtures --audit /tmp/signer/audit.jsonl \
   --auto-approve < /tmp/signer/console &
 
-export SIGNER_SIM_PORT=7450
-export SIGNER_SIM_FIXTURES=/tmp/signer/fixtures
+export SIGNER_SIM_PORT=7460 SIGNER_SIM_FIXTURES=/tmp/signer/fixtures
+module=target/debug/libtrusted_pkcs11.so
 
-pkcs11-tool --module target/debug/libtrusted_pkcs11.so \
-  --show-info --list-slots --list-mechanisms
+pkcs11-tool --module $module --show-info --list-slots --list-mechanisms
+pkcs11-tool --module $module --list-objects --login --pin 123456
+pkcs11-tool --module $module --read-object --type cert --id 01 --output-file ca.der
 
-pkcs11-tool --module target/debug/libtrusted_pkcs11.so \
-  --list-objects --login --pin 123456
-
-echo -n "hello" > data.bin
-pkcs11-tool --module target/debug/libtrusted_pkcs11.so --login --pin 123456 \
-  --sign --mechanism ECDSA-SHA256 --input-file data.bin --output-file sig.bin
-
-pkcs11-tool --module target/debug/libtrusted_pkcs11.so --login --pin 123456 \
-  --verify --mechanism ECDSA-SHA256 \
-  --input-file data.bin --signature-file sig.bin
+# Sign a digest; convert r || s to DER with OpenSSL's ASN.1 template.
+openssl dgst -sha256 -binary -out digest message
+pkcs11-tool --module $module --login --pin 123456 --sign --mechanism ECDSA \
+  --input-file digest --output-file raw
+r=$(xxd -p -c 64 -s 0 -l 32 raw); s=$(xxd -p -c 64 -s 32 -l 32 raw)
+printf 'asn1=SEQUENCE:ecdsa_sig\n\n[ecdsa_sig]\nr=INTEGER:0x%s\ns=INTEGER:0x%s\n' $r $s > raw.asn1
+openssl asn1parse -genconf raw.asn1 -out message.sig
+openssl x509 -inform DER -in ca.der -pubkey -noout -out ca-pub.pem
+openssl dgst -sha256 -verify ca-pub.pem -signature message.sig message
 ```
 
-`scripts/e2e-pkcs11.sh` automates this and additionally verifies the
-signature against the certificate public key. It runs in CI after installing
-`opensc`.
+### OpenSSL's PKCS#11 provider
 
-### Self-contained (single process)
+With `/etc/ssl/openssl.cnf` or a private config activating the provider
+(`pkcs11-module-path` = the module, `pkcs11-module-token-pin` = the PIN):
 
-Without `SIGNER_SIM_PORT`, `C_Initialize` spawns `trusted-sim` with
-`--auto-approve`. `SIGNER_SIM_BIN` overrides the simulator path. This is
-convenient for a single `pkcs11-tool` invocation but each process gets a new
-simulator/key, so a later `--verify` in another process will not share the
-token identity. Use external mode for cross-process workflows.
+```bash
+export OPENSSL_CONF=/tmp/signer/openssl.cnf
+# PKCS#11 URIs percent-encode CKA_ID (RFC 7512): %01 is the byte 0x01.
+openssl pkey -provider pkcs11 -in 'pkcs11:id=%01;type=private' -noout
+openssl pkeyutl -provider pkcs11 -inkey 'pkcs11:id=%01;type=private' \
+  -sign -rawin -in message -out message.sig
+openssl dgst -sha256 -verify ca-pub.pem -signature message.sig message
+```
+
+The CA workflow is `openssl ca` with `private_key = pkcs11:id=%01;type=private`
+in its configuration; the script writes one and verifies the issued
+certificate against the root.
+
+### Self-contained
+
+Without `SIGNER_SIM_PORT`, `C_Initialize` starts `trusted-sim`
+(`SIGNER_SIM_BIN` overrides the path) with automatic approval and `C_Finalize`
+stops it. Each process gets a new simulator and key, so use external mode for
+anything that spans processes.
+
+## Environment
+
+| variable | meaning |
+|---|---|
+| `SIGNER_SIM_PORT`, `SIGNER_SIM_FIXTURES` | attach to a running simulator |
+| `SIGNER_SIM_BIN` | simulator to start otherwise |
+| `SIGNER_PKCS11_TRACE` | opt in to `tracing` output filtered by `RUST_LOG` |
+
+The module is silent by default. Tracing keeps per-thread state that glibc
+destroys before a host's exit handlers run, so with tracing enabled at `INFO`
+or below a host that calls back into the module while exiting (OpenSSL's
+`OPENSSL_cleanup` does) can abort at exit, after its work is done. Use it for
+diagnosis only.
 
 ## Approval and security
 
-PKCS#11 has no interactive approval step. The provider therefore runs the
-simulator with `--auto-approve`: `C_Login` maps to the device PIN, and
-`C_Sign` maps to the digest-signing session with automatic approval. This is
-a **simulator-only test mode**. A real HSM must enforce authorization in the
-token/policy layer; do not auto-approve on hardware.
+PKCS#11 has no interactive approval step. The simulator therefore runs with
+`--auto-approve` whenever the module starts it, and external mode requires a
+simulator started that way. This is a **simulator-only test mode**: a real
+deployment needs a policy that fits the PKCS#11 model, and auto-approval must
+never reach a hardware signer.
 
-The module is read-only and exposes only public metadata plus signing. The
-private key never leaves the simulator/backend. The PIN is `123456` in the
-simulator.
-
-## Ecosystem / Thales mapping
-
-Thales Luna tooling is Luna-specific (`cmu`, `vtoc`, `cklogin`,
-`libCryptoki2_64.so`), and this project does not claim binary compatibility
-with it. The compatibility target is **standard PKCS#11**, which is the
-common denominator used by OpenSC, p11-kit, OpenSSL providers/engines,
-EJBCA, Dogtag, and many HSM vendors.
-
-| Thales/Luna-style workflow | Standard PKCS#11 equivalent here |
-|---|---|
-| `vtoc` (list slots/tokens) | `pkcs11-tool --list-slots` |
-| `cklogin` | `pkcs11-tool --login --pin ...` |
-| `cmu list` | `pkcs11-tool --list-objects` |
-| `cmu sign` | `pkcs11-tool --sign --mechanism ECDSA-SHA256` |
-| `cmu cert` / export | `pkcs11-tool --read-object --type cert` |
-| `libCryptoki2_64.so` | `target/debug/libtrusted_pkcs11.so` |
-| `openssl` with Luna PKCS#11 | OpenSSL PKCS#11 provider/engine (not tested here) |
-
-A future `cmu`-like CLI (`signer-hsm`) can teach the same vocabulary on top
-of this module, but it should be clearly labelled as a teaching tool, not a
-Thales-compatible client.
+The module never holds key material. It retains the PIN only while the device
+verifies it, keeps the verified connection as the login state, and logs no
+PIN, digest, or signature: errors carry a static step name and, when the
+device refused, its status word.
 
 ## Test matrix
 
-| check | command |
+| check | tool |
 |---|---|
-| library loads, version/info | `pkcs11-tool --show-info` |
-| slot/token | `pkcs11-tool --list-slots` |
-| mechanisms | `pkcs11-tool --list-mechanisms` |
-| objects/attributes | `pkcs11-tool --list-objects --login --pin 123456` |
-| sign | `pkcs11-tool --sign --mechanism ECDSA-SHA256 ...` |
-| verify in a separate process | `pkcs11-tool --verify ...` |
-| certificate export | `pkcs11-tool --read-object --type cert --id 01 ...` |
+| library loads, version 2.40, exported `C_GetFunctionList` | `pkcs11-tool --show-info`, `nm -D` |
+| slot and token flags (login required, read-only) | `pkcs11-tool --list-slots` |
+| mechanisms (ECDSA only) | `pkcs11-tool --list-mechanisms` |
+| objects and attributes | `pkcs11-tool --list-objects --login` |
+| certificate export | `pkcs11-tool --read-object --type cert` |
+| sign, wrong PIN, one device signature per client signature | `pkcs11-tool`, audit log |
+| signature verifies with the certificate key | `openssl asn1parse`, `openssl dgst` |
+| key loading and signing through a provider | `openssl pkey`, `openssl pkeyutl` |
+| CA issuance with the token key | `openssl ca`, `openssl verify` |
+| login state, token-wide login, last-session logout, raw signature | `cargo test -p trusted-pkcs11` (`cryptoki` client) |
 
-`scripts/e2e-pkcs11.sh` runs all of these and verifies the certificate
-public key against the signature.
+`scripts/e2e-pkcs11.sh` runs the table's shell rows and skips the OpenSSL
+provider rows where the provider is not installed. SoftHSMv2 is the oracle
+for questions about standard behaviour: it is where the raw `r || s` form of
+`CKM_ECDSA` was confirmed before the module was changed to match.
 
-## Next compatibility steps
+## Differences a learner will notice
 
-1. **OpenSSL integration**: install `pkcs11-provider` (OpenSSL 3) or
-   `engine-pkcs11-openssl`, then test `openssl req -engine pkcs11`,
-   `openssl ca`, and `openssl x509 -req` with the module. This is the
-   common CA workflow.
-2. **Thales-style `cmu`-like CLI**: a small `signer-hsm` command with
-   `list`, `login`, `sign`, `cert`, and `export` mapped to the module.
-3. **PKCS#11 key generation/import**: `C_GenerateKeyPair` and
-   `C_CreateObject` for a persistent test token, with the key still
-   generated inside the backend.
-4. **Satochip backend**: the same PKCS#11 module can front the optional
-   Satochip Nostr key once the secure-channel client is added.
+These come from `native-pkcs11` and are left as they are:
+
+- `C_Verify` is not implemented, and the mechanism does not advertise
+  `CKF_VERIFY`. Verify with the exported certificate's public key, as a CA
+  does.
+- Public key objects have no `CKA_VERIFY`, so `pkcs11-tool --list-objects`
+  prints "Usage: none" for them and warns about `CKA_ENCRYPT`, `CKA_VERIFY`,
+  `CKA_VERIFY_RECOVER` and `CKA_WRAP`.
+- Private key objects are listed before login. Only signing needs the PIN.
+- A PKCS#11 3.0 "profile object" (`CKP_BASELINE_PROVIDER`) is listed.
+- `openssl x509 -req ... -CAkey pkcs11:...` fails inside OpenSSL 3.0's own
+  application code ("operation not supported for this keytype") before any
+  call to the module. `openssl ca` and `openssl req -x509` work.
+- A child process inherits the simulator connection and module state of its
+  parent and must not use them.
+
+## Ecosystem and Thales mapping
+
+Thales Luna tooling is Luna-specific (`cmu`, `vtoc`, `cklogin`,
+`libCryptoki2_64.so`), and this project does not claim binary compatibility
+with it. The compatibility target is **standard PKCS#11**, the common
+denominator behind OpenSC, p11-kit, OpenSSL's provider, EJBCA, Dogtag, and
+the vendor modules. Cosmian's `luna_pkcs11_loader` and its sibling loaders
+are built on the same `native-pkcs11` framework as this module (they are
+Business Source License 1.1 and are not used here).
+
+| Luna-style workflow | Standard PKCS#11 here |
+|---|---|
+| `vtoc` | `pkcs11-tool --list-slots` |
+| `cklogin` | `C_Login` with the device PIN |
+| `cmu list` | `pkcs11-tool --list-objects --login` |
+| `cmu sign` | `pkcs11-tool --sign --mechanism ECDSA` |
+| `cmu cert` / export | `pkcs11-tool --read-object --type cert` |
+| `libCryptoki2_64.so` | `target/debug/libtrusted_pkcs11.so` |
+| OpenSSL with the Luna provider | `openssl -provider pkcs11` |
+
+## Next steps
+
+1. `pkcs11-tool --test`/`--test-fork` coverage and a fork-safe story.
+2. Upstream the small gaps to `native-pkcs11` (public key `CKA_VERIFY`, an
+   exit-safe tracing path) instead of carrying more replacements.
+3. A `cmu`-like `signer-hsm` teaching CLI on top of `cryptoki`.
+4. Front the optional Satochip backend once its secure-channel client exists.

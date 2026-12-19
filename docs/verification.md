@@ -50,8 +50,11 @@ handler. It is not part of CI because Renode is not installed there.
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` | 1 | paging and action selection |
 | `trusted-sim` integration | 6 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
+| `trusted-client` unit | 1 | the digest-signing session addresses the application and mechanism the device defines |
+| `trusted-pkcs11` unit | 7 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification |
+| `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature; logout and last-session logout |
 
-Total: 65 Rust tests (plus doc tests with zero cases).
+Total: 74 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 
@@ -93,7 +96,7 @@ directory is ignored by git because it contains a private key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
 - Tamper-evident audit storage.
-- PKCS#11 is a read-only simulator provider; OpenSSL provider/engine and production middleware are not integrated.
+- PKCS#11 is a read-only simulator module; production middleware and hardware are not exercised.
 - Satochip-backed Nostr keys; OpenPGP signing.
 - Resistance to physical attacks, fault injection, or side channels.
 
@@ -113,10 +116,14 @@ directory is ignored by git because it contains a private key.
   the key list, and P-256 digest signature. If `nak` is installed, the
   signed event is also checked by `nak verify` as a third-party oracle.
   `./scripts/e2e-ca.sh` issues a certificate through `signer-cli ca issue`
-  and verifies it with OpenSSL. `./scripts/e2e-pkcs11.sh` loads the module
-  with OpenSC `pkcs11-tool`, lists slots/mechanisms/objects, signs and
-  verifies in separate processes, and checks the certificate public key
-  against the signature.
+  and verifies it with OpenSSL. `./scripts/e2e-pkcs11.sh` drives the module with
+  OpenSC `pkcs11-tool` (slots, mechanisms, objects, certificate export,
+  digest signing, a wrong PIN) and verifies the signature against the
+  exported certificate with the OpenSSL CLI; where OpenSSL's PKCS#11
+  provider is installed it also loads the key, signs, runs `openssl ca`, and
+  verifies the issued certificate against the root. It asserts one device
+  signature per client signature. `cargo test -p trusted-pkcs11` repeats the
+  login rules through the `cryptoki` client.
 - **Nostr signature**: the demo computes the NIP-01 event ID with Python
   `hashlib` and verifies the 64-byte BIP340 signature with the `secp256k1`
   package; `results.json` reports `nostr_signature_valid: true`.

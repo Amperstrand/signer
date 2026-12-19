@@ -144,7 +144,8 @@ No local device-side Nostr signer or policy engine was found. The signer's
 | `/storage/src/vsmartcard` | vpcd/vpicc, pcsc relay | Simulator-to-pcscd attachment |
 
 Not present locally: YubiHSM, SmartCard-HSM, Pico HSM source, SoftHSM, or a
-PKCS#11 module other than the signer's read-only simulator provider.
+third-party PKCS#11 module. SoftHSMv2 2.6.1 was installed from the
+distribution during the work recorded in section 8.
 
 ### OpenPGP
 
@@ -193,3 +194,92 @@ Ed25519/Curve25519 is cleaner but has no local card oracle yet.
   `ccid-firmware-rs` at/after `f42d94e`; the local clone predates them.
 - The virtual-card bridge is the `vjavacard` bridge in
   `ccid-firmware-rs/tests/hardware/host/vjavacard`, not a specte-rs bridge.
+
+## 8. PKCS#11 module: standard libraries and tooling (2026-12-19)
+
+Instruction for this round: where appropriate, use libraries and tooling that
+are standard, or already in use in the ecosystem, instead of reinventing
+them. The hand-written module that preceded this section had collected three
+defects in one day (NULL function-list entries that crashed OpenSSL's
+provider, a dropped `#[no_mangle]`, and a wrong signature encoding), which
+is the argument for handing the PKCS#11 state machine to a framework.
+
+### Candidates
+
+| option | license | verdict |
+|---|---|---|
+| [`native-pkcs11`](https://github.com/google/native-pkcs11) 0.2.27 (Google) | Apache-2.0 | **chosen**. Trait-based module framework behind Google's platform key-store modules; repository active (pushes in December 2026) although the last crates.io release is May 2025 |
+| `cosmian_pkcs11_module` 5.31 and the `*_pkcs11_loader` family (including `luna_pkcs11_loader`) | Business Source License 1.1 | excluded: source-available, not compatible with GPL-2.0-or-later |
+| `kryoptic` 1.5 (latchset) | Apache-2.0 | a complete software token with its own storage, not a framework for a remote signing device |
+| `siguldry-pkcs11`, `confium-pkcs11-server`, `pkcs11-proxy-ng` | various | remote-signing modules of the same shape as this one; not evaluated further |
+| hand-written on `cryptoki-sys` | first-party | replaced |
+
+Client and test tooling: OpenSC `pkcs11-tool` and `pkcs11-spy.so`, p11-kit,
+OpenSSL `pkcs11-provider` 0.3 (Ubuntu 24.04), `cryptoki` 0.12 (the standard
+Rust PKCS#11 client, Apache-2.0), SoftHSMv2 2.6.1 as the reference token,
+and RustCrypto `p256` and `x509-cert`.
+
+### Findings
+
+- **`CKM_ECDSA` returns raw `r || s`.** PKCS#11 v2.40 section 2.3.1: "an
+  ECDSA signature is an octet string ... the concatenation of the ECDSA
+  values r and s ... For signatures created by a token, the resulting
+  signature is always of length 2 nLen." SoftHSMv2 returns 64 bytes for
+  P-256, and OpenSSL's provider converts that to DER itself. The module had
+  been changed to DER on a false recollection of the specification; that was
+  reverted. `pkcs11-tool` writes the raw pair, so verifying its output with
+  `openssl dgst` needs the `openssl asn1parse -genconf` template.
+- **What `native-pkcs11` provides**: a complete 2.40 function list (with
+  `CKR_FUNCTION_NOT_SUPPORTED` where it does not implement a function),
+  sessions, object search and attribute matching, sign contexts, and a
+  `custom-function-list` feature for supplying `C_GetFunctionList` and
+  registering a backend.
+- **Where it differs from this signer**, and why `functions.rs` replaces
+  those entries: the list advertises version 2.04 and `C_GetInfo` says 3.1;
+  identity strings say "google"; the token has a protected authentication
+  path and no login requirement; `C_Login` accepts anything;
+  `C_GetSessionInfo` reports every session as logged in, which is why
+  OpenSSL's provider never sent the PIN until the entry was replaced; the
+  mechanism list includes RSA; `C_Sign` is called once for the length and
+  again for the signature, so the backend caches the result per operation to
+  keep one device signature.
+- **`C_Verify` is not implemented**, and there is no hash-and-sign or digest
+  mechanism: only `CKM_ECDSA` over a digest. OpenSSL's provider handles that
+  by hashing in software ("try to keep digest on token but allow default to
+  provide digests"). Verification is done with the exported certificate's
+  key, as a CA does.
+- **`PublicKey::to_der()` must return the raw SEC1 point**, not a
+  SubjectPublicKeyInfo: the framework wraps the value in an OCTET STRING to
+  form `CKA_EC_POINT`, and Google's Keychain backend feeds it
+  `SecKeyCopyExternalRepresentation`. Public key objects get no
+  `CKA_VERIFY`, so `pkcs11-tool` prints "Usage: none" for them.
+- **A replacement cannot share a framework symbol**: both would be
+  `#[no_mangle]` definitions of the same name. The replacements are
+  `signer_C_*` and are wired into the function list.
+- **OpenSSL `pkcs11-provider` 0.3**: probes `C_GenerateRandom` (8 bytes)
+  after opening its first session; PKCS#11 URI `id=` is percent-encoded
+  (`pkcs11:id=%01` is the byte `0x01`, `id=01` is the text "01", which cost
+  an hour); decides whether to log in from `CKF_LOGIN_REQUIRED` and the
+  session state; `openssl ca` and `openssl req -x509` work with provider
+  keys, while `openssl x509 -req -CAkey` fails inside OpenSSL 3.0.13's own
+  application code before any call to the module; and `OPENSSL_cleanup`
+  calls `C_CloseSession` at process exit.
+- **Tracing cannot be left on across process exit.** glibc runs the main
+  thread's thread-local destructors before `atexit` handlers; the
+  `tracing-subscriber` registry's per-thread state is among them, and a span
+  created afterwards panics. The module is therefore silent by default (a
+  no-op subscriber is installed before the framework initializes) and
+  `SIGNER_PKCS11_TRACE` opts in to the framework's `RUST_LOG` tracing, with
+  that caveat documented.
+
+### Decisions
+
+- `trusted-pkcs11` is `native-pkcs11` plus three small first-party files:
+  the backend (three objects), the adapter (simulator, PIN login, the
+  once-per-operation rule) and the replaced entries. The digest-signing APDU
+  sequence lives once, in `trusted-client`, shared with `signer-cli`.
+- Interoperability is tested with the real tools: `scripts/e2e-pkcs11.sh`
+  (`pkcs11-tool`, the OpenSSL CLI, the OpenSSL provider and `openssl ca`)
+  and `cargo test -p trusted-pkcs11` (`cryptoki`).
+- Open: `pkcs11-tool --test`/`--test-fork`, fork safety, and offering the
+  public-key `CKA_VERIFY` gap and the exit-safe tracing path upstream.

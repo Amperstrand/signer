@@ -28,7 +28,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check cryptography secp256k1 bech32
           sudo apt-get update -qq
-          sudo apt-get install -y -qq opensc
+          sudo apt-get install -y -qq opensc pkcs11-provider
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -37,6 +37,8 @@ jobs:
           cargo clippy -p trusted-satochip --features mock --all-targets --locked -- -D warnings
       - name: Tests
         run: |
+          # The PKCS#11 client test loads the built module and starts the built simulator.
+          cargo build --locked -p trusted-sim -p trusted-pkcs11
           cargo test --workspace --locked
           cargo test --locked -p trusted-satochip --features mock
       - name: STM32F469 target check
@@ -53,7 +55,7 @@ jobs:
         run: ./scripts/e2e-nostr.sh
       - name: End-to-end CLI (CA issuance)
         run: ./scripts/e2e-ca.sh
-      - name: End-to-end PKCS#11 (pkcs11-tool)
+      - name: End-to-end PKCS#11 (pkcs11-tool, OpenSSL provider and CA)
         run: ./scripts/e2e-pkcs11.sh
       # Demo evidence is intentionally not uploaded: it contains a
       # disposable private key and artifact storage is not a release path.

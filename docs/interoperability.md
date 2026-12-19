@@ -7,8 +7,11 @@ token:
 
 - PKCS#11 v2.40 `CKM_ECDSA` corresponds only to the ECDSA part that
   processes the hash value; it does not compute the hash.
-- `CKM_ECDSA_SHA256` (v3.0) computes the entire ECDSA operation including
-  hashing on the token.
+- `CKM_ECDSA_SHA256` computes the entire ECDSA operation including hashing
+  on the token. This module does not offer it.
+- `CKM_ECDSA` returns the raw `r || s` pair, always `2 * nLen` octets
+  (v2.40 section 2.3.1). SoftHSMv2 does the same; OpenSSL's provider converts
+  it to DER, and so must any other X.509 client.
 - OpenSC `pkcs11-tool --sign` calls `C_Sign` directly; libp11 forwards a
   locally computed digest via `CKM_ECDSA`.
 
@@ -42,26 +45,28 @@ APDUs plus local approval. There is no silent fallback between them.
 
 ## 3. PKCS#11 provider status
 
-`crates/trusted-pkcs11` is now a **read-only PKCS#11 2.40 provider** for the
-simulator's P-256 CA key, tested with OpenSC `pkcs11-tool` (list, sign,
-verify, certificate export). It is a poor-man's-HSM compatibility surface,
-not a production HSM. It implements:
+`crates/trusted-pkcs11` is a **read-only PKCS#11 2.40 module** for the
+simulator's P-256 CA key, built on Google's `native-pkcs11` framework. It is
+tested with OpenSC `pkcs11-tool`, OpenSSL's PKCS#11 provider (key loading,
+signing, `openssl ca`), and the Rust `cryptoki` client, and its behaviour is
+compared with SoftHSMv2. It is a poor-man's-HSM compatibility surface, not a
+production HSM. It provides:
 
 - `C_GetFunctionList`, `C_Initialize/Finalize`
 - `C_GetSlotList/GetSlotInfo/GetTokenInfo`
-- `C_GetMechanismList` (`CKM_ECDSA`, `CKM_ECDSA_SHA256`)
+- `C_GetMechanismList` (`CKM_ECDSA` only)
 - `C_OpenSession/CloseSession/GetSessionInfo`
-- `C_Login/Logout` (profile VERIFY)
+- `C_Login/Logout` (device PIN)
 - `C_FindObjects/GetAttributeValue`
-- `C_SignInit/C_Sign`, `C_VerifyInit/C_Verify`
+- `C_SignInit/C_Sign`
 
-Not implemented: key generation/import, token/PIN initialization or change,
-RSA/AES, wrap/unwrap, derive, persistence. The module uses
-`--auto-approve` in the simulator because PKCS#11 has no interactive
-approval; this is a simulator-only test mode. See
-[pkcs11.md](pkcs11.md) for the tested commands and the Thales/Luna-style
-tooling mapping. Validate with `pkcs11-tool` and `p11-kit`; OpenSSL
-provider/engine integration is the next step.
+Not implemented: `C_Verify`, key generation/import, token/PIN
+initialization or change, digests, RSA/AES, wrap/unwrap, derive,
+persistence. The module signs only after the device verifies the PIN, and
+the simulator runs with `--auto-approve` because PKCS#11 has no interactive
+approval; this is a simulator-only test mode. See [pkcs11.md](pkcs11.md) for
+the tested commands, the differences a learner will notice, and the
+Thales/Luna-style tooling mapping.
 
 ## 4. Bench validation plan
 
@@ -70,9 +75,10 @@ Requires root/hardware, not available in the original sandbox:
 1. Install `opensc pcscd vsmartcard-vpcd`; run `trusted-sim` behind the real
    VPCD reader through a small marker shim and smoke-test with
    `pkcs11-tool`.
-2. Use SoftHSMv2 as an oracle to diff PKCS#11 mechanism behavior.
-3. Implement the minimal PKCS#11 provider and validate with
-   `python-pkcs11`, then OpenSC.
+2. Use SoftHSMv2 as an oracle to diff PKCS#11 mechanism behavior. Done for
+   `CKM_ECDSA`: it settles that tokens return raw `r || s`.
+3. Build on `native-pkcs11` rather than a hand-written module, and validate
+   with `pkcs11-tool`, OpenSSL's provider and the `cryptoki` client. Done.
 4. Cross-check issued certificates with `openssl req` / `openssl x509 -req`
    and `openssl verify`.
 

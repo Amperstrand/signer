@@ -8,17 +8,18 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 65 Rust tests plus the end-to-end demo.
+- 74 Rust tests plus the end-to-end demo.
 - STM32F469 target check for the no_std crates.
 
 ## 1. HSM compatibility — host-side done
 
-`trusted-pkcs11` is a read-only PKCS#11 2.40 provider for the simulator's
-P-256 CA key. OpenSC `pkcs11-tool` can list slots/mechanisms/objects, sign,
-verify in separate processes, and export the certificate;
-`scripts/e2e-pkcs11.sh` runs in CI. This is the poor-man's-HSM surface for
-learning/testing. Next: OpenSSL `pkcs11-provider`/engine integration and a
-`cmu`-like teaching CLI.
+`trusted-pkcs11` is a read-only PKCS#11 2.40 module for the simulator's
+P-256 CA key, built on `native-pkcs11`. OpenSC `pkcs11-tool` lists it and
+signs; OpenSSL's PKCS#11 provider loads the key, signs, and runs `openssl
+ca` against it; `cargo test -p trusted-pkcs11` covers the login rules
+through the `cryptoki` client; `scripts/e2e-pkcs11.sh` runs in CI. This is
+the poor-man's-HSM surface for learning/testing. Next: `pkcs11-tool --test`
+coverage, a fork-safe story, and a `cmu`-like teaching CLI.
 
 ## 2. Hardware-backed key storage — next
 
@@ -97,7 +98,7 @@ separate application; it must not reuse the CA parser. See
 
 ## 8. Ecosystem
 
-- PKCS#11 provider: expose `CKM_ECDSA` as digest approval and proxy profile
-  APDUs; never silently label digest-only as content-aware.
+- PKCS#11 module: `CKM_ECDSA` as digest approval over profile APDUs, never
+  labeled content-aware (done); `cmu`-like teaching CLI on `cryptoki` (next).
 - Companion CLI for CA issuance and digest signing.
 - Renode/bench lane in CI, gated by hardware availability.

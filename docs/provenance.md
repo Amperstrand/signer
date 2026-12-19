@@ -122,10 +122,13 @@ After the review fixes, the tree gained two scoped additions:
 - `docs/research/2026-12-19-signer-prior-art.md`: the Nostr/OpenPGP/HSM
   prior-art and library survey, including local Satochip/JavaCard assets and
   the Satochip v0.16 Schnorr key-destruction hazard.
-- `trusted-pkcs11`: a read-only PKCS#11 2.40 provider for the simulator CA
-  key, tested with OpenSC `pkcs11-tool` across separate processes. This is
-  the poor-man's-HSM compatibility surface; it auto-approves in the
-  simulator and is not a production HSM.
+- `trusted-pkcs11`: a read-only PKCS#11 2.40 module for the simulator CA
+  key, built on `native-pkcs11` (Google, Apache-2.0) and tested with OpenSC
+  `pkcs11-tool`, OpenSSL's PKCS#11 provider, and the `cryptoki` client. This
+  is the poor-man's-HSM compatibility surface; it auto-approves in the
+  simulator and is not a production HSM. Third-party components and their
+  licenses are listed in `docs/research/2026-12-19-signer-prior-art.md`,
+  section 8.
 
 Both are covered by the host test gate and CI; neither changes the security
 claims in this document.

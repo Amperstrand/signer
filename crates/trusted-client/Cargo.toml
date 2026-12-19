@@ -11,5 +11,9 @@ publish = false
 [dependencies]
 serde_json = "1"
 
+[dev-dependencies]
+# Only to pin the client's wire constants to the device's definitions.
+trusted-core = { path = "../trusted-core" }
+
 [lints]
 workspace = true

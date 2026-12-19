@@ -25,10 +25,12 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
 - Nostr: the device computes the event ID; `id` and `sig` are rejected in
   the input; the event `pubkey` must equal the device key; the policy is
   device configuration, not a host parameter.
-- PKCS#11: `trusted-pkcs11` auto-approves only in the simulator
-  (`--auto-approve`). Never enable auto-approve in a hardware signer build;
-  PKCS#11 has no interactive approval, so a real deployment needs a policy
-  that fits that model.
+- PKCS#11: `trusted-pkcs11` is a thin adapter on `native-pkcs11`. It signs
+  a 32-byte digest, once per operation, only after the device verifies the
+  PIN, and returns the raw `r || s` of PKCS#11 v2.40 section 2.3.1. It
+  auto-approves only in the simulator (`--auto-approve`). Never enable
+  auto-approve in a hardware signer build; PKCS#11 has no interactive
+  approval, so a real deployment needs a policy that fits that model.
 - Do not log keys, PINs, or request content. Audit fields are typed and
   static; no free-text from the request.
 
@@ -43,6 +45,19 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
    integration test.
 5. Update `docs/apdu.md`, `docs/architecture.md`, and
    `docs/verification.md`; add a demo scenario if the flow is user-visible.
+
+## Libraries and tooling
+
+- Prefer a library or tool the ecosystem already uses over a first-party
+  equivalent, and say why in the code or docs when you do not.
+- Check a dependency's license against GPL-2.0-or-later before adding it.
+  Source-available licenses such as BSL-1.1 are not compatible.
+- Test interoperability with the real tools, not only with first-party
+  code: `pkcs11-tool`, OpenSSL's PKCS#11 provider, the `cryptoki` client.
+- Settle behaviour questions against a specification or a reference
+  implementation (SoftHSMv2 for PKCS#11), not against memory. The module's
+  ECDSA encoding was once "fixed" to DER on a false recollection.
+- Record what was chosen, and what was rejected, in `docs/research/`.
 
 ## Labgrid
 

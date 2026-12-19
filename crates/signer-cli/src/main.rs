@@ -461,10 +461,9 @@ fn ca_issue(
 }
 
 fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
-    let digest = hex_decode(&hash_hex)?;
-    if digest.len() != 32 {
-        return Err("digest must be 32 bytes".into());
-    }
+    let digest: [u8; 32] = hex_decode(&hash_hex)?
+        .try_into()
+        .map_err(|_| "digest must be 32 bytes".to_string())?;
     let mut sim = start_sim(sim_bin, None)?;
     let mut card = sim.card()?;
     let (_, sw) = card.select().map_err(|e| e.to_string())?;
@@ -475,18 +474,7 @@ fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(),
     if sw != 0x9000 {
         return Err(format!("PIN verify failed {sw:#06x}"));
     }
-    let (_, sw) = card.begin(0x02, 0x02, 32).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("begin failed {sw:#06x}"));
-    }
-    let (_, sw) = card.chunk(&digest).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("chunk failed {sw:#06x}"));
-    }
-    let (review, sw) = card.review(0).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("review failed {sw:#06x}"));
-    }
+    let review = card.digest_review(&digest).map_err(|e| e.to_string())?;
     let (_, _, fields) = parse_review(&review)?;
     if !json_out {
         for (name, value) in &fields {
@@ -497,14 +485,7 @@ fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(),
     if approved.get("event").and_then(Value::as_str) != Some("approved") {
         return Err(format!("approval failed: {approved}"));
     }
-    let (_, sw) = card.commit().map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("commit failed {sw:#06x}"));
-    }
-    let sig = card
-        .fetch_result()
-        .map_err(|e| e.to_string())?
-        .ok_or("no result after commit")?;
+    let sig = card.digest_commit().map_err(|e| e.to_string())?;
     if sig.len() != 64 {
         return Err(format!("unexpected signature length {}", sig.len()));
     }
