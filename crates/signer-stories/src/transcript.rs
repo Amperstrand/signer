@@ -106,19 +106,26 @@ impl Audit {
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("read audit log {}: {e}", path.display()))?;
-        Ok(Self::count(&text))
+        Self::count(&text)
     }
 
-    /// Count the records of an audit log's text.
-    pub fn count(text: &str) -> Self {
-        let has = |record: &str| text.lines().filter(|line| line.contains(record)).count();
-        Self {
-            sign: has("\"op\":\"sign\""),
-            approved: has("\"op\":\"approve\""),
-            refused: has("\"decision\":\"reject"),
-            wrong_pin: has("\"decision\":\"pin-wrong\""),
-            locked: has("\"decision\":\"pin-locked\""),
+    /// Count the records of an audit log's text. Every line has to be one
+    /// JSON record: a line that is not one is an error, never a record to
+    /// pass over.
+    pub fn count(text: &str) -> Result<Self, String> {
+        let mut audit = Self::default();
+        for (index, line) in text.lines().enumerate() {
+            let record: serde_json::Value = serde_json::from_str(line)
+                .map_err(|e| format!("audit log line {}: not one JSON record: {e}", index + 1))?;
+            let is = |op: &str| usize::from(record["op"] == op);
+            let decision = record["decision"].as_str().unwrap_or_default();
+            audit.sign += is("sign");
+            audit.approved += is("approve");
+            audit.refused += usize::from(decision.starts_with("reject"));
+            audit.wrong_pin += usize::from(decision == "pin-wrong");
+            audit.locked += usize::from(decision == "pin-locked");
         }
+        Ok(audit)
     }
 
     /// What the log holds, in words.
@@ -520,7 +527,7 @@ mod tests {
             "{\"op\":\"auth\",\"decision\":\"pin-wrong\"}\n",
             "{\"op\":\"auth\",\"decision\":\"pin-locked\"}\n",
         );
-        let audit = Audit::count(log);
+        let audit = Audit::count(log).unwrap();
         assert_eq!(audit.sign, 1);
         assert_eq!(audit.approved, 1);
         assert_eq!(audit.refused, 1);
@@ -531,6 +538,19 @@ mod tests {
             "1 signing operation, 1 approval, 1 refusal, 1 wrong PIN, 1 lockout"
         );
         assert_eq!(Audit::default().describe(), "no records");
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_json_record_is_an_error() {
+        // A word standing for "none" outside quotes is what the log used to
+        // hold; it must not be counted as a record.
+        let log = "{\"op\":\"auth\",\"decision\":\"pin-ok\",\"key_id\":none}\n";
+        let error = Audit::count(log).unwrap_err();
+        assert!(
+            error.starts_with("audit log line 1: not one JSON record"),
+            "{error}"
+        );
+        assert!(Audit::count("").unwrap() == Audit::default());
     }
 
     fn scenario(background: usize, steps: Vec<Step>) -> Scenario {

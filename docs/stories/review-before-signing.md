@@ -132,7 +132,7 @@ $ device-console reject
 
 **Then** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.
 
 ## A Nostr event is shown in full before anything is signed
 
@@ -140,12 +140,9 @@ _The steps under [before each scenario](#before-each-scenario) ran first._
 
 **Given** the host submits the Nostr event for review
 
-```console
-$ device-console nostr-pubkey
-{
-  "event": "nostr-pubkey",
-  "pubkey": "<hex>"
-}
+```text
+>> 80 5B 02 00 00
+<< SW 9000   (33 bytes)
 ```
 
 `event.json`:
@@ -233,7 +230,7 @@ $ device-console reject
 
 **Then** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.
 
 ## A digest is shown for what it is: a digest, not content
 
@@ -305,4 +302,4 @@ $ device-console reject
 
 **Then** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.

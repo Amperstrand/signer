@@ -212,7 +212,7 @@ signer-cli: event pubkey <hex> does not match device key <hex>; use --set-pubkey
 
 **And** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.
 
 ## The device policy refuses an event kind it does not allow
 
@@ -256,7 +256,7 @@ signer-cli: card refused with SW 0x6985
 
 **And** nothing was signed
 
-- ✓ The audit log holds 1 refusal.
+- ✓ The audit log shows no signing operation. It also holds 1 refusal.
 
 ## The device policy refuses an event with a stale timestamp
 
@@ -300,4 +300,4 @@ signer-cli: card refused with SW 0x6985
 
 **And** nothing was signed
 
-- ✓ The audit log holds 1 refusal.
+- ✓ The audit log shows no signing operation. It also holds 1 refusal.

@@ -25,7 +25,8 @@ pub const PIN_MAX_LEN: usize = 8;
 /// Longest PIN this module reads before answering `CKR_PIN_LEN_RANGE`.
 pub const PIN_SCAN_LIMIT: usize = 256;
 
-/// Objects the token exposes, loaded once from the simulator's fixtures.
+/// Objects the token exposes: the root certificate from the simulator's
+/// fixtures, and the public key read from the device itself.
 pub struct TokenObjects {
     /// DER `Certificate` of the simulator's root CA.
     pub cert_der: Vec<u8>,
@@ -125,7 +126,7 @@ pub fn initialize() -> Result<(), String> {
             Adapter {
                 sim: None,
                 port,
-                objects: Arc::new(load_objects(&fixtures)?),
+                objects: Arc::new(load_objects(&fixtures, port)?),
                 login: None,
                 open_sessions: 0,
             }
@@ -135,7 +136,7 @@ pub fn initialize() -> Result<(), String> {
                 .unwrap_or_else(|_| "target/debug/trusted-sim".to_string());
             let sim = SimChild::start_with_auto_approve(Path::new(&sim_bin), None, true)?;
             let port = sim.port;
-            let objects = Arc::new(load_objects(&sim.fixtures_dir)?);
+            let objects = Arc::new(load_objects(&sim.fixtures_dir, port)?);
             Adapter {
                 sim: Some(sim),
                 port,
@@ -149,32 +150,43 @@ pub fn initialize() -> Result<(), String> {
     Ok(())
 }
 
-/// Stop the token and forget the login.
+/// Stop the token and end its login on the device.
 pub fn finalize() {
-    *lock() = None;
+    let mut guard = lock();
+    if let Some(adapter) = guard.as_mut() {
+        end_login(adapter);
+    }
+    *guard = None;
     *OPERATION.lock().unwrap() = None;
 }
 
-/// Load the token objects and check that they describe one key.
-fn load_objects(fixtures: &Path) -> Result<TokenObjects, String> {
+/// Load the token objects and check that they describe one key: the public
+/// key the device gives must be the one of the root certificate.
+fn load_objects(fixtures: &Path, port: u16) -> Result<TokenObjects, String> {
     let cert_der =
         std::fs::read(fixtures.join("ca_root.der")).map_err(|e| format!("ca_root.der: {e}"))?;
-    let encoded = std::fs::read_to_string(fixtures.join("ca_pubkey.hex"))
-        .map_err(|e| format!("ca_pubkey.hex: {e}"))?;
-    let public_point: [u8; 65] = hex_decode(encoded.trim())
-        .ok_or("ca_pubkey.hex is not hexadecimal")?
-        .try_into()
-        .map_err(|_| "ca_pubkey.hex is not a 65-byte point")?;
     let cert = Certificate::from_der(&cert_der).map_err(|_| "ca_root.der is not a certificate")?;
-    if cert
+    let from_certificate = cert
         .tbs_certificate
         .subject_public_key_info
         .subject_public_key
-        .raw_bytes()
-        != public_point
-    {
-        return Err("ca_pubkey.hex does not match the certificate public key".into());
+        .raw_bytes();
+    let mut card = CardClient::connect(&format!("127.0.0.1:{port}"))
+        .map_err(|e| format!("card surface: {e}"))?;
+    let (_, sw) = card.select().map_err(|e| format!("select: {e}"))?;
+    if sw != SW_OK {
+        return Err(format!("select was refused with SW {sw:#06x}"));
     }
+    let key = card
+        .read_public_key(1)
+        .map_err(|e| format!("public key: {e}"))?;
+    if key.algorithm != 1 || key.point != from_certificate {
+        return Err("the device's public key is not the one of the root certificate".into());
+    }
+    let public_point: [u8; 65] = key
+        .point
+        .try_into()
+        .map_err(|_| "the device's public key is not a P-256 point")?;
     Ok(TokenObjects {
         cert_der,
         public_point,
@@ -238,13 +250,23 @@ pub fn login(pin: &[u8]) -> Result<(), LoginError> {
     Ok(())
 }
 
-/// End the login. Returns whether the user was logged in.
+/// End the login, on the device too. Returns whether the user was logged in.
 pub fn logout() -> bool {
     let mut guard = lock();
     let Some(adapter) = guard.as_mut() else {
         return false;
     };
-    adapter.login.take().is_some()
+    let was_logged_in = adapter.login.is_some();
+    end_login(adapter);
+    was_logged_in
+}
+
+/// Drop the verified connection after telling the device so: a login that
+/// only this module forgot would leave the device unlocked.
+fn end_login(adapter: &mut Adapter) {
+    if let Some(mut card) = adapter.login.take() {
+        let _ = card.end_login();
+    }
 }
 
 pub fn is_logged_in() -> bool {
@@ -263,7 +285,7 @@ pub fn session_closed() {
     if let Some(adapter) = guard.as_mut() {
         adapter.open_sessions = adapter.open_sessions.saturating_sub(1);
         if adapter.open_sessions == 0 {
-            adapter.login = None;
+            end_login(adapter);
         }
     }
 }
@@ -271,7 +293,7 @@ pub fn session_closed() {
 pub fn all_sessions_closed() {
     if let Some(adapter) = lock().as_mut() {
         adapter.open_sessions = 0;
-        adapter.login = None;
+        end_login(adapter);
     }
 }
 
@@ -303,7 +325,7 @@ pub fn sign_digest(digest: &[u8; 32]) -> Result<Vec<u8>, SignError> {
             Err(e) => {
                 if e.is_device_failure() {
                     tracing::warn!(error = ?e, "digest signing failed; logging out");
-                    adapter.login = None;
+                    end_login(adapter);
                 }
                 return Err(e);
             }
@@ -339,16 +361,6 @@ fn refused(step: &'static str, e: CardError) -> SignError {
             _ => None,
         },
     }
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
-        .collect()
 }
 
 #[cfg(test)]

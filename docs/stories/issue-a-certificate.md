@@ -184,7 +184,7 @@ signer-cli: card refused with SW 0x6985
 
 **And** nothing was signed
 
-- ✓ The audit log holds 1 refusal.
+- ✓ The audit log shows no signing operation. It also holds 1 refusal.
 
 ## A request altered after it was signed fails proof of possession
 
@@ -215,4 +215,4 @@ signer-cli: card refused with SW 0x6985
 
 **And** nothing was signed
 
-- ✓ The audit log holds 1 refusal.
+- ✓ The audit log shows no signing operation. It also holds 1 refusal.

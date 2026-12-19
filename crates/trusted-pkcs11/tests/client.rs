@@ -24,7 +24,12 @@ use p256::ecdsa::Signature;
 use p256::ecdsa::VerifyingKey;
 use sha2::Digest;
 use sha2::Sha256;
+use sha2::Sha512;
+use trusted_client::CardClient;
 use trusted_client::SimChild;
+use trusted_client::APP_RAW_DIGEST;
+use trusted_client::MECH_ECDSA_PREHASHED;
+use trusted_client::SW_OK;
 use x509_cert::der::Decode;
 use x509_cert::Certificate;
 
@@ -91,6 +96,35 @@ fn module_signs_with_the_device_key() {
     std::env::set_var("SIGNER_SIM_FIXTURES", sim.fixtures_dir.clone());
 
     let pkcs11 = Pkcs11::new(&module).expect("load the module");
+
+    // The public key comes from the device, not from a file on the host: a
+    // fixture with another key in it does not stop the module.
+    std::fs::write(sim.fixtures_dir.join("ca_pubkey.hex"), "0000").unwrap();
+
+    // A certificate that does not belong to the device's key is refused, and
+    // the module can be initialized again once the right one is back.
+    {
+        let root = sim.fixtures_dir.join("ca_root.der");
+        let good = std::fs::read(&root).unwrap();
+        let certificate = Certificate::from_der(&good).expect("the root certificate");
+        let point = certificate
+            .tbs_certificate
+            .subject_public_key_info
+            .subject_public_key
+            .raw_bytes();
+        let at = good
+            .windows(point.len())
+            .position(|window| window == point)
+            .expect("the certificate holds the point");
+        let mut of_another_key = good.clone();
+        of_another_key[at + point.len() - 1] ^= 1;
+        std::fs::write(&root, &of_another_key).unwrap();
+        let refused = pkcs11
+            .initialize(CInitializeArgs::new(CInitializeFlags::empty()))
+            .expect_err("initialized with a certificate of another key");
+        assert!(pkcs11_error(&refused, RvError::DeviceError), "{refused}");
+        std::fs::write(&root, &good).unwrap();
+    }
     pkcs11
         .initialize(CInitializeArgs::new(CInitializeFlags::empty()))
         .expect("initialize");
@@ -269,6 +303,24 @@ fn module_signs_with_the_device_key() {
         .verify_prehash(&digest, &Signature::from_slice(&signature).expect("r || s"))
         .expect("the certificate's key verifies the device signature");
 
+    // A hash of another length is taken, as on any other token: PKCS#11 has
+    // the token reduce it to the order of the curve. A 20-byte hash is
+    // padded on the left; a 64-byte one keeps its leftmost 32 bytes.
+    let shorter: Vec<u8> = Sha256::digest(b"a shorter hash")[..20].to_vec();
+    let mut padded = [0u8; 32];
+    padded[12..].copy_from_slice(&shorter);
+    let longer = Sha512::digest(b"a longer hash");
+    let leftmost: [u8; 32] = longer[..32].try_into().unwrap();
+    for (input, digest) in [(shorter, padded), (longer.to_vec(), leftmost)] {
+        let signature = other
+            .sign(&Mechanism::Ecdsa, key, &input)
+            .expect("sign a hash of another length");
+        verifying
+            .verify_prehash(&digest, &Signature::from_slice(&signature).expect("r || s"))
+            .expect("the signature is over the reduced hash");
+    }
+    assert_eq!(device_signatures(&sim.audit_path), 3);
+
     // Signing off returns the token to the public state.
     session.logout().expect("logout");
     assert_eq!(
@@ -282,7 +334,27 @@ fn module_signs_with_the_device_key() {
         Err(e) => assert!(pkcs11_error(&e, RvError::UserNotLoggedIn), "{e}"),
         Ok(signature) => panic!("signed after logout: {signature:?}"),
     }
-    assert_eq!(device_signatures(&sim.audit_path), 1);
+    assert_eq!(device_signatures(&sim.audit_path), 3);
+
+    // The logout reached the device, not only this process: on another
+    // connection to the same card, a request now needs the PIN again.
+    {
+        let mut card = CardClient::connect(&format!("127.0.0.1:{}", sim.port))
+            .expect("the card surface of the same simulator");
+        let (_, sw) = card.select().expect("select");
+        assert_eq!(sw, SW_OK);
+        let (_, sw) = card
+            .begin(APP_RAW_DIGEST, MECH_ECDSA_PREHASHED, 32)
+            .expect("the card surface answers");
+        assert_eq!(sw, 0x6982, "the card still took a request after logout");
+    }
+    let audit = std::fs::read_to_string(&sim.audit_path).unwrap_or_default();
+    assert!(
+        audit
+            .lines()
+            .any(|line| line.contains("\"decision\":\"deauthenticated\"")),
+        "the audit log does not show the logout: {audit}"
+    );
 
     // Closing the last session ends the login; a fresh session logs in again.
     other

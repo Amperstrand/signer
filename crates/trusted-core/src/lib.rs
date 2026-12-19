@@ -562,6 +562,15 @@ impl Terminal {
         self.backend.deauthenticate();
     }
 
+    /// The host ends its own login. The same as [`Self::cleanup`], and it is
+    /// recorded, so that a log shows when the PIN stopped being valid. It
+    /// cannot approve or sign anything: it only makes the terminal more
+    /// closed.
+    pub fn deauthenticate(&mut self) {
+        self.cleanup();
+        self.audit(OpKind::Auth, Some("deauthenticated"), None);
+    }
+
     /// SHA-256 of the authoritative payload of the active session (used by
     /// the UI footer and tests; not an API to inject content).
     pub fn payload_digest(&self) -> Option<[u8; 32]> {

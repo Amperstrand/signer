@@ -254,11 +254,13 @@ fn nostr_sign(
     json_out: bool,
 ) -> Result<(), String> {
     with_sim(sim_bin, policy, evidence_dir.as_deref(), |sim| {
-        let pubkey = sim.nostr_pubkey()?;
+        let mut card = sim.card()?;
+        // The event names the device's key, which the host reads off the
+        // card as it would from any token.
+        let pubkey = hex_encode(&card.device_public_key(2).map_err(|e| e.to_string())?.point);
         let (mut value, event) = prepare_event(&event_path, set_pubkey, &pubkey)?;
         let event_bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
 
-        let mut card = sim.card()?;
         card.open_session(SIM_PIN).map_err(|e| e.to_string())?;
         card.submit(APP_NOSTR_EVENT, MECH_SCHNORR_BIP340, &event_bytes)
             .map_err(|e| e.to_string())?;
@@ -471,14 +473,9 @@ fn digest_sign(
         if sig.len() != 64 {
             return Err(format!("unexpected signature length {}", sig.len()));
         }
-        // The simulator's digest key is its P-256 CA key; verify the raw
-        // r || s signature against the public key the console exposes.
-        let ca_pubkey_hex = sim
-            .console("ca-pubkey")?
-            .get("pubkey")
-            .and_then(Value::as_str)
-            .ok_or("no ca-pubkey in console response")?
-            .to_string();
+        // The device's digest key is its P-256 CA key; verify the raw
+        // r || s signature against the public key read off the card.
+        let ca_pubkey_hex = hex_encode(&card.read_public_key(1).map_err(|e| e.to_string())?.point);
         let ca_pubkey = hex_decode(&ca_pubkey_hex)?;
         let verifying = p256::ecdsa::VerifyingKey::from_sec1_bytes(&ca_pubkey)
             .map_err(|e| format!("P-256 verify key: {e}"))?;
@@ -553,7 +550,9 @@ fn main() -> ExitCode {
         Cmd::Nostr { cmd } => match cmd {
             NostrCmd::Pubkey { sim_bin, json } => {
                 let out = with_sim(sim_bin, None, evidence_dir.as_deref(), |sim| {
-                    let pk = sim.nostr_pubkey()?;
+                    let mut card = sim.card()?;
+                    let pk =
+                        hex_encode(&card.device_public_key(2).map_err(|e| e.to_string())?.point);
                     let npub = bech32_encode("npub", &hex_decode(&pk)?)?;
                     Ok((pk, npub))
                 });

@@ -14,6 +14,7 @@ _Source: [talk-to-the-card-directly.feature](../../crates/signer-stories/feature
 | [No signature without approval on the device](#no-signature-without-approval-on-the-device) | passed |
 | [Rejecting on the device ends the request without a signature](#rejecting-on-the-device-ends-the-request-without-a-signature) | passed |
 | [Approving on the device releases the signature](#approving-on-the-device-releases-the-signature) | passed |
+| [A host can log out, and public keys need no login](#a-host-can-log-out-and-public-keys-need-no-login) | passed |
 | [There is no instruction a host could use to approve](#there-is-no-instruction-a-host-could-use-to-approve) | passed |
 | [Three wrong PINs lock the card](#three-wrong-pins-lock-the-card) | passed |
 | [An independent client written from the documentation works](#an-independent-client-written-from-the-documentation-works) | passed |
@@ -100,7 +101,7 @@ _The steps under [before each scenario](#before-each-scenario) ran first._
 
 **And** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.
 
 ## Rejecting on the device ends the request without a signature
 
@@ -128,7 +129,7 @@ $ device-console reject
 
 **And** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.
 
 ## Approving on the device releases the signature
 
@@ -175,6 +176,151 @@ Read with `INS_RESULT_LEN` and `INS_RESULT_CHUNK`, as `trusted-client` does.
 
 - ✓ The audit log holds 1 signing operation, 1 approval.
 
+**When** the host reads public key 1
+
+```text
+>> 80 5B 01 00 00
+<< SW 9000   (66 bytes)
+```
+
+**Then** the card answers "0x9000"
+
+- ✓ The card answered SW 0x9000.
+
+**And** the signature the host fetched verifies with the key the card gave
+
+```console
+$ openssl pkey -pubin -inform DER -in <tmp>/card-pub.der -out <tmp>/card-pub.pem
+```
+
+`signature.asn1`:
+```text
+asn1=SEQUENCE:ecdsa_sig
+
+[ecdsa_sig]
+r=INTEGER:<hex>
+s=INTEGER:<hex>
+```
+
+```console
+$ openssl asn1parse -genconf <tmp>/signature.asn1 -out <tmp>/signature.der
+    <offsets> cons: SEQUENCE          
+    <offsets> prim: INTEGER           :<hex>
+   <offsets> prim: INTEGER           :<hex>
+```
+
+```console
+$ openssl dgst -sha256 -verify <tmp>/card-pub.pem -signature <tmp>/signature.der <tmp>/message
+Verified OK
+```
+
+- ✓ OpenSSL verifies the signature over the message with the public key the card gave
+
+## A host can log out, and public keys need no login
+
+`INS_DEAUTH` is how a host ends its own login; a PKCS#11 module sends
+it at `C_Logout`. It only closes the card: the request in progress, its
+result and the PIN state are gone. Public keys stay readable, because
+they are in every certificate and every event the device signs, and a
+host needs them to build a request. Reading one signs nothing.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** the host deauthenticates
+
+```text
+>> 80 5C 00 00 00
+<< SW 9000
+```
+
+**Then** the card answers "0x9000"
+
+- ✓ The card answered SW 0x9000.
+
+**When** the host reads public key 1
+
+```text
+>> 80 5B 01 00 00
+<< SW 9000   (66 bytes)
+```
+
+**Then** the card answers "0x9000"
+
+- ✓ The card answered SW 0x9000.
+
+**And** the host received 65 bytes
+
+- ✓ The host received 65 bytes.
+
+**And** it is the CA key's P-256 point
+
+```console
+$ openssl x509 -inform DER -in <tmp>/ca-root.der -pubkey -noout -out <tmp>/ca-root-pub.pem
+```
+
+```console
+$ openssl pkey -pubin -in <tmp>/ca-root-pub.pem -outform DER -out <tmp>/ca-root-pub.der
+```
+
+- ✓ Algorithm `01`, and the point is the public key of the root certificate: `<hex>`.
+
+**When** the host reads public key 2
+
+```text
+>> 80 5B 02 00 00
+<< SW 9000   (33 bytes)
+```
+
+**Then** the card answers "0x9000"
+
+- ✓ The card answered SW 0x9000.
+
+**And** the host received 32 bytes
+
+- ✓ The host received 32 bytes.
+
+**And** it is the Nostr key's x-only coordinate
+
+```console
+$ device-console nostr-pubkey
+{
+  "event": "nostr-pubkey",
+  "pubkey": "<hex>"
+}
+```
+
+- ✓ Algorithm `02`, and the coordinate is the Nostr key the device names: `<hex>`.
+
+**When** the host reads public key 9
+
+```text
+>> 80 5B 09 00 00
+<< SW 6A86
+```
+
+**Then** the card answers "0x6a86"
+
+- ✓ The card answered SW 0x6a86.
+
+**And** the host received 0 bytes
+
+- ✓ The host received 0 bytes.
+
+**When** the host begins a digest request
+
+```text
+>> 80 50 02 02 04   (4 bytes of data)
+<< SW 6982
+```
+
+**Then** the card answers "0x6982"
+
+- ✓ The card answered SW 0x6982.
+
+**And** nothing was signed
+
+- ✓ The audit log shows no signing operation.
+
 ## There is no instruction a host could use to approve
 
 _The steps under [before each scenario](#before-each-scenario) ran first._
@@ -192,7 +338,7 @@ _The steps under [before each scenario](#before-each-scenario) ran first._
 
 **And** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.
 
 ## Three wrong PINs lock the card
 

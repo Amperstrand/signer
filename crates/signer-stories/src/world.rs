@@ -22,8 +22,12 @@ pub struct Story {
     pub last: Option<Run>,
     /// The status word the card answered last.
     pub last_card: Option<u16>,
-    /// Bytes the host fetched with `INS_RESULT_CHUNK`.
+    /// Length of the result the host fetched with `INS_RESULT_CHUNK`, and
+    /// the result itself.
     pub fetched: Option<usize>,
+    pub result: Option<Vec<u8>>,
+    /// A public key the host read with `INS_PUBKEY`: algorithm and point.
+    pub public_key: Option<(u8, Vec<u8>)>,
     pub steps: Vec<Step>,
     /// Paths that differ from run to run, with the placeholder each becomes.
     pub paths: Vec<(String, String)>,
@@ -170,6 +174,8 @@ impl Default for Story {
             last: None,
             last_card: None,
             fetched: None,
+            result: None,
+            public_key: None,
             steps: Vec::new(),
             port: None,
             keep: Vec::new(),
@@ -381,12 +387,21 @@ impl Story {
         Ok(self.card.as_mut().unwrap())
     }
 
-    /// Send an APDU and record the exchange.
+    /// Send an APDU, record the exchange and return the status word.
     pub fn exchange(&mut self, command: Vec<u8>) -> Result<u16, String> {
+        self.exchange_data(command).map(|(_, sw)| sw)
+    }
+
+    /// Send an APDU, record the exchange and return what the device sent.
+    pub fn exchange_data(&mut self, command: Vec<u8>) -> Result<(Vec<u8>, u16), String> {
         let (data, sw) = self.card()?.xch(&command).map_err(|e| e.to_string())?;
         self.last_card = Some(sw);
-        self.record(Evidence::Card(Apdu { command, data, sw }));
-        Ok(sw)
+        self.record(Evidence::Card(Apdu {
+            command,
+            data: data.clone(),
+            sw,
+        }));
+        Ok((data, sw))
     }
 
     /// The command that ran last.

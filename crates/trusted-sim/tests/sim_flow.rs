@@ -273,3 +273,120 @@ fn status_json_is_valid_and_actions_never_approve_from_host() {
     // The PIN in the simulator is the documented default.
     assert_eq!(SIM_PIN, "123456");
 }
+
+#[test]
+fn public_keys_are_read_without_the_pin() {
+    let mut h = Harness::new("pubkey");
+    // Before SELECT the profile is not active.
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5B, 0x01, 0x00]).unwrap_err(),
+        0x6982
+    );
+    assert_eq!(h.select().unwrap(), vec![0x90, 0x00]);
+    // Key 1 is the P-256 CA key: algorithm 01 and its 65-byte point, with
+    // no PIN ever sent.
+    let r = apdu(&mut h.sim, &[0x80, 0x5B, 0x01, 0x00]).unwrap();
+    assert_eq!(r[0], 0x01);
+    assert_eq!(r.len(), 1 + 65 + 2);
+    assert_eq!(r[r.len() - 2..], [0x90, 0x00]);
+    let pk = h.sim.terminal.backend().public_key(1).unwrap();
+    assert_eq!(r[1], 0x04);
+    assert_eq!(r[1..1 + 65], pk.point[..]);
+    // Key 2 is the Nostr key: algorithm 02 and its 32-byte x-only
+    // coordinate.
+    let r = apdu(&mut h.sim, &[0x80, 0x5B, 0x02, 0x00]).unwrap();
+    assert_eq!(r[0], 0x02);
+    assert_eq!(r.len(), 1 + 32 + 2);
+    assert_eq!(r[1..33], h.sim.nostr_pubkey()[..]);
+    // An unknown key, data, or any other P2 is refused.
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5B, 0x09, 0x00]).unwrap_err(),
+        0x6A86
+    );
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5B, 0x01, 0x01]).unwrap_err(),
+        0x6A80
+    );
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5B, 0x01, 0x00, 0x01, 0x00]).unwrap_err(),
+        0x6A80
+    );
+    // A public key signs nothing: with no PIN a request is still refused.
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap_err(), 0x6982);
+}
+
+#[test]
+fn deauth_ends_the_result_the_session_and_the_pin() {
+    let mut h = Harness::new("deauth");
+    let (raw, _) = digest_flow(&mut h);
+    assert_eq!(raw.len(), 64);
+    assert!(matches!(h.sim.ui, trusted_ui::Screen::Completed { .. }));
+    // TT_DEAUTH is a host instruction that only closes.
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5C, 0x00, 0x00]).unwrap(),
+        vec![0x90, 0x00]
+    );
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap_err(), 0x6982);
+    assert!(matches!(h.sim.ui, trusted_ui::Screen::Idle { .. }));
+    // The log shows when the PIN stopped being valid.
+    let audit = std::fs::read_to_string(h.dir.join("audit.jsonl")).unwrap();
+    assert!(audit.lines().any(|line| {
+        line.contains(r#""op":"auth""#) && line.contains(r#""decision":"deauthenticated""#)
+    }));
+    // The host can log in again.
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    // From a review in progress it leaves nothing that could be approved.
+    assert_eq!(h.chunk(&[7u8; 32]).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.review().unwrap()[0], 1);
+    assert!(h.sim.ui.is_review());
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5C, 0x00, 0x00]).unwrap(),
+        vec![0x90, 0x00]
+    );
+    assert!(!h.sim.ui.is_review());
+    assert!(h
+        .console(r#"{"cmd":"approve"}"#)
+        .starts_with(r#"{"event":"error""#));
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    // It takes no data and no parameters, and needs the profile selected.
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5C, 0x01, 0x00]).unwrap_err(),
+        0x6A80
+    );
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5C, 0x00, 0x00, 0x01, 0x00]).unwrap_err(),
+        0x6A80
+    );
+    h.sim.card_selected = false;
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x5C, 0x00, 0x00]).unwrap_err(),
+        0x6982
+    );
+}
+
+#[test]
+fn audit_log_is_valid_json_on_every_line() {
+    let mut h = Harness::new("auditjson");
+    digest_flow(&mut h);
+    let audit = std::fs::read_to_string(h.dir.join("audit.jsonl")).unwrap();
+    let lines: Vec<&str> = audit.lines().collect();
+    assert!(lines.len() >= 6, "a signing session leaves a trail");
+    for line in &lines {
+        let v: serde_json::Value = serde_json::from_str(line)
+            .unwrap_or_else(|e| panic!("invalid audit line {line:?}: {e}"));
+        assert!(v.get("seq").is_some());
+        assert!(v.get("ts_provenance").is_some());
+    }
+    // The first record was written before any session: its session fields
+    // are null, where a session record has numbers.
+    let first: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(first["op"], "auth");
+    assert_eq!(first["app"], serde_json::Value::Null);
+    assert_eq!(first["key_id"], serde_json::Value::Null);
+    assert_eq!(first["session"], serde_json::Value::Null);
+    let last: serde_json::Value = serde_json::from_str(lines[lines.len() - 1]).unwrap();
+    assert_eq!(last["op"], "complete");
+    assert_eq!(last["key_id"], 1);
+}

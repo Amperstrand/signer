@@ -16,12 +16,18 @@
 //! - three token objects that all describe the CA key: the private key
 //!   (`ca-root`, signing only), its public key (`ca-root-public`), and the
 //!   root certificate (`ca-root-cert`), with `CKA_ID = 01`;
-//! - `CKM_ECDSA` over a 32-byte digest, returned as the raw `r || s`
-//!   concatenation (64 bytes) that PKCS#11 v2.40 section 2.3.1 requires.
-//!   Clients convert it to DER for X.509: OpenSSL's PKCS#11 provider does so
-//!   itself, and `pkcs11-tool` writes it verbatim. The device labels every
-//!   such operation DIGEST ONLY;
+//! - `CKM_ECDSA`, returned as the raw `r || s` concatenation (64 bytes) that
+//!   PKCS#11 v2.40 section 2.3.1 requires. Clients convert it to DER for
+//!   X.509: OpenSSL's PKCS#11 provider does so itself, and `pkcs11-tool`
+//!   writes it verbatim. An input of any length is taken, as the standard
+//!   says, and reduced to the 32 bytes the device signs. The device labels
+//!   every such operation DIGEST ONLY;
 //! - the device PIN at `C_Login`, and a login requirement at `C_SignInit`.
+//!   `C_Logout`, the last `C_CloseSession` and `C_Finalize` end the login on
+//!   the device too (`TT_DEAUTH`);
+//! - the CA public key, read from the device (`TT_PUBKEY`) when the module
+//!   starts. The root certificate comes from the simulator's fixtures, and
+//!   the module does not start unless the two describe one key.
 //!
 //! Not provided: key generation or import, token or PIN management, RSA,
 //! AES, digests, verify, wrap/unwrap, and persistence across simulator

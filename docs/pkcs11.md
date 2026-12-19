@@ -17,13 +17,15 @@ as three objects sharing `CKA_ID = 01`:
 | public key | `ca-root-public` | the SEC1 point and P-256 parameters |
 | certificate | `ca-root-cert` | the root certificate (`CKA_VALUE`) |
 
-- Mechanism: `CKM_ECDSA` over a 32-byte digest. The result is the raw `r || s`
-  pair, 64 bytes, as PKCS#11 v2.40 section 2.3.1 requires ("the concatenation
-  of the ECDSA values r and s ... always of length 2 nLen"). Clients convert
-  it to DER for X.509: OpenSSL's provider does it itself, and `pkcs11-tool`
-  writes it verbatim.
+- Mechanism: `CKM_ECDSA`. The result is the raw `r || s` pair, 64 bytes, as
+  PKCS#11 v2.40 section 2.3.1 requires ("the concatenation of the ECDSA
+  values r and s ... always of length 2 nLen"). Clients convert it to DER for
+  X.509: OpenSSL's provider does it itself, and `pkcs11-tool` writes it
+  verbatim.
 - Login: `C_Login` verifies the PIN on the device. Login belongs to the
-  token, closing the last session ends it, and `C_SignInit` refuses with
+  token, and it ends on the device: `C_Logout`, closing the last session,
+  `C_Finalize` and a failure while signing each send `TT_DEAUTH`, so the
+  card needs the PIN again. `C_SignInit` refuses with
   `CKR_USER_NOT_LOGGED_IN` until then.
 - Not provided: key generation or import, token or PIN management, RSA, AES,
   digests on the token, `C_Verify`, wrap/unwrap, and persistence across
@@ -55,7 +57,7 @@ function of the same name, which keeps the argument checks in one place:
 | `C_GetFunctionList` | registers the signer backend; the framework's list says version 2.04 |
 | `C_GetInfo`, `C_GetSlotInfo`, `C_GetTokenInfo` | identity strings; the framework reports "google", Cryptoki 3.1, and no login requirement |
 | `C_Initialize`, `C_Finalize` | start and stop the simulator in self-contained mode |
-| `C_Login`, `C_Logout` | the framework accepts any login; here the device verifies the PIN |
+| `C_Login`, `C_Logout` | the framework accepts any login; here the device verifies the PIN, and a logout ends it on the device |
 | `C_GetSessionInfo` | the framework reports every session as logged in, so clients never send the PIN |
 | `C_OpenSession`, `C_CloseSession`, `C_CloseAllSessions` | track open sessions, so the last close logs out |
 | `C_SignInit` | require a login before a signing context exists, and start a new device operation |
@@ -63,9 +65,20 @@ function of the same name, which keeps the argument checks in one place:
 | `C_FindObjectsInit`, `C_FindObjects`, `C_FindObjectsFinal` | list objects in a stable order; the framework's object store is a hash map, so its order changes from run to run |
 
 Signatures are not transformed: the device already returns `r || s`. RustCrypto
-(`p256`) verifies them in tests, and `x509-cert` checks at start-up that the
-certificate and the public point in the simulator's fixtures describe the same
-key.
+(`p256`) verifies them in tests.
+
+## Where the objects come from
+
+- The **public key** is read from the device with `TT_PUBKEY` when the module
+  starts. A token serves its own public key; nothing on the host has to be
+  trusted for it.
+- The **certificate** is read from the simulator's fixtures directory
+  (`SIGNER_SIM_FIXTURES/ca_root.der`), because the simulator composes its own
+  root certificate outside the card protocol and offers no instruction to
+  read it. `x509-cert` checks at start-up that the key the device gave is
+  the one in that certificate, and the module does not initialize if they
+  differ. On real hardware the root certificate is published by whoever
+  operates the CA, and the module would take it from configuration.
 
 ## Signing rules
 
@@ -73,14 +86,22 @@ key.
   application, which reviews it as "DIGEST ONLY - the terminal has NOT seen
   any content". Hashing happens in the client (OpenSSL hashes in software when
   the token offers no digest mechanism).
+- **Any length is taken.** PKCS#11 gives `CKM_ECDSA` an input of any length
+  and has the token reduce it to the order of the curve (v2.40, Current
+  Mechanisms, section 2.3.6: "Input the entire raw digest. Internally, this
+  will be truncated"). A 20-byte hash is padded on the left and a 64-byte one
+  keeps its leftmost 32 bytes, so a client that hashes with SHA-1 or SHA-512
+  is signed as it is on any other token. SoftHSMv2 is the reference: its
+  signatures over 20-, 31- and 33-byte inputs verify for the same 32 bytes.
+  The module used to refuse them with `CKR_ARGUMENTS_BAD`.
 - **Once per operation.** A client may call `C_Sign` once to learn the
   signature length and again to fetch it (`pkcs11-tool` does). The device
   signs at the first call; the second is answered from that result, and a new
   `C_SignInit` asks the device again. The e2e test asserts one audit `sign`
   record per client signature.
 - **Fail closed.** If the device refuses or the transport fails during
-  signing, the login is dropped and the next `C_SignInit` reports
-  `CKR_USER_NOT_LOGGED_IN`.
+  signing, the login is ended on the device and the next `C_SignInit`
+  reports `CKR_USER_NOT_LOGGED_IN`.
 
 ## Running modes
 
@@ -179,6 +200,7 @@ device refused, its status word.
 | key loading and signing through a provider | `openssl pkey`, `openssl pkeyutl` |
 | CA issuance with the token key | `openssl ca`, `openssl verify` |
 | login state, token-wide login, last-session logout, raw signature | `cargo test -p trusted-pkcs11` (`cryptoki` client) |
+| the public key is the device's, read with `TT_PUBKEY` | start-up check against the certificate, the [card-protocol story](stories/talk-to-the-card-directly.md) |
 
 The [HSM-tooling story](stories/use-standard-hsm-tooling.md) runs every
 shell row and shows the output; its OpenSSL provider scenarios are left out

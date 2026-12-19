@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use trusted_client::{
     apdu, APP_CA_ISSUANCE, APP_NOSTR_EVENT, APP_RAW_DIGEST, INS_BEGIN, INS_CHUNK, INS_COMMIT,
-    INS_REVIEW, INS_SELECT, INS_VERIFY, MECH_ECDSA_PREHASHED, MECH_ECDSA_SHA256,
-    MECH_SCHNORR_BIP340, PROFILE_AID, SIM_PIN,
+    INS_DEAUTH, INS_PUBKEY, INS_REVIEW, INS_SELECT, INS_VERIFY, MECH_ECDSA_PREHASHED,
+    MECH_ECDSA_SHA256, MECH_SCHNORR_BIP340, PROFILE_AID, SIM_PIN, SW_OK,
 };
 
 use crate::transcript::{Apdu, Audit, Evidence};
@@ -389,12 +389,13 @@ async fn host_submits_certificate(w: &mut Story, step: &cucumber::gherkin::Step)
 #[given(expr = "the host submits the Nostr event for review")]
 async fn host_submits_nostr(w: &mut Story, step: &cucumber::gherkin::Step) {
     w.begin(step);
-    // The event must name the device's own key. The console stands in for
-    // reading the public key off the device.
-    let pubkey = w.console("nostr-pubkey").unwrap()["pubkey"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    // The event must name the device's own key: the host reads it off the
+    // card, as it would from any token.
+    let (data, sw) = w
+        .exchange_data(apdu(0x80, INS_PUBKEY, 2, 0x00, &[]))
+        .unwrap();
+    assert_eq!(sw, SW_OK, "the card did not give its Nostr key");
+    let pubkey = hex(&data[1..]);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -455,7 +456,49 @@ async fn host_fetches(w: &mut Story, step: &cucumber::gherkin::Step) {
         .unwrap()
         .expect("the device left no result");
     w.fetched = Some(result.len());
+    w.result = Some(result);
     w.note("Read with `INS_RESULT_LEN` and `INS_RESULT_CHUNK`, as `trusted-client` does.");
+}
+
+/// Read a public key off the card with `INS_PUBKEY`. Whatever the device
+/// answered is kept: the point on success, nothing on a refusal.
+fn read_public_key(w: &mut Story, key: u8) {
+    let (data, sw) = w
+        .exchange_data(apdu(0x80, INS_PUBKEY, key, 0x00, &[]))
+        .unwrap();
+    if sw == SW_OK {
+        let (algorithm, point) = data.split_first().expect("an algorithm code");
+        w.public_key = Some((*algorithm, point.to_vec()));
+        w.fetched = Some(point.len());
+    } else {
+        w.public_key = None;
+        w.fetched = Some(0);
+    }
+}
+
+#[when(expr = "the host reads public key {int}")]
+async fn host_reads_key(w: &mut Story, step: &cucumber::gherkin::Step, key: u64) {
+    w.begin(step);
+    read_public_key(w, u8::try_from(key).expect("a key id is one byte"));
+}
+
+#[when(expr = "the host deauthenticates")]
+async fn host_deauthenticates(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    w.exchange(apdu(0x80, INS_DEAUTH, 0x00, 0x00, &[])).unwrap();
+}
+
+#[when(expr = "the host begins a digest request")]
+async fn host_begins_digest(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    w.exchange(apdu(
+        0x80,
+        INS_BEGIN,
+        APP_RAW_DIGEST,
+        MECH_ECDSA_PREHASHED,
+        &32u32.to_be_bytes(),
+    ))
+    .unwrap();
 }
 
 // ------------------------------------------------------------------- then
@@ -668,7 +711,14 @@ fn openssl_verifies_raw(w: &mut Story, key: &str, message: &str) {
         "openssl dgst -sha256 -verify <tmp>/{key} -signature <tmp>/signature.der <tmp>/{message}"
     ));
     expect_status(w, 0);
-    w.check("OpenSSL verifies the signature over the message with the CA public key");
+    let with = if key == "card-pub.pem" {
+        "the public key the card gave"
+    } else {
+        "the CA public key"
+    };
+    w.check(format!(
+        "OpenSSL verifies the signature over the message with {with}"
+    ));
 }
 
 #[then(expr = "the digest signature verifies with OpenSSL")]
@@ -752,7 +802,13 @@ async fn nothing_signed(w: &mut Story, step: &cucumber::gherkin::Step) {
     w.begin(step);
     let audit = w.audit().unwrap();
     assert_eq!(audit.sign, 0, "the audit log holds {}", audit.describe());
-    w.check(format!("The audit log holds {}.", audit.describe()));
+    let other = audit.describe();
+    let other = if other == "no records" {
+        String::new()
+    } else {
+        format!(" It also holds {other}.")
+    };
+    w.check(format!("The audit log shows no signing operation.{other}"));
 }
 
 #[then(expr = "the audit log holds {int} wrong PIN attempt(s) and {int} lockout(s)")]
@@ -811,6 +867,74 @@ async fn received(w: &mut Story, step: &cucumber::gherkin::Step, expected: usize
     w.begin(step);
     assert_eq!(w.fetched, Some(expected), "the result has another length");
     w.check(format!("The host received {expected} bytes."));
+}
+
+/// The public key the host read last, as algorithm code and point.
+fn read_key(w: &mut Story) -> (u8, Vec<u8>) {
+    w.public_key
+        .clone()
+        .expect("the host has read no public key")
+}
+
+#[then(expr = "it is the CA key's P-256 point")]
+async fn it_is_the_ca_point(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let (algorithm, point) = read_key(w);
+    assert_eq!(algorithm, 1, "the algorithm code is not P-256");
+    assert_eq!(point.len(), 65, "the point is not 65 bytes");
+    assert_eq!(point[0], 0x04, "the point is not uncompressed");
+    // The root certificate that the CA key issued says the same.
+    let fixtures = &w
+        .sim
+        .as_ref()
+        .expect("the simulator is running")
+        .fixtures_dir;
+    std::fs::copy(fixtures.join("ca_root.der"), w.dir.join("ca-root.der")).unwrap();
+    w.run(
+        "openssl x509 -inform DER -in <tmp>/ca-root.der -pubkey -noout -out <tmp>/ca-root-pub.pem",
+    );
+    expect_status(w, 0);
+    w.run("openssl pkey -pubin -in <tmp>/ca-root-pub.pem -outform DER -out <tmp>/ca-root-pub.der");
+    expect_status(w, 0);
+    let spki = std::fs::read(w.dir.join("ca-root-pub.der")).unwrap();
+    assert_eq!(
+        spki.get(spki.len() - 65..),
+        Some(point.as_slice()),
+        "the point is not the public key of the root certificate"
+    );
+    w.check(format!(
+        "Algorithm `01`, and the point is the public key of the root certificate: `{}`.",
+        hex(&point)
+    ));
+}
+
+#[then(expr = "it is the Nostr key's x-only coordinate")]
+async fn it_is_the_nostr_key(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let (algorithm, point) = read_key(w);
+    assert_eq!(algorithm, 2, "the algorithm code is not secp256k1");
+    assert_eq!(point.len(), 32, "the coordinate is not 32 bytes");
+    // The device's console, the other way to ask it, says the same.
+    let shown = w.console("nostr-pubkey").unwrap()["pubkey"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(hex(&point), shown, "the card and the console disagree");
+    w.check(format!(
+        "Algorithm `02`, and the coordinate is the Nostr key the device names: `{shown}`."
+    ));
+}
+
+#[then(expr = "the signature the host fetched verifies with the key the card gave")]
+async fn signature_verifies_with_read_key(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let (_, point) = read_key(w);
+    std::fs::write(w.dir.join("card-pub.der"), subject_public_key_info(&point)).unwrap();
+    w.run("openssl pkey -pubin -inform DER -in <tmp>/card-pub.der -out <tmp>/card-pub.pem");
+    expect_status(w, 0);
+    let result = w.result.clone().expect("the host has fetched no result");
+    std::fs::write(w.dir.join("signature.raw"), result).unwrap();
+    openssl_verifies_raw(w, "card-pub.pem", "message");
 }
 
 #[then(expr = "the token offers the objects:")]

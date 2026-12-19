@@ -26,6 +26,7 @@ content-aware authorization. This project does not pretend it does.
 | Companion client (`scripts/trusted/demo_cert_issue.py`) | profile APDUs over the simulator's TCP card surface | content-aware: full CSR reaches the terminal; terminal parses, verifies PoP, applies policy, builds TBS, signs |
 | Digest flow (`TT_BEGIN P1=02 P2=02`) | profile APDUs | digest approval only; review says DIGEST ONLY |
 | `TT_REJECT` / `TT_CANCEL` | profile APDUs | host may only say no/cancel; approval is local-only |
+| `TT_PUBKEY` / `TT_DEAUTH` | profile APDUs | a host reads public keys without the PIN and ends its own login; neither can open the terminal |
 | `trusted-sim` integration tests | direct `apdu()` calls | same contract without TCP |
 
 On hardware the same APDU contract can ride CCID XfrBlock for the AID

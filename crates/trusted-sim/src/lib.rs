@@ -29,7 +29,7 @@ use trusted_ca::{
 };
 use trusted_core::app::{DigestApplication, SerialSource};
 use trusted_core::audit::{AuditEvent, AuditSink};
-use trusted_core::backend::SignBackend;
+use trusted_core::backend::{KeyAlg, SignBackend};
 use trusted_core::clock::TrustedClock;
 use trusted_core::error::TerminalError;
 use trusted_core::Terminal;
@@ -86,20 +86,8 @@ impl AuditSink for FileAudit {
             .append(true)
             .open(&self.path)
         {
-            let line = alloc::format!(
-                "{{\"seq\":{},\"op\":\"{}\",\"app\":\"{}\",\"key_id\":{},\"session\":{},\"op_id\":{},\"content_fp\":\"{}\",\"decision\":\"{}\",\"signing\":\"{}\",\"ts_ms\":{},\"ts_provenance\":\"{}\"}}\n",
-                ev.seq,
-                ev.op.name(),
-                ev.app.map(|a| a.name()).unwrap_or("none"),
-                ev.key_id.map(|k| k.to_string()).unwrap_or("none".into()),
-                ev.session.map(|s| s.to_string()).unwrap_or("none".into()),
-                ev.op_id.map(|o| o.to_string()).unwrap_or("none".into()),
-                ev.content_fp.map(|c| hex(&c[..8])).unwrap_or_default(),
-                ev.decision.unwrap_or(""),
-                ev.signing.unwrap_or(""),
-                ev.ts_ms,
-                ev.ts_provenance,
-            );
+            let mut line = ev.to_json_line();
+            line.push('\n');
             let _ = f.write_all(line.as_bytes());
         }
     }
@@ -567,7 +555,73 @@ pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
             sim.ui = Screen::Cancelled;
             Ok(vec![0x90, 0x00])
         }
+        // TT_PUBKEY: P1 = key id, no data. A public key is public: it is in
+        // every certificate and every event the device signs, and a host
+        // needs it to build a request. SELECT is required; the PIN is not.
+        // Response: algorithm ‖ point ‖ 9000. 01 is P-256 with its 65-byte
+        // uncompressed point, 02 is secp256k1 with its 32-byte x-only
+        // coordinate. An unknown key is 6A86.
+        0x5B => {
+            if !sim.card_selected {
+                return Err(0x6982);
+            }
+            if !data.is_empty() || p2 != 0 {
+                return Err(0x6A80);
+            }
+            let key = sim
+                .terminal
+                .backend()
+                .public_key(p1)
+                .map_err(|_| 0x6A86_u16)?;
+            let algorithm = match key.algorithm {
+                KeyAlg::EcP256 => 0x01u8,
+                KeyAlg::Secp256k1 => 0x02,
+            };
+            let mut out = vec![algorithm];
+            out.extend_from_slice(&key.point);
+            Ok(out.into_iter().chain([0x90, 0x00]).collect())
+        }
+        // TT_DEAUTH: no data. The host ends its own login, as a PKCS#11
+        // module does at C_Logout. It can only make the terminal more
+        // closed: the session, any result and the PIN state are gone, and
+        // the display leaves the review.
+        0x5C => {
+            if !sim.card_selected {
+                return Err(0x6982);
+            }
+            if !data.is_empty() || p1 != 0 || p2 != 0 {
+                return Err(0x6A80);
+            }
+            sim.terminal.deauthenticate();
+            sim.clear_result();
+            sim.pin_verified = false;
+            sim.ui = idle_screen(sim);
+            Ok(vec![0x90, 0x00])
+        }
         _ => Err(0x6D00),
+    }
+}
+
+/// The idle screen: the CA and the keys the device holds.
+fn idle_screen(sim: &Sim) -> Screen {
+    let keys = sim
+        .terminal
+        .backend()
+        .discover()
+        .unwrap_or_default()
+        .iter()
+        .map(|d| {
+            alloc::format!(
+                "id {} · {} · {}",
+                d.key_id,
+                d.label,
+                d.origin == trusted_core::backend::KeyOrigin::Generated
+            )
+        })
+        .collect();
+    Screen::Idle {
+        ca: sim.ca_display.clone(),
+        keys,
     }
 }
 

@@ -137,4 +137,4 @@ signer-cli: digest must be 32 bytes
 
 **And** nothing was signed
 
-- ✓ The audit log holds no records.
+- ✓ The audit log shows no signing operation.

@@ -239,7 +239,7 @@ Aborting.
 
 **And** nothing was signed
 
-- ✓ The audit log holds 1 wrong PIN.
+- ✓ The audit log shows no signing operation. It also holds 1 wrong PIN.
 
 ## Load the key through OpenSSL's PKCS#11 provider
 

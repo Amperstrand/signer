@@ -1,8 +1,10 @@
 # Trusted Terminal Profile (TTP) APDU contract
 
 Status: implemented by `trusted-sim::apdu` and pinned by
-`crates/trusted-sim/tests/sim_flow.rs`. The same contract is intended to
-ride CCID XfrBlock or CCID Escape on hardware.
+`crates/trusted-sim/tests/sim_flow.rs`, and shown from a host's point of
+view by the [card-protocol story](stories/talk-to-the-card-directly.md).
+The same contract is intended to ride CCID XfrBlock or CCID Escape on
+hardware.
 
 AID: `F0 54 54 50 01` (5 bytes). CLA `0x80` for profile commands; SELECT
 uses CLA `0x00`. All multi-byte integers are big-endian.
@@ -119,6 +121,32 @@ Host-initiated rejection. The host may only say no. Response `9000`, or
 Host-initiated cancellation. The host may only cancel. Response `9000`, or
 `6A86` if not cancellable.
 
+### TT_PUBKEY — `80 5B P1 00`
+
+P1 = key id. Returns a device public key:
+
+```
+alg ‖ point ‖ 9000
+```
+
+| alg | key | point |
+|---|---|---|
+| `01` | P-256 | the 65-byte uncompressed point |
+| `02` | secp256k1 | the 32-byte x-only coordinate |
+
+The profile must be selected; the PIN is not. Public keys are public (they
+are in every certificate and every event the device signs), and a host needs
+them to build a request. Reading one changes nothing and signs nothing.
+`6A86` for an unknown key, `6A80` with data or any other P2.
+
+### TT_DEAUTH — `80 5C 00 00`
+
+The host ends its own login, as a PKCS#11 module does at `C_Logout`. It can
+only make the terminal more closed: the session in progress, any result and
+the PIN state are gone, and the display leaves the review. It is the same as
+a cleanup, and it is recorded in the audit log. Response `9000`; `6A80` with
+data, P1 or P2 set.
+
 ## Nostr event flow
 
 ```
@@ -175,6 +203,19 @@ TT_RESULT_CHUNK       -> raw r||s (64 bytes)
 The signature is over the supplied digest. It is **not** a signature over
 `SHA256(digest)`. The review and audit label the operation as digest-only.
 
+## Reading a public key, and logging out
+
+```
+SELECT
+TT_PUBKEY  P1=01  -> 01 ‖ P-256 point ‖ 9000      (no PIN sent)
+TT_PUBKEY  P1=02  -> 02 ‖ x-only coordinate ‖ 9000
+... VERIFY, a request, its result ...
+TT_DEAUTH          -> 9000                        (session, result and PIN gone)
+```
+
+`trusted-client` reads the Nostr key this way before it builds an event, and
+the PKCS#11 module reads the CA key this way when it starts.
+
 ## Security properties
 
 - No APPROVE APDU exists; approval is a local UI event.
@@ -185,3 +226,9 @@ The signature is over the supplied digest. It is **not** a signature over
   removes it.
 - The host never supplies the signed bytes for the CA path. For the digest
   path, the host supplies a digest and the UI says so explicitly.
+- What a host can read without the PIN is public: the public keys, and the
+  session state (`TT_STATUS`). A device therefore shows its CA identity and
+  its Nostr key to anyone who can reach the card.
+- `TT_DEAUTH` is a host instruction that only closes. A host that vanishes
+  without sending it leaves the PIN verified until a reset, as a smart card
+  does when a reader is unplugged; there is no idle timeout yet.

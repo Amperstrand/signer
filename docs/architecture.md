@@ -182,8 +182,12 @@ full contract, including status words and the digest flow, is in
 | TT_STATUS | `5A` | session state byte |
 | TT_REJECT | `55` | host may only say no |
 | TT_CANCEL | `56` | host may cancel |
+| TT_PUBKEY | `5B` | a public key; needs the profile selected, not the PIN |
+| TT_DEAUTH | `5C` | the host ends its own login; session, result and PIN state are gone |
 
-There is **no APPROVE APDU**. A host that sends `0x54` gets `6D00`.
+There is **no APPROVE APDU**. A host that sends `0x54` gets `6D00`. The two
+instructions a host can use without the PIN, `TT_PUBKEY` and `TT_STATUS`,
+return public information and change nothing.
 
 ## 6. Backend contract
 

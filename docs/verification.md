@@ -1,6 +1,6 @@
 # Verification
 
-Last host run: 2026-12-19, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13, OpenSC
+Last host run: 2026-12-20, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13, OpenSC
 `pkcs11-tool`, OpenSSL `pkcs11-provider` 0.3, Python 3.12 with
 `cryptography`, `secp256k1`, and `bech32`.
 
@@ -57,7 +57,7 @@ run the real tools against a simulator of their own and are rendered into the
 | [Issue a certificate](stories/issue-a-certificate.md) | 3 | OpenSSL verifies the issued certificate against the CA root and reads back its subject, issuer, CA:FALSE, key usage and SAN; a name outside the policy and a request altered after signing are refused |
 | [Sign a digest](stories/sign-a-digest.md) | 2 | the review says DIGEST ONLY; the raw signature verifies with the OpenSSL CLI after conversion to DER; a digest of the wrong length is refused |
 | [Use standard HSM tooling](stories/use-standard-hsm-tooling.md) | 8 | through PKCS#11: `pkcs11-tool` lists, exports the certificate and signs; the signature verifies with OpenSSL; a wrong PIN is refused; OpenSSL's provider loads the key, which it cannot print; it signs, and `openssl ca` issues a certificate that chains to the root |
-| [Talk to the card directly](stories/talk-to-the-card-directly.md) | 6 | the security rules at the wire: commit before approval is `6982`, reject then commit is `6985`, approval then commit returns a 64-byte result, INS `0x54` is `6D00`, three wrong PINs lock the card; and the Python demonstration, written from the documentation alone, passes |
+| [Talk to the card directly](stories/talk-to-the-card-directly.md) | 7 | the security rules at the wire: commit before approval is `6982`, reject then commit is `6985`, approval then commit returns a 64-byte result that verifies with the key read off the card, INS `0x54` is `6D00`, three wrong PINs lock the card, public keys can be read without a login and a logout closes the card; and the Python demonstration, written from the documentation alone, passes |
 
 In all of them, every signing operation is matched by exactly one approval in
 the device's audit log, and every refusal by no signature at all. A step
@@ -72,7 +72,7 @@ simulator matches hardware, or anything about performance.
 
 | suite | count | proof |
 |---|---:|---|
-| `trusted-core` unit | 7 | approval-binding sensitivity, session wipe, clock provenance, stable error codes, DER signature conversion |
+| `trusted-core` unit | 10 | approval-binding sensitivity, session wipe, clock provenance, stable error codes, DER signature conversion; every audit record is one line of JSON, with `null` where a field does not apply, and text that would break a line is escaped |
 | `trusted-core` integration | 8 | PIN before session, no sign before approval, reject/cancel terminal, cleanup deauth, timeout, backend failure leaves no result, public-key failure fails closed, self-verify error fails closed |
 | `trusted-backend` | 10 | sign/verify roundtrip, PIN enforcement and lockout, unknown key rejection, software vs generated origin, virtual-card session semantics, mock failure injection |
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
@@ -80,16 +80,16 @@ simulator matches hardware, or anything about performance.
 | `trusted-nostr` | 13 | NIP-01 parse/ID vector, malformed input, control/bidi rejection, policy matrix, policy JSON roundtrip and example config, device-pubkey binding, Schnorr sign/verify, PIN lockout |
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` | 1 | paging and action selection |
-| `trusted-sim` integration | 6 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
+| `trusted-sim` integration | 9 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every line of an audit log parses as JSON |
 | `trusted-sim` card surface | 1 | an idle connection does not block another; both reach the same card |
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
-| `trusted-pkcs11` unit | 7 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification |
-| `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; a listing in a stable order; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature; logout and last-session logout |
-| `signer-stories` unit | 5 | the walkthrough renderer: placeholders replace per-run values; audit records are counted; the background is shown once and blank lines collapse; link anchors |
+| `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
+| `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; a listing in a stable order; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature, also for a 20-byte and a 64-byte hash; the public key is the device's and a certificate of another key is refused; logout and last-session logout, which end the login on the device too |
+| `signer-stories` unit | 6 | the walkthrough renderer: placeholders replace per-run values; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 83 Rust tests, plus the 27 story scenarios (208 steps).
+Total: 91 Rust tests, plus the 28 story scenarios (231 steps).
 
 ## What the demo proves
 

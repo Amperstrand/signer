@@ -25,6 +25,8 @@ pub const INS_COMMIT: u8 = 0x57;
 pub const INS_RESULT_LEN: u8 = 0x58;
 pub const INS_RESULT_CHUNK: u8 = 0x59;
 pub const INS_STATUS: u8 = 0x5A;
+pub const INS_PUBKEY: u8 = 0x5B;
+pub const INS_DEAUTH: u8 = 0x5C;
 pub const INS_VERIFY: u8 = 0x20;
 pub const INS_SELECT: u8 = 0xA4;
 
@@ -175,6 +177,57 @@ impl CardClient {
         self.xch(&apdu(0x80, INS_STATUS, 0x00, 0x00, &[]))
     }
 
+    /// Read a device public key (`TT_PUBKEY`), before any PIN is verified:
+    /// its algorithm code and point.
+    pub fn public_key(&mut self, key_id: u8) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_PUBKEY, key_id, 0x00, &[]))
+    }
+
+    /// End the login on the device (`TT_DEAUTH`): the PIN has to be verified
+    /// again before another request.
+    pub fn deauthenticate(&mut self) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_DEAUTH, 0x00, 0x00, &[]))
+    }
+
+    /// Read a public key and check that it has the shape its algorithm
+    /// code promises.
+    pub fn read_public_key(&mut self, key_id: u8) -> CardResult<PublicKey> {
+        let (resp, sw) = self.public_key(key_id)?;
+        if sw != SW_OK {
+            return Err(CardError::Refused(sw));
+        }
+        let Some((&algorithm, point)) = resp.split_first() else {
+            return Err(CardError::Protocol("public key without algorithm"));
+        };
+        let bytes = match algorithm {
+            1 => 65,
+            2 => 32,
+            _ => return Err(CardError::Protocol("unknown public key algorithm")),
+        };
+        if point.len() != bytes {
+            return Err(CardError::Protocol("public key of unexpected length"));
+        }
+        Ok(PublicKey {
+            algorithm,
+            point: point.to_vec(),
+        })
+    }
+
+    /// Select the applet, then read a public key off the device.
+    pub fn device_public_key(&mut self, key_id: u8) -> CardResult<PublicKey> {
+        let (_, sw) = self.select()?;
+        if sw != SW_OK {
+            return Err(CardError::Refused(sw));
+        }
+        self.read_public_key(key_id)
+    }
+
+    /// End the login on the device.
+    pub fn end_login(&mut self) -> CardResult<()> {
+        let step = self.deauthenticate();
+        self.expect_ok(step)
+    }
+
     fn expect_ok(&mut self, step: std::io::Result<(Vec<u8>, u16)>) -> CardResult<()> {
         let (_, sw) = step?;
         if sw == SW_OK {
@@ -250,6 +303,15 @@ impl CardClient {
 
 /// Largest payload of one `INS_CHUNK`.
 pub const CHUNK_BYTES: u8 = 255;
+
+/// A device public key as `TT_PUBKEY` returns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicKey {
+    /// Algorithm code: `1` is P-256, `2` is secp256k1.
+    pub algorithm: u8,
+    /// The 65-byte uncompressed point, or the 32-byte x-only coordinate.
+    pub point: Vec<u8>,
+}
 
 /// A review as the device presents it: what the user sees before approving.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -476,14 +538,6 @@ impl SimChild {
 
     pub fn console(&mut self, cmd: &str) -> Result<Value, String> {
         self.console_json(serde_json::json!({ "cmd": cmd }))
-    }
-
-    pub fn nostr_pubkey(&mut self) -> Result<String, String> {
-        let v = self.console("nostr-pubkey")?;
-        v.get("pubkey")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| "no nostr-pubkey in console response".to_string())
     }
 
     pub fn card(&self) -> Result<CardClient, String> {

@@ -23,6 +23,9 @@ the STM32F469 target check, the blink binary link, the end-to-end demo
 - Reject/cancel are terminal and never produce a signature.
 - A result is bound to the exact completed session; cleanup or a new session
   clears it.
+- `TT_PUBKEY` needs no PIN, so it returns public points only and changes
+  nothing. `TT_DEAUTH` is the one host instruction that touches the PIN
+  state, and it only clears it: a logout must reach the device.
 - Do not add a signing path that bypasses `Terminal` or the backend trait.
 - Nostr: the device computes the event ID; `id` and `sig` are rejected in
   the input; the event `pubkey` must equal the device key; the policy is

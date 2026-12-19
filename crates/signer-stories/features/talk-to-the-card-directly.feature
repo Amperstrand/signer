@@ -30,6 +30,33 @@ Feature: Talk to the card without the first-party client
     When the host fetches the result
     Then the host received 64 bytes
     And the device audit log shows 1 approved signing operation
+    When the host reads public key 1
+    Then the card answers "0x9000"
+    And the signature the host fetched verifies with the key the card gave
+
+  Scenario: A host can log out, and public keys need no login
+    `INS_DEAUTH` is how a host ends its own login; a PKCS#11 module sends
+    it at `C_Logout`. It only closes the card: the request in progress, its
+    result and the PIN state are gone. Public keys stay readable, because
+    they are in every certificate and every event the device signs, and a
+    host needs them to build a request. Reading one signs nothing.
+
+    When the host deauthenticates
+    Then the card answers "0x9000"
+    When the host reads public key 1
+    Then the card answers "0x9000"
+    And the host received 65 bytes
+    And it is the CA key's P-256 point
+    When the host reads public key 2
+    Then the card answers "0x9000"
+    And the host received 32 bytes
+    And it is the Nostr key's x-only coordinate
+    When the host reads public key 9
+    Then the card answers "0x6a86"
+    And the host received 0 bytes
+    When the host begins a digest request
+    Then the card answers "0x6982"
+    And nothing was signed
 
   Scenario: There is no instruction a host could use to approve
     When the host sends the instruction "0x54"

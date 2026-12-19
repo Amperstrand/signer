@@ -49,6 +49,8 @@ it, parses strictly, and rejects what it does not fully understand.
 | A12 | brute-force PIN | try counter, `6983` lockout; backend enforces | `trusted-backend` |
 | A13 | read a previous session's result | result is bound to the exact completed session; cleanup/new session clears it | `trusted-sim` |
 | A14 | silently truncate malformed APDUs | strict `Lc`/length checks return `6700` | `trusted-sim::apdu` |
+| A15 | learn a secret or a signature through `TT_PUBKEY`, which needs no PIN | it returns public points only, changes no state and reaches no backend method that signs; signing still needs `VERIFY` | `trusted-sim::apdu`, `sim_flow` |
+| A16 | keep using a login after the host that owns it has finished | `TT_DEAUTH` ends the session, the result and the PIN state on the device, and is recorded; the PKCS#11 module sends it at logout | `Terminal::deauthenticate`, `trusted-pkcs11` |
 
 ## 4. Explicit gaps
 
@@ -58,6 +60,12 @@ it, parses strictly, and rejects what it does not fully understand.
   `VirtualCardBackend` (a simulation) and a future hardware backend model
   non-extractability.
 - Audit records are plain JSON lines, not authenticated.
+- Public keys can be read without the PIN (`TT_PUBKEY`). This is accepted:
+  they are public by nature. It does mean the device shows which CA it is
+  and which Nostr key it holds to anyone who can reach the card.
+- A verified PIN lasts until a `TT_DEAUTH`, a cleanup or a reset. A host
+  that disappears without logging out leaves the card unlocked, as a smart
+  card stays unlocked when its reader is unplugged. There is no idle timeout.
 - The APDU surface is plaintext; no secure messaging yet.
 - The PKCS#11 module is a read-only simulator surface: it signs only after the device verifies the PIN, it auto-approves in the simulator, and it is not a production HSM.
 - No physical STM32F469 run, no signer Renode lane, no LCD/touch, and no hardware key storage. The blink image boots under Renode.
@@ -76,6 +84,7 @@ it, parses strictly, and rejects what it does not fully understand.
 5. Never log secrets (keys, PINs). The audit schema has no free-text field
    fed from request bytes.
 6. Never let a result outlive its session.
+7. Never let a host instruction open the terminal. `TT_DEAUTH` closes it.
 
 ## 6. Hardware hardening backlog
 
@@ -84,4 +93,6 @@ it, parses strictly, and rejects what it does not fully understand.
 - Hash-chained audit records in a reserved flash sector.
 - Secure messaging (SCP02-style or ECDH+AES).
 - Hardware RNG for serials/nonces.
+- An idle timeout for a verified PIN, so a login does not outlive the host
+  that made it.
 - Independent review of the key-storage and boot paths before production.
