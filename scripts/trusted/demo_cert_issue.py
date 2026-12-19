@@ -205,12 +205,29 @@ def main():
         t = subprocess.run(["openssl", "x509", "-in", os.path.join(out, "cert.pem"),
                             "-noout", "-text"], capture_output=True, text=True)
         open(os.path.join(out, "cert.pem.text.txt"), "w").write(t.stdout)
-        text = t.stdout
-        results["cert_subject_correct"] = "CN = router-001.lab.invalid" in text
-        results["cert_san_correct"] = "DNS:router-001.lab.invalid" in text
-        results["cert_ku_correct"] = "Digital Signature" in text
-        results["cert_bc_ee"] = "CA:FALSE" in text
-        results["cert_key_p256"] = "prime256v1" in text or "P-256" in text
+        # Check the parsed certificate, not OpenSSL's human-readable text:
+        # the text layout changed across OpenSSL versions.
+        from cryptography import x509
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+        results["cert_subject_correct"] = (
+            _c.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
+            == "router-001.lab.invalid"
+        )
+        results["cert_san_correct"] = (
+            x509.DNSName("router-001.lab.invalid")
+            in _c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        )
+        results["cert_ku_correct"] = (
+            _c.extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature
+        )
+        results["cert_bc_ee"] = not _c.extensions.get_extension_for_class(
+            x509.BasicConstraints
+        ).value.ca
+        results["cert_key_p256"] = (
+            isinstance(_c.public_key(), ec.EllipticCurvePublicKey)
+            and isinstance(_c.public_key().curve, ec.SECP256R1)
+        )
         # issued cert pubkey == CSR pubkey (independent check)
         from cryptography import x509
         from cryptography.hazmat.primitives import serialization
