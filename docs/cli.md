@@ -34,7 +34,7 @@ target/debug/signer-cli nostr sign \
 
 `--set-pubkey` replaces the event's `pubkey` with the simulator key. Without
 it, the event pubkey must already equal the device key; the device enforces
-this again. The output includes the signed event, `event_id`, `pubkey`,
+this again. The output includes the signed event, `event_id`, `pubkey`, `npub`, `note`,
 `signature`, `verified`, and the review fields shown before approval.
 
 The event JSON must contain exactly `pubkey`, `created_at`, `kind`, `tags`,

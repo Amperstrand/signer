@@ -104,6 +104,11 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn bech32_encode(hrp: &str, data: &[u8]) -> Result<String, String> {
+    let hrp = bech32::Hrp::parse(hrp).map_err(|e| format!("bech32 hrp: {e}"))?;
+    bech32::encode::<bech32::Bech32>(hrp, data).map_err(|e| format!("bech32 encode: {e}"))
+}
+
 type ReviewFields = (u8, [u8; 32], Vec<(String, String)>);
 
 fn parse_review(resp: &[u8]) -> Result<ReviewFields, String> {
@@ -241,6 +246,8 @@ fn nostr_sign(
 
     let id_hex = hex_encode(&event.event_id);
     let sig_hex = hex_encode(&signature);
+    let npub = bech32_encode("npub", &event.pubkey)?;
+    let note = bech32_encode("note", &event.event_id)?;
     let obj = value.as_object_mut().ok_or("event object")?;
     obj.insert("id".into(), Value::String(id_hex.clone()));
     obj.insert("sig".into(), Value::String(sig_hex.clone()));
@@ -250,6 +257,8 @@ fn nostr_sign(
             "event": value,
             "event_id": id_hex,
             "pubkey": pubkey,
+            "npub": npub,
+            "note": note,
             "signature": sig_hex,
             "verified": true,
             "review": fields.into_iter().map(|(name, value)| json!({"name": name, "value": value})).collect::<Vec<_>>(),
@@ -264,6 +273,8 @@ fn nostr_sign(
             serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
         );
         eprintln!("verified BIP340 signature over event id {id_hex}");
+        eprintln!("npub: {npub}");
+        eprintln!("note: {note}");
     }
     sim.stop();
     Ok(())
@@ -383,15 +394,18 @@ fn main() -> ExitCode {
             NostrCmd::Pubkey { sim_bin, json } => {
                 let out = start_sim(sim_bin, None).and_then(|mut sim| {
                     let pk = sim.nostr_pubkey()?;
+                    let bytes = hex_decode(&pk)?;
+                    let npub = bech32_encode("npub", &bytes)?;
                     sim.stop();
-                    Ok(pk)
+                    Ok((pk, npub))
                 });
                 match out {
-                    Ok(pk) => {
+                    Ok((pk, npub)) => {
                         if json {
-                            println!("{}", json!({"pubkey": pk}));
+                            println!("{}", json!({"pubkey": pk, "npub": npub}));
                         } else {
                             println!("{pk}");
+                            eprintln!("{npub}");
                         }
                         Ok(())
                     }

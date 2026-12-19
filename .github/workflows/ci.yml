@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install demo dependencies
-        run: python -m pip install --disable-pip-version-check cryptography secp256k1
+        run: python -m pip install --disable-pip-version-check cryptography secp256k1 bech32
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy

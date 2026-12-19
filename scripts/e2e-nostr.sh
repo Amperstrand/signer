@@ -31,6 +31,7 @@ target/debug/signer-cli digest \
 
 python3 - "$tmp/signed.json" "$tmp/digest.json" <<'PY'
 import hashlib, json, sys
+import bech32
 import secp256k1
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -49,6 +50,12 @@ assert event["id"] == event_id.hex(), "event id mismatch"
 pk = secp256k1.PublicKey(b"\x02" + bytes.fromhex(event["pubkey"]), True)
 assert pk.schnorr_verify(event_id, bytes.fromhex(event["sig"]), None, True), "nostr schnorr verify failed"
 assert signed["verified"] is True
+assert signed["npub"].startswith("npub1")
+assert signed["note"].startswith("note1")
+hrp, data = bech32.bech32_decode(signed["npub"])
+assert hrp == "npub" and bytes(bech32.convertbits(data, 5, 8, False)) == bytes.fromhex(event["pubkey"])
+hrp, data = bech32.bech32_decode(signed["note"])
+assert hrp == "note" and bytes(bech32.convertbits(data, 5, 8, False)) == event_id
 review_values = " ".join(f["value"] for f in signed["review"])
 assert event["content"] in review_values, "content not shown in review"
 
@@ -65,5 +72,5 @@ try:
 except InvalidSignature:
     raise SystemExit("P-256 digest signature verify failed")
 
-print("e2e-nostr: Nostr event id, BIP340 signature, review content, and P-256 digest signature verified")
+print("e2e-nostr: Nostr event id, BIP340 signature, npub/note, review content, and P-256 digest signature verified")
 PY
