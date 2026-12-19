@@ -114,9 +114,11 @@ After the review fixes, the tree gained two scoped additions:
   `SatochipNostrBackend` adapter over a card trait, tested with a mock card;
   the real secure-channel client is still the missing adapter.
 - `trusted-client` and `signer-cli`: a host TCP/console client and a CLI
-  (`nostr sign`, `nostr pubkey`, `digest`, `status`) that drives the
-  simulator, prints the review, approves via the console, signs, and verifies
-  the result. `scripts/e2e-nostr.sh` is the independent CLI e2e check.
+  (`nostr sign`, `nostr verify`, `nostr pubkey`, `ca issue`, `digest`,
+  `keys`, `status`) that drives the simulator, prints the review, approves
+  via the console, signs, and verifies the result.
+  `scripts/e2e-nostr.sh` and `scripts/e2e-ca.sh` are the independent CLI
+  e2e checks.
 - `docs/research/2026-12-19-signer-prior-art.md`: the Nostr/OpenPGP/HSM
   prior-art and library survey, including local Satochip/JavaCard assets and
   the Satochip v0.16 Schnorr key-destruction hazard.

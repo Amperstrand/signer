@@ -83,10 +83,11 @@ storage path is independently reviewed.
 
 ## 5. Product / e2e direction
 
-1. **Nostr signer product path (now):** `signer-cli nostr sign` composes an
-   unsigned event, starts the simulator, prints the review, approves via the
-   local console, signs with BIP340, verifies, and emits JSON. The same APDU
-   flow can move to a device transport.
+1. **Nostr/CA/HSM product path (now):** `signer-cli nostr sign`,
+   `nostr verify`, `ca issue`, `digest`, `keys`, and `status` drive the
+   simulator, print the review, approve via the local console, sign, verify,
+   and emit JSON. `scripts/e2e-nostr.sh` and `scripts/e2e-ca.sh` verify the
+   outputs independently. The same APDU flows can move to a device transport.
 2. **NIP-46 bridge (next):** a host daemon that exposes a signer to Nostr
    clients (like Heartwood) but forwards signing to the trusted device. The
    bridge must not hold the key or approve.

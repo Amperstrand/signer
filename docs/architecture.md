@@ -225,7 +225,11 @@ wall clock and labels it `host-sim-wall`.
   firmware seam will call, without TCP.
 - The Python demo drives the TCP card surface, generates a disposable CA and
   CSR, captures PNG screens, exercises reject/cancel/duplicate/malformed/
-  oversized/digest/lockout paths, and verifies the certificate with OpenSSL.
+  oversized/digest/firmware-manifest/Nostr/lockout paths, and verifies the
+  certificate with OpenSSL.
+- `signer-cli` provides a host product path (`nostr sign`, `nostr verify`,
+  `ca issue`, `digest`, `keys`, `status`); `scripts/e2e-nostr.sh` and
+  `scripts/e2e-ca.sh` independently verify the outputs.
 - `cargo check --target thumbv7em-none-eabihf` proves the no_std crates
   compile for the STM32F469 target. It does not prove the board runs.
 
