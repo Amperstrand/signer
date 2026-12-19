@@ -163,6 +163,13 @@ mod tests {
     }
 
     #[test]
+    fn example_config_matches_default() {
+        let policy =
+            NostrPolicy::from_json(include_bytes!("../../../config/nostr-policy.json")).unwrap();
+        assert_eq!(policy, NostrPolicy::default());
+    }
+
+    #[test]
     fn require_client_tag_is_enforced() {
         let p = NostrPolicy {
             require_client_tag: true,
