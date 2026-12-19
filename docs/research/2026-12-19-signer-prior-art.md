@@ -1,0 +1,106 @@
+# Signer prior art and library survey (2026-12-19)
+
+Scope: Nostr signer, OpenPGP signer, and HSM/key-storage options for a
+trusted STM32F469. Sources were web search and z.ai zread; local repos were
+surveyed separately. This is a decision record, not an implementation claim.
+
+## 1. Nostr signers and remote-signing patterns
+
+| project | what it is | reuse / lesson |
+|---|---|---|
+| [`rust-nostr/nostr`](https://github.com/rust-nostr/nostr) (MIT) | Rust NIP implementation; `no_std` + `alloc`; NIP-01, NIP-19, NIP-46; Schnorr | Protocol oracle. Its embedded example warns of ~256 KiB heap for libsecp256k1 context, so it is too heavy as the sole on-device stack for this project. Use a minimal NIP-01 parser and a BIP340 backend. |
+| `nostr` crate 0.45.11 | `no_std` with `alloc`; features `nip04/nip06/nip44/nip46/nip47`; `secp256k1` | Host CLI can use it as an independent oracle; do not pull all NIPs into firmware. |
+| [`nak`](https://github.com/blueshift-gem/nak) / Nostr Army Knife | CLI/bunker; NIP-46 remote signing | Product UX reference: `bunker`, `sign event`, `--connect`. Our signer should expose a small CLI, not a full relay stack. |
+| [`forgesworn/bark`](https://github.com/forgesworn/bark) | NIP-07 browser extension backed by NIP-46 | NIP-07 is a browser API; a hardware signer should be behind NIP-46, not expose a browser key. |
+| [`forgesworn/heartwood`](https://github.com/forgesworn/heartwood) | keyless NIP-46 bridge for hardware signers (ESP32/Ledger) | Closest product shape: USB-tethered hardware signer + host bridge. Reuse the NIP-46 bridge idea later. |
+| Passport Nostr signer | Hardware Nostr signer; nsec sealed | Prior art for trusted-display review and key sealing. |
+| Satochip v0.14-0.2+ | JavaCard applet; Schnorr for Nostr without key tweaking | Optional key location. Requires `INS 0x7C` P2=1 bypass and `INS 0x7B` Schnorr; see `satochip-nostr.md`. |
+| [`nostr-protocol/nips`](https://github.com/nostr-protocol/nips) | NIP-01, NIP-07, NIP-19, NIP-26, NIP-46 | Policy must deny NIP-26 delegation by default and must not trust host-supplied `id`/`sig`. |
+
+**Decision:** keep the on-device Nostr path minimal: strict NIP-01 parser,
+policy, event-ID computation, BIP340 signing through `SignBackend`. Use the
+`nostr` crate or Python `secp256k1` only as a host-side oracle. A future
+product can add a NIP-46 bridge (like Heartwood) in front of the trusted
+signer; it must not move approval off the device.
+
+## 2. OpenPGP signers
+
+| project / crate | license | role | decision |
+|---|---|---|---|
+| [`pgp`](https://crates.io/crates/pgp) (rpgp) 0.22.1 | MIT OR Apache-2.0 | Pure-Rust OpenPGP; signing/encryption | Host oracle / future host CLI. It is std-oriented and large; do not put it in firmware. |
+| [`sequoia-openpgp`](https://crates.io/crates/sequoia-openpgp) 2.6.0 | LGPL-2.0-or-later | Full OpenPGP implementation | Heavy; license review needed. Avoid for the embedded path. |
+| [`openpgp-card`](https://crates.io/crates/openpgp-card) 0.7.4 | MIT OR Apache-2.0 | OpenPGP card client | Host oracle and reference for card semantics. Not a packet signer. |
+| [`openpgp-card-tools`](https://crates.io/crates/openpgp-card-tools) 0.11.16 | MIT OR Apache-2.0 | CLI for OpenPGP cards | Product UX reference (`openpgp-card-tool` style). |
+| [`openpgp-card-state`](https://crates.io/crates/openpgp-card-state) 0.4.3 | MIT OR Apache-2.0 | Device state storage | Reference for key metadata/state. |
+| [`openpgp-ca`](https://crates.io/crates/openpgp-ca) 0.14.1 | MIT/Apache? | OpenPGP CA | Organizational CA patterns; not an embedded signer. |
+| `rsop-oct` 0.1.12 | MIT/Apache? | SOP CLI for OpenPGP cards | Stateless OpenPGP CLI (SOP) is a good product interface to emulate. |
+| GnuPG / `sq` | GPL / LGPL | Reference implementations | Use as independent verification oracle; do not link into firmware. |
+
+**Decision:** OpenPGP is a separate application with a large parser surface.
+Do not implement it in the first firmware. For host e2e, use `pgp` or
+`openpgp-card` as an oracle; for the device, start with a bounded
+signature-packet parser and a narrow algorithm profile (Ed25519/Curve25519
+or RSA), and only after the Nostr/CA paths are stable.
+
+## 3. HSM / key storage
+
+| project | what it is | lesson |
+|---|---|---|
+| [`librekeys/pico-hsm`](https://github.com/librekeys/pico-hsm) | SmartCard-HSM-compatible firmware for RP2040/ESP32 | Validates "small MCU + card-style APDU surface" as an HSM. |
+| [`mcarey42/pico2hsm`](https://github.com/mcarey42/pico2hsm) | Rust SmartCard-HSM firmware for RP2350 | Rust HSM firmware reference; compare key storage and APDU handling. |
+| SmartCard-HSM / CardContact | Commercial card + open middleware | Middleware is open; card firmware is not. Use OpenSC as an interop oracle. |
+| YubiHSM2 | Commercial HSM; capability-based objects | Capability model reused in `SignBackend` descriptors. |
+| Nitrokey NetHSM / `nethsm` crate | Network HSM with Rust client | API shape reference; not an embedded target. |
+| Satochip / SeedKeeper | JavaCard applets; BIP32, Schnorr, Nostr | Optional key location for Nostr; see §1 and `satochip-nostr.md`. |
+| `specte-rs` Satochip client | Secure channel, PIN, BIP32, ECDSA `sign_hash` | Reuse the client/channel; add Schnorr commands. |
+| `microfips` / `fips-lab` | Local STM32F469 no_std FIPS leaf + labgrid rig | Test-tier and target-build patterns; no Nostr/PGP. |
+| `ccid-firmware-rs` | CCID firmware + Renode/labgrid lanes | Transport and Renode reference; profile seam. |
+
+**Decision:** keep the `SignBackend` seam. The first hardware-backed
+milestone should be either (a) Satochip Nostr keys via the existing
+`specte-rs` client plus two Schnorr commands, or (b) an STM32 RDP/PCROP key
+sector behind a secure bootloader. Do not claim hardware-backed until the
+storage path is independently reviewed.
+
+## 4. Libraries considered for this repo
+
+| crate | version | license | no_std | use |
+|---|---|---|---|---|
+| `secp256k1` | 0.33.1 | CC0-1.0 | host/C | BIP340 Schnorr for the Nostr software backend and host verification |
+| `p256` | 0.14 | Apache/MIT | yes | CA/digest P-256 |
+| `sha2` | 0.11 | Apache/MIT | yes | SHA-256 |
+| `serde_json` | 1.0 | Apache/MIT | yes (+alloc) | NIP-01 event parsing/serialization, policy config |
+| `serde` | 1.0 | Apache/MIT | yes (+alloc) | policy/config derive |
+| `bech32` | 0.12 | MIT | yes (+alloc) | NIP-19 `npub`/`note` (not yet used) |
+| `clap` | 4.6 | MIT/Apache | no | host CLI |
+| `cryptoki` | 0.12.1 | Apache-2.0 | no | future PKCS#11 provider |
+| `pgp` | 0.22.1 | MIT/Apache | no | host OpenPGP oracle (future) |
+| `openpgp-card` | 0.7.4 | MIT/Apache | no | host OpenPGP card oracle (future) |
+| `nostr` | 0.45.11 | MIT | yes (+alloc) | host oracle / future NIP-46 bridge (not firmware) |
+| `bitcoin_hashes` | 0.14 | Apache/MIT | yes | Satochip secure-channel adaptation |
+| `aes`/`cbc` | 0.9/0.2 | Apache/MIT | yes | Satochip secure channel |
+| `zeroize` | 1.9 | Apache/MIT | yes | secret scrubbing |
+
+## 5. Product / e2e direction
+
+1. **Nostr signer product path (now):** `signer-cli nostr sign` composes an
+   unsigned event, starts the simulator, prints the review, approves via the
+   local console, signs with BIP340, verifies, and emits JSON. The same APDU
+   flow can move to a device transport.
+2. **NIP-46 bridge (next):** a host daemon that exposes a signer to Nostr
+   clients (like Heartwood) but forwards signing to the trusted device. The
+   bridge must not hold the key or approve.
+3. **OpenPGP signer (later):** host `pgp`/`openpgp-card` oracle first; then a
+   bounded device-side signature-packet profile.
+4. **HSM product path:** digest signing + key listing + audit export; optional
+   Satochip key location.
+
+## 6. Gaps and risks
+
+- No on-device test; Renode only boots the blink image.
+- No hardware-backed key storage; simulator keys are software.
+- No secure channel on the profile APDU surface.
+- No NIP-46 relay/bunker integration; the CLI is a local simulator product.
+- No OpenPGP implementation; only research.
+- Nostr policy is device configuration loaded at boot; it is not runtime
+  configurable over APDU (by design).
