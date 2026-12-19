@@ -64,6 +64,9 @@ The policy rejects unknown kinds, unknown tags, oversized content/tags,
 future/past timestamps outside the skew, and delegation by default. It
 displays every tag and the full content, so `Coverage::FullContent` is
 honest; long content is split into review fields rather than truncated.
+Content and tags containing C0/C1 control characters (except tab, newline,
+carriage return) or Unicode bidi controls are rejected, so the review screen
+cannot be made to lie about what is signed.
 
 ## Why not the `rust-nostr` crate directly?
 

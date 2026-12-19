@@ -47,6 +47,17 @@ fn malformed(why: &'static str) -> TerminalError {
     TerminalError::MalformedContent(why)
 }
 
+/// Reject characters that would make the review screen lie: C0/C1 controls
+/// (except tab, newline, carriage return) and Unicode bidi controls.
+fn safe_display_string(s: &str) -> bool {
+    s.chars().all(|c| match c {
+        '\t' | '\n' | '\r' => true,
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => false,
+        _ if c.is_control() => false,
+        _ => true,
+    })
+}
+
 /// Parse an unsigned event and compute its NIP-01 event ID.
 pub fn parse_unsigned(content: &[u8]) -> Result<NostrEvent, TerminalError> {
     let value: Value =
@@ -109,6 +120,9 @@ pub fn parse_unsigned(content: &[u8]) -> Result<NostrEvent, TerminalError> {
             let s = item
                 .as_str()
                 .ok_or_else(|| malformed("nostr tag item is not a string"))?;
+            if !safe_display_string(s) {
+                return Err(malformed("nostr tag contains an unsafe display character"));
+            }
             bytes = bytes.saturating_add(s.len());
             if bytes > MAX_TAG_BYTES {
                 return Err(malformed("nostr tag is too long"));
@@ -125,6 +139,11 @@ pub fn parse_unsigned(content: &[u8]) -> Result<NostrEvent, TerminalError> {
         .to_string();
     if content.len() > MAX_CONTENT_BYTES {
         return Err(malformed("nostr content is too long"));
+    }
+    if !safe_display_string(&content) {
+        return Err(malformed(
+            "nostr content contains an unsafe display character",
+        ));
     }
 
     // NIP-01: id = SHA256(JSON.serialize([0, pubkey, created_at, kind,
@@ -177,6 +196,14 @@ mod tests {
         assert!(parse_unsigned(with_sig.as_bytes()).is_err());
         let extra = EVENT_JSON.replace('}', ",\"foo\":1}");
         assert!(parse_unsigned(extra.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn rejects_control_and_bidi_characters() {
+        let nul = EVENT_JSON.replace("trusted signer", "trusted\u{0000}signer");
+        assert!(parse_unsigned(nul.as_bytes()).is_err());
+        let bidi = EVENT_JSON.replace("trusted signer", "trusted\u{202E}signer");
+        assert!(parse_unsigned(bidi.as_bytes()).is_err());
     }
 
     #[test]
