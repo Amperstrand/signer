@@ -24,8 +24,9 @@ This runs, in order:
 3. `cargo test --workspace --locked`
 4. `cargo check -p trusted-core -p trusted-backend -p trusted-ca -p trusted-ui --target thumbv7em-none-eabihf`
 5. `cargo build -p signer-firmware --target thumbv7em-none-eabihf`
-6. `cargo build -p trusted-sim`
-7. `python3 scripts/trusted/demo_cert_issue.py`
+6. `cargo clippy -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings`
+7. `cargo build -p trusted-sim`
+8. `python3 scripts/trusted/demo_cert_issue.py`
 
 ## What the Rust tests prove
 

@@ -36,6 +36,8 @@ jobs:
         run: cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-ui --target thumbv7em-none-eabihf
       - name: Build STM32F469 bring-up binary
         run: cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf
+      - name: Clippy STM32F469 bring-up binary
+        run: cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings
       - name: Build simulator
         run: cargo build --locked -p trusted-sim
       - name: End-to-end demo (OpenSSL + digest signing)
