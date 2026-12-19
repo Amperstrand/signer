@@ -40,8 +40,8 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
 ## Claims
 
 - Host tests and the TCP simulator prove logic and protocol, not hardware.
-- `cargo build --target thumbv7em-none-eabihf` proves the blink binary
-  links; it does not prove the board boots.
+- `cargo build -p signer-firmware --target thumbv7em-none-eabihf` proves
+  the blink binary links; it does not prove the board boots.
 - Do not call a key hardware-backed until the storage path is implemented
   and independently reviewed (see `docs/key-storage.md`).
 - Do not commit disposable keys or `build/evidence/`; it is ignored because
