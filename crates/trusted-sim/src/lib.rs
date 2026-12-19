@@ -128,6 +128,7 @@ pub struct Sim {
     pub ca_pem: String,
     pub ca_display: String,
     pub nostr_pubkey: [u8; 32],
+    auto_approve: bool,
     last_error: Option<TerminalError>,
 }
 
@@ -140,6 +141,15 @@ impl Sim {
         fixtures: &str,
         audit_path: &str,
         nostr_policy: NostrPolicy,
+    ) -> Result<Self, String> {
+        Self::new_with_options(fixtures, audit_path, nostr_policy, false)
+    }
+
+    pub fn new_with_options(
+        fixtures: &str,
+        audit_path: &str,
+        nostr_policy: NostrPolicy,
+        auto_approve: bool,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(fixtures).map_err(|e| e.to_string())?;
         // --- disposable CA bootstrap (software backend, clearly labeled) ---
@@ -188,6 +198,10 @@ impl Sim {
         backend.deauthenticate();
         let ca_pem = cert_pem(&root);
         std::fs::write(alloc::format!("{fixtures}/ca_root.pem"), &ca_pem)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(alloc::format!("{fixtures}/ca_root.der"), &root)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(alloc::format!("{fixtures}/ca_pubkey.hex"), hex(&pk.point))
             .map_err(|e| e.to_string())?;
 
         // --- Nostr key: a software secp256k1 key for the simulator. The
@@ -252,6 +266,7 @@ impl Sim {
             ca_pem,
             ca_display,
             nostr_pubkey,
+            auto_approve,
             last_error: None,
         })
     }
@@ -424,8 +439,14 @@ pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
                     review_err(&e)
                 })?;
             }
-            let review = sim.terminal.review_view().ok_or(0x6A80_u16)?;
+            let review = sim.terminal.review_view().ok_or(0x6A80_u16)?.clone();
             let fp = sim.terminal.payload_digest().unwrap_or([0; 32]);
+            // Test-only PKCS#11 compatibility: no UI is present in that
+            // process, so the simulator can auto-approve the reviewed
+            // request. Never enable this in a real signer build.
+            if sim.auto_approve {
+                let _ = sim.terminal.approve();
+            }
             let page = p1 as usize;
             let fields = &review.view.fields;
             let per = trusted_ui::FIELDS_PER_PAGE;
@@ -1080,10 +1101,21 @@ pub fn run_with_nostr_policy(
     audit: &str,
     nostr_policy: NostrPolicy,
 ) -> Result<(), String> {
-    let sim = Arc::new(Mutex::new(Sim::new_with_nostr_policy(
+    run_with_options(card_port, fixtures, audit, nostr_policy, false)
+}
+
+pub fn run_with_options(
+    card_port: u16,
+    fixtures: &str,
+    audit: &str,
+    nostr_policy: NostrPolicy,
+    auto_approve: bool,
+) -> Result<(), String> {
+    let sim = Arc::new(Mutex::new(Sim::new_with_options(
         fixtures,
         audit,
         nostr_policy,
+        auto_approve,
     )?));
     // TCP card surface
     let listener =

@@ -175,6 +175,14 @@ pub struct SimChild {
 
 impl SimChild {
     pub fn start(sim_bin: &Path, nostr_policy: Option<&Path>) -> Result<Self, String> {
+        Self::start_with_auto_approve(sim_bin, nostr_policy, false)
+    }
+
+    pub fn start_with_auto_approve(
+        sim_bin: &Path,
+        nostr_policy: Option<&Path>,
+        auto_approve: bool,
+    ) -> Result<Self, String> {
         let dir = std::env::temp_dir().join(format!(
             "signer-sim-{}-{}",
             std::process::id(),
@@ -200,6 +208,9 @@ impl SimChild {
             .stderr(Stdio::null());
         if let Some(policy) = nostr_policy {
             cmd.arg("--nostr-policy").arg(policy);
+        }
+        if auto_approve {
+            cmd.arg("--auto-approve");
         }
         let mut child = cmd
             .spawn()

@@ -144,7 +144,7 @@ No local device-side Nostr signer or policy engine was found. The signer's
 | `/storage/src/vsmartcard` | vpcd/vpicc, pcsc relay | Simulator-to-pcscd attachment |
 
 Not present locally: YubiHSM, SmartCard-HSM, Pico HSM source, SoftHSM, or a
-PKCS#11 module other than the signer's stub.
+PKCS#11 module other than the signer's read-only simulator provider.
 
 ### OpenPGP
 

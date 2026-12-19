@@ -46,7 +46,7 @@ digest-only signing.
 | `trusted-satochip` | host | optional Satochip Nostr APDU layer and `SignBackend` adapter over `SatochipNostrCard` |
 | `trusted-ui` | no_std + alloc | renderer-agnostic review screens, paging, action selection |
 | `trusted-sim` | host | headless 480×800 PNG review screens, JSON console, VPCD-shaped TCP APDU surface |
-| `trusted-pkcs11` | host | documented stub only; a future PKCS#11 provider must not claim content awareness |
+| `trusted-pkcs11` | host | read-only PKCS#11 2.40 provider for the simulator CA key; `pkcs11-tool` sign/verify tested |
 
 Dependencies are deliberately small: `p256` 0.14, `sha2` 0.11, `zeroize`,
 and host-side `png`/`serde_json`/`getrandom` in the simulator. The CA crate
@@ -248,7 +248,7 @@ exact boundary between host proof and hardware proof.
   extractable.
 - No secure channel on the APDU surface; PIN and APDUs are plaintext.
 - Audit records are not authenticated.
-- PKCS#11 is a stub; no production middleware integration.
+- PKCS#11 is a read-only simulator provider; no production middleware or hardware integration.
 - OpenPGP is not implemented; Nostr and the firmware manifest are host-side
   applications only.
 

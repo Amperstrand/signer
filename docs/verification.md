@@ -31,6 +31,7 @@ This runs, in order:
 10. `python3 scripts/trusted/demo_cert_issue.py`
 11. `./scripts/e2e-nostr.sh`
 12. `./scripts/e2e-ca.sh`
+13. `./scripts/e2e-pkcs11.sh`
 
 Optional (Renode installed): `./scripts/renode-smoke.sh` loads the blink
 image, runs it for a second, and checks the PC is in flash past the reset
@@ -92,7 +93,7 @@ directory is ignored by git because it contains a private key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
 - Tamper-evident audit storage.
-- PKCS#11 middleware integration (the crate is a stub).
+- PKCS#11 is a read-only simulator provider; OpenSSL provider/engine and production middleware are not integrated.
 - Satochip-backed Nostr keys; OpenPGP signing.
 - Resistance to physical attacks, fault injection, or side channels.
 
@@ -112,7 +113,10 @@ directory is ignored by git because it contains a private key.
   the key list, and P-256 digest signature. If `nak` is installed, the
   signed event is also checked by `nak verify` as a third-party oracle.
   `./scripts/e2e-ca.sh` issues a certificate through `signer-cli ca issue`
-  and verifies it with OpenSSL.
+  and verifies it with OpenSSL. `./scripts/e2e-pkcs11.sh` loads the module
+  with OpenSC `pkcs11-tool`, lists slots/mechanisms/objects, signs and
+  verifies in separate processes, and checks the certificate public key
+  against the signature.
 - **Nostr signature**: the demo computes the NIP-01 event ID with Python
   `hashlib` and verifies the 64-byte BIP340 signature with the `secp256k1`
   package; `results.json` reports `nostr_signature_valid: true`.

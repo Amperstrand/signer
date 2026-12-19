@@ -21,3 +21,4 @@ cargo build --locked -p trusted-sim
 python3 scripts/trusted/demo_cert_issue.py
 ./scripts/e2e-nostr.sh
 ./scripts/e2e-ca.sh
+./scripts/e2e-pkcs11.sh

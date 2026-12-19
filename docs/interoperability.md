@@ -42,21 +42,26 @@ APDUs plus local approval. There is no silent fallback between them.
 
 ## 3. PKCS#11 provider status
 
-`crates/trusted-pkcs11` is a **documented stub**, not a provider. A future
-implementation should expose:
+`crates/trusted-pkcs11` is now a **read-only PKCS#11 2.40 provider** for the
+simulator's P-256 CA key, tested with OpenSC `pkcs11-tool` (list, sign,
+verify, certificate export). It is a poor-man's-HSM compatibility surface,
+not a production HSM. It implements:
 
 - `C_GetFunctionList`, `C_Initialize/Finalize`
 - `C_GetSlotList/GetSlotInfo/GetTokenInfo`
 - `C_GetMechanismList` (`CKM_ECDSA`, `CKM_ECDSA_SHA256`)
-- `C_OpenSession/CloseSession`
-- `C_Login` (profile VERIFY)
+- `C_OpenSession/CloseSession/GetSessionInfo`
+- `C_Login/Logout` (profile VERIFY)
 - `C_FindObjects/GetAttributeValue`
 - `C_SignInit/C_Sign`, `C_VerifyInit/C_Verify`
 
-The `CKM_ECDSA` path must be labeled digest approval and proxy the profile
-APDUs; it must never silently claim content awareness. Validate with
-`python-pkcs11` (loads a module directly via ctypes, no pcscd required), then
-with OpenSC on the bench.
+Not implemented: key generation/import, token/PIN initialization or change,
+RSA/AES, wrap/unwrap, derive, persistence. The module uses
+`--auto-approve` in the simulator because PKCS#11 has no interactive
+approval; this is a simulator-only test mode. See
+[pkcs11.md](pkcs11.md) for the tested commands and the Thales/Luna-style
+tooling mapping. Validate with `pkcs11-tool` and `p11-kit`; OpenSSL
+provider/engine integration is the next step.
 
 ## 4. Bench validation plan
 

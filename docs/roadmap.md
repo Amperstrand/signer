@@ -11,7 +11,16 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - 65 Rust tests plus the end-to-end demo.
 - STM32F469 target check for the no_std crates.
 
-## 1. Hardware-backed key storage — next
+## 1. HSM compatibility — host-side done
+
+`trusted-pkcs11` is a read-only PKCS#11 2.40 provider for the simulator's
+P-256 CA key. OpenSC `pkcs11-tool` can list slots/mechanisms/objects, sign,
+verify in separate processes, and export the certificate;
+`scripts/e2e-pkcs11.sh` runs in CI. This is the poor-man's-HSM surface for
+learning/testing. Next: OpenSSL `pkcs11-provider`/engine integration and a
+`cmu`-like teaching CLI.
+
+## 2. Hardware-backed key storage — next
 
 The current demo CA key is software and extractable. The first hardware
 milestone must make the private key non-extractable:
@@ -28,7 +37,7 @@ compromise cannot export the CA key; independent review of the storage
 path. Until then, do not describe the device as hardware-backed. The
 options and their trade-offs are in [key-storage.md](key-storage.md).
 
-## 2. Firmware integration
+## 3. Firmware integration
 
 - `firmware/stm32f469` exists as a blink-only bring-up binary; replace the
   blink loop with a board transport (USB CCID/Escape or serial) that routes
@@ -43,7 +52,7 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
   The tier model and the ccid Renode lane to reuse are in
   [emulation.md](emulation.md).
 
-## 3. Firmware-release manifest — host application done
+## 4. Firmware-release manifest — host application done
 
 `trusted-firmware` now parses a canonical manifest, applies target/size/
 counter policy, displays a semantic review, and returns a DER signature over
@@ -51,7 +60,7 @@ SHA-256(manifest). What remains is bootloader integration: verify the image
 hash, enforce the counter in protected storage, and validate the signature.
 See [firmware-signing.md](firmware-signing.md).
 
-## 4. Nostr signer — host application done
+## 5. Nostr signer — host application done
 
 `trusted-nostr` now parses unsigned NIP-01 events, enforces a configurable
 policy (kinds, tags, content/tag bounds, clock skew, delegation), computes
@@ -70,7 +79,7 @@ test. The Rust client in `specte-rs` only exposes ECDSA `sign_hash`; add the
 two commands there and implement the card trait. See
 [satochip-nostr.md](satochip-nostr.md).
 
-## 5. OpenPGP signer
+## 6. OpenPGP signer
 
 OpenPGP signature packets and key formats are a larger parser surface. Start
 with Ed25519/Curve25519 or RSA, keep the parser strict and bounded, and
@@ -78,7 +87,7 @@ display the signed digest, key fingerprint, and notation. This is a
 separate application; it must not reuse the CA parser. See
 [openpgp.md](openpgp.md) for the minimum viable shape and risks.
 
-## 6. Hardening
+## 7. Hardening
 
 - Hash-chained, authenticated audit records in a reserved flash sector.
 - Secure messaging on the APDU surface (SCP02-style or ECDH+AES).
@@ -86,7 +95,7 @@ separate application; it must not reuse the CA parser. See
 - Anti-rollback / monotonic counter for release signatures.
 - Independent security review before any production CA use.
 
-## 7. Ecosystem
+## 8. Ecosystem
 
 - PKCS#11 provider: expose `CKM_ECDSA` as digest approval and proxy profile
   APDUs; never silently label digest-only as content-aware.

@@ -25,7 +25,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install demo dependencies
-        run: python -m pip install --disable-pip-version-check cryptography secp256k1 bech32
+        run: |
+          python -m pip install --disable-pip-version-check cryptography secp256k1 bech32
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq opensc
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -50,6 +53,8 @@ jobs:
         run: ./scripts/e2e-nostr.sh
       - name: End-to-end CLI (CA issuance)
         run: ./scripts/e2e-ca.sh
+      - name: End-to-end PKCS#11 (pkcs11-tool)
+        run: ./scripts/e2e-pkcs11.sh
       # Demo evidence is intentionally not uploaded: it contains a
       # disposable private key and artifact storage is not a release path.
       - name: Show demo evidence

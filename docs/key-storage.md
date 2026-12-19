@@ -56,6 +56,13 @@ lifecycle/provisioning.
 5. The claim is independently reviewed against the exact silicon revision
    and configuration. Do not infer it from "the key is in flash."
 
+## PKCS#11 surface
+
+`trusted-pkcs11` exposes the simulator CA key through a read-only PKCS#11
+2.40 module. It is the compatibility surface for OpenSC `pkcs11-tool`,
+p11-kit, and (next) OpenSSL providers/engines. It is not hardware-backed and
+auto-approves in the simulator; see [pkcs11.md](pkcs11.md).
+
 ## Current status
 
 - `SoftwareBackend`: real P-256, extractable, demo only.

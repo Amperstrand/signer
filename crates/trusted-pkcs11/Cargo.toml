@@ -3,7 +3,7 @@ name = "trusted-pkcs11"
 rust-version = "1.99"
 version = "0.1.0"
 edition = "2021"
-description = "Minimal PKCS#11 provider proxying to the trusted terminal card surface (host only, timeboxed spike)"
+description = "Read-only PKCS#11 2.40 provider for the trusted signer simulator (CA key)"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/Amperstrand/signer"
 publish = false
@@ -12,12 +12,11 @@ publish = false
 name = "trusted_pkcs11"
 crate-type = ["cdylib"]
 
-[features]
-default = []
-
 [dependencies]
-# Pure ABI module: talks raw APDUs over TCP to the simulator card surface.
-# Deliberately dependency-light: the PKCS#11 C ABI is hand-rolled here.
+cryptoki-sys = "0.5"
+trusted-client = { path = "../trusted-client" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+sha2 = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

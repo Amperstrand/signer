@@ -38,10 +38,15 @@ also provides explicit digest signing for HSM-style operations.
   `config/nostr-policy.json`), the event ID is computed on the device, and
   the event is signed with BIP340 Schnorr after local approval. The host
   chooses relays and broadcasts.
-- **Host CLI** (`signer-cli`): `nostr sign`, `nostr pubkey`, `digest`, and
-  `status` against the simulator. It prints the review, approves through the
-  simulator console, signs, verifies the signature, and emits JSON. The
-  `scripts/e2e-nostr.sh` flow is independently verified in CI.
+- **Host CLI** (`signer-cli`): `nostr sign`, `nostr pubkey`, `ca issue`,
+  `digest`, `keys`, and `status` against the simulator. It prints the review,
+  approves through the simulator console, signs, verifies the signature, and
+  emits JSON. `scripts/e2e-nostr.sh` and `scripts/e2e-ca.sh` are
+  independently verified in CI.
+- **PKCS#11 provider** (`trusted-pkcs11`): a read-only PKCS#11 2.40 module
+  exposing the simulator's P-256 CA key and certificate. OpenSC
+  `pkcs11-tool` can list slots/mechanisms/objects, sign, and verify across
+  separate processes. `scripts/e2e-pkcs11.sh` is the compatibility test.
 - **Optional Satochip Nostr key** (`trusted-satochip`): the APDU layer for
   Satochip v0.14-0.2+ Nostr Schnorr (`INS 0x7C` bypass, `INS 0x7B` sign) and
   a `SignBackend` adapter over a card trait. The real secure-channel client
@@ -73,7 +78,7 @@ crates/signer-cli/        host CLI: nostr sign, digest sign, keys, pubkey, statu
 config/nostr-policy.json  example device-owned Nostr policy
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens
-crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)
+crates/trusted-pkcs11/    read-only PKCS#11 2.40 provider (simulator CA key)
 scripts/trusted/          end-to-end demo and evidence generator
 scripts/e2e-nostr.sh     CLI e2e: Nostr + digest, independently verified
 docs/                     architecture, threat model, APDU contract, CLI, roadmap
@@ -105,6 +110,9 @@ target/debug/signer-cli nostr sign --event event.json --set-pubkey --json
 # full CLI e2e (Nostr + digest + CA issuance), independently verified
 ./scripts/e2e-nostr.sh
 ./scripts/e2e-ca.sh
+
+# PKCS#11 compatibility with OpenSC pkcs11-tool (requires opensc)
+./scripts/e2e-pkcs11.sh
 ```
 
 The demo writes disposable keys and evidence to `build/evidence/`. The CA

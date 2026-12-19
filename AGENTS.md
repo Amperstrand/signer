@@ -25,6 +25,10 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
 - Nostr: the device computes the event ID; `id` and `sig` are rejected in
   the input; the event `pubkey` must equal the device key; the policy is
   device configuration, not a host parameter.
+- PKCS#11: `trusted-pkcs11` auto-approves only in the simulator
+  (`--auto-approve`). Never enable auto-approve in a hardware signer build;
+  PKCS#11 has no interactive approval, so a real deployment needs a policy
+  that fits that model.
 - Do not log keys, PINs, or request content. Audit fields are typed and
   static; no free-text from the request.
 
