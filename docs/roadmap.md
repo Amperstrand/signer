@@ -63,7 +63,8 @@ Remaining: the Satochip secure-channel client. `trusted-satochip` now has
 the Nostr APDU layer (`INS 0x7C` P2=1 bypass, `INS 0x7B` sign) and a
 `SatochipNostrBackend` adapter over `SatochipNostrCard`, with a mock card
 test. The Rust client in `specte-rs` only exposes ECDSA `sign_hash`; add the
-two commands there and implement the card trait.
+two commands there and implement the card trait. See
+[satochip-nostr.md](satochip-nostr.md).
 
 ## 5. OpenPGP signer
 
