@@ -1,0 +1,46 @@
+# Emulation and test tiers
+
+The project follows the same tiered idea as `specte-rs` and
+`ccid-firmware-rs`: a host pass proves logic, a loopback proves the
+application on a host, Renode proves the board image, and the bench proves
+the physical device. **A pass at one tier is not a pass at the next.**
+
+## Current tiers
+
+| tier | where | what it proves | status |
+|---|---|---|---|
+| A | `cargo test` | parsers, policy, state machine, signature encoding | green |
+| B | `trusted-sim` integration tests + TCP demo | the APDU contract, local approval, result binding, OpenSSL verification | green |
+| C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **not built** |
+| D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not built** |
+
+## What exists for tier C/D
+
+- `ccid-firmware-rs` has a Renode lane:
+  `tests/hardware/renode/run_f469_usbip.py`, `f469-usbip.resc.tmpl`,
+  `stm32f469-ccid.repl.tmpl`, and `test_f469_renode_usbip.py`. It builds the
+  firmware for `thumbv7em-none-eabihf`, boots Renode with a USB/IP socket,
+  and speaks CCID over it.
+- `specte-rs` uses a host loopback (the real device application with a card
+  image and a console) before the board; its gate records which tier each
+  story reached.
+- The signer's APDU contract is already exercised without TCP in
+  `crates/trusted-sim/tests/sim_flow.rs`, so a firmware implementation can
+  reuse the same byte-level expectations.
+
+## Suggested Renode lane
+
+1. Add `firmware/stm32f469` with a board transport that routes the profile
+   AID to `Terminal` and leaves all other APDUs untouched.
+2. Build `--target thumbv7em-none-eabihf`.
+3. Reuse the ccid Renode scripts for USB/IP; replace the CCID card with the
+   profile surface (or run the profile behind the same reader firmware).
+4. Replay the `sim_flow` APDU vectors through the Renode USB/IP socket.
+5. Record the result in `docs/verification.md` with the Renode version,
+   board revision, and image hash. Do not mark tier D from a Renode pass.
+
+## Why not claim Renode now
+
+There is no `firmware/stm32f469` binary yet. The no_std crates compile for
+the target, but compilation is not boot, USB enumeration, or a working
+display/touch path. The roadmap keeps those as explicit milestones.

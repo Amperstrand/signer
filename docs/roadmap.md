@@ -36,7 +36,9 @@ path. Until then, do not describe the device as hardware-backed.
   renderer.
 - Implement `TrustedClock` from the RTC and `SerialSource` from the
   hardware RNG.
-- Validate under Renode, then on the bench with the same APDU demo.
+- Validate under Renode, then on the bench with the same APDU demo. The
+  tier model and the ccid Renode lane to reuse are in
+  [emulation.md](emulation.md).
 
 ## 3. Firmware-release manifest — host application done
 

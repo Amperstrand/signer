@@ -8,7 +8,8 @@ Python 3.12 with `cryptography`.
 A host pass proves the application logic and the APDU contract. It does not
 prove that the STM32F469 runs, that a key is hardware-protected, that the
 LCD is trusted, or that a physical reader accepts the profile. Those claims
-require the board and Renode lanes in the roadmap.
+require the Renode and board lanes described in
+[emulation.md](emulation.md).
 
 ## Commands
 

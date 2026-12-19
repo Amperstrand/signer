@@ -100,7 +100,8 @@ controls, and explicit gaps.
 5. Authenticated, hash-chained audit records in flash; secure messaging on
    the APDU surface.
 
-See [docs/roadmap.md](docs/roadmap.md) for the sequence and the reasons.
+See [docs/roadmap.md](docs/roadmap.md) for the sequence and the reasons,
+and [docs/emulation.md](docs/emulation.md) for the host/Renode/bench tiers.
 For the current security posture and reporting, see
 [SECURITY.md](SECURITY.md).
 
