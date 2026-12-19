@@ -1,0 +1,29 @@
+[package]
+name = "signer-firmware"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "STM32F469I-DISCO board bring-up crate for the trusted signer"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[[bin]]
+name = "signer-firmware"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+panic-halt = "1.0.0"
+
+[dependencies.stm32f4xx-hal]
+git = "https://github.com/Amperstrand/stm32f4xx-hal"
+rev = "05d999d600d457f99aeb23ff93275d2c8f998908"
+default-features = false
+features = ["stm32f469"]
+
+[lints]
+workspace = true

@@ -40,6 +40,9 @@ also provides explicit digest signing for HSM-style operations.
   CA, issues a certificate through the terminal, verifies it with OpenSSL,
   and exercises reject/cancel/duplicate/malformed/oversized/digest/firmware-
   manifest/lockout paths.
+- **Board smoke test** (`firmware/stm32f469`): a blink-only binary that
+  links for `thumbv7em-none-eabihf`; it has not been run on hardware and is
+  not a signer firmware yet.
 
 ## Repository layout
 
@@ -55,7 +58,7 @@ scripts/trusted/          end-to-end demo and evidence generator
 docs/                     architecture, threat model, APDU contract, roadmap
 docs/history/             the original prototype reports, kept verbatim
 provenance/patches/       the three original ccid-firmware-rs patches
-firmware/                 STM32F469 bring-up notes (no binary yet)
+firmware/                 STM32F469 blink-only bring-up binary + notes
 ```
 
 ## Quick start

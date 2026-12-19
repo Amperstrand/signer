@@ -29,8 +29,9 @@ path. Until then, do not describe the device as hardware-backed.
 
 ## 2. Firmware integration
 
-- Add `firmware/stm32f469` with a board transport (USB CCID/Escape or
-  serial) that routes profile APDUs to `Terminal`.
+- `firmware/stm32f469` exists as a blink-only bring-up binary; replace the
+  blink loop with a board transport (USB CCID/Escape or serial) that routes
+  profile APDUs to `Terminal`.
 - Replace the JSON console with the LCD/touch review UI. The `trusted-ui`
   view model is already renderer-agnostic; the BSP LCD/touch code is the
   renderer.

@@ -11,7 +11,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding | green |
 | B | `trusted-sim` integration tests + TCP demo | the APDU contract, local approval, result binding, OpenSSL verification | green |
-| C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **not built** |
+| C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **blink image links; Renode not run** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not built** |
 
 ## What exists for tier C/D
@@ -41,6 +41,6 @@ the physical device. **A pass at one tier is not a pass at the next.**
 
 ## Why not claim Renode now
 
-There is no `firmware/stm32f469` binary yet. The no_std crates compile for
-the target, but compilation is not boot, USB enumeration, or a working
-display/touch path. The roadmap keeps those as explicit milestones.
+There is a blink-only `firmware/stm32f469` binary that links for the
+target. That is not boot, USB enumeration, or a working display/touch path.
+The roadmap keeps those as explicit milestones.

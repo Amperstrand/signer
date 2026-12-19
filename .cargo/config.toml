@@ -1,0 +1,4 @@
+# Link the Cortex-M runtime when building the STM32F469 firmware from the
+# workspace root. Host builds are unaffected.
+[target.'cfg(all(target_arch = "arm", target_os = "none"))']
+rustflags = ["-C", "link-arg=-Tlink.x"]

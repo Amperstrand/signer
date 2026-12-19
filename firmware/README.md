@@ -1,22 +1,32 @@
 # STM32F469 firmware status
 
-There is **no flashable firmware binary in this repository yet**. The
-application logic is `no_std` and is checked for
-`thumbv7em-none-eabihf`, but the board bring-up (clock, display, touch,
-key storage, transport) is the next milestone.
+`firmware/stm32f469` contains a **bring-up smoke-test binary**: it configures
+the clock and blinks LD1 (PG6) on the STM32F469I-DISCO. It links for
+`thumbv7em-none-eabihf` (about 13 KiB of text in debug) but has not been run
+on hardware. It does **not** yet wire the trusted terminal, USB/CCID, the
+LCD, or key storage.
+
+Build it from the repository root:
+
+```bash
+cargo build -p signer-firmware --target thumbv7em-none-eabihf
+```
+
+The board-specific notes below describe the full integration.
 
 The intended board is the STM32F469I-DISCO (the same platform family as
-`specte-rs`). The original prototype's integration notes are in
+`specte-rs`). The blink binary uses the same `stm32f4xx-hal` fork pin as
+`ccid-firmware-rs`. The original prototype's integration notes are in
 [`../docs/board-bringup.md`](../docs/board-bringup.md); they describe the
 feature-gated APDU seam in `ccid-firmware-rs` and the BSP display/touch
 path.
 
 Bring-up order:
 
-1. Establish a known-good `thumbv7em-none-eabihf` build of the BSP/HAL
-   combination used by `specte-rs` or `ccid-firmware-rs`.
-2. Add a `firmware/stm32f469` crate that wires `Terminal` to a board
-   transport (USB CCID/Escape or serial) and to the LCD/touch review UI.
+1. Run the blink binary on the bench to confirm the toolchain, clock, and
+   board revision.
+2. Replace the blink loop with a board transport that routes profile APDUs
+   to `Terminal` (USB CCID/Escape or serial) and to the LCD/touch review UI.
 3. Replace `SoftwareBackend` with a hardware-backed `SignBackend`
    (RDP/PCROP-protected flash key, or a JavaCard applet).
 4. Validate under Renode, then on the bench with the same APDU demo.

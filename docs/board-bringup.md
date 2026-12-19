@@ -5,7 +5,8 @@
 > repository is standalone: the `trusted-*` crates are no longer inside the
 > CCID workspace. Either graft them back as a feature-gated profile or add a
 > new `firmware/stm32f469` crate that depends on them and implements the
-> transport. There is no flashable binary yet.
+> transport. A blink-only bring-up binary now exists in
+> `firmware/stm32f469`; it is not a signer firmware yet.
 
 Everything below is written for the next agent/engineer picking this up on
 the bench. All host-side logic is done and tested; nothing here requires

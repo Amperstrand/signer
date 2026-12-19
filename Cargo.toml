@@ -8,6 +8,7 @@ members = [
     "crates/trusted-ui",
     "crates/trusted-sim",
     "crates/trusted-pkcs11",
+    "firmware/stm32f469",
 ]
 default-members = ["crates/trusted-sim"]
 
