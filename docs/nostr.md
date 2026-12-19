@@ -177,3 +177,10 @@ next product layer is a keyless NIP-46 bridge; see
   routing to a mock card (the real card adapter is still pending).
 - Demo: builds an event, signs it, verifies the BIP340 signature with the
   Python `secp256k1` package, and checks a disallowed kind is rejected.
+- [User story](stories/sign-a-nostr-event.md): `signer-cli nostr sign`
+  against the simulator; the event ID is recomputed and the BIP340 signature
+  verified with libsecp256k1, `npub` and `note` are decoded, `nak` checks the
+  event when installed, and three refusals (another key, a disallowed kind, a
+  stale timestamp) leave nothing signed. The
+  [review story](stories/review-before-signing.md) shows the device's screen
+  for a Nostr event.

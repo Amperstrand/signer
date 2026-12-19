@@ -228,8 +228,11 @@ wall clock and labels it `host-sim-wall`.
   oversized/digest/firmware-manifest/Nostr/lockout paths, and verifies the
   certificate with OpenSSL.
 - `signer-cli` provides a host product path (`nostr sign`, `nostr verify`,
-  `ca issue`, `digest`, `keys`, `status`); `scripts/e2e-nostr.sh` and
-  `scripts/e2e-ca.sh` independently verify the outputs.
+  `ca issue`, `digest`, `keys`, `status`).
+- `signer-stories` runs user stories against the simulator with the real
+  tools, the card protocol, OpenSSL and `pkcs11-tool`, and renders each run
+  into the walkthroughs under `docs/stories/`. Every story asserts on the
+  device's audit log, not only on what the software prints.
 - `cargo check --target thumbv7em-none-eabihf` proves the no_std crates
   compile for the STM32F469 target. It does not prove the board runs.
 

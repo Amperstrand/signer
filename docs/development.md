@@ -1,0 +1,194 @@
+# Development guide
+
+How to build, test and change the signer, and how its documentation is kept
+true.
+
+## Prerequisites
+
+- Rust (the `rust-version` in `Cargo.toml`; the project tracks a recent
+  toolchain).
+- Python 3 with `cryptography`, for the demonstration script.
+- `openssl` command line tools.
+- Optional, and they unlock more of the stories: `pkcs11-tool` from OpenSC,
+  OpenSSL's `pkcs11-provider` (`apt install opensc pkcs11-provider` on
+  Debian or Ubuntu), and `nak` to add a third-party check of Nostr signatures.
+
+## Build and run
+
+```console
+$ cargo build -p trusted-sim -p signer-cli -p trusted-pkcs11
+$ target/debug/trusted-sim --help          # the simulator
+$ target/debug/signer-cli --help           # the host command line
+```
+
+The simulator is the device: it renders review screens, takes approvals on
+its console (stdin and stdout, one JSON object per line), and exposes the card
+surface on a TCP port on localhost. Its options:
+
+| Option | Meaning |
+|---|---|
+| `--card-port N` | port of the card surface (default 7432, 127.0.0.1 only) |
+| `--fixtures DIR` | where the CA it creates on start is written |
+| `--audit FILE` | the device audit log |
+| `--nostr-policy FILE` | the device's Nostr policy as JSON |
+| `--auto-approve` | approve every request without the console; for unattended tests only |
+
+Console commands: `status`, `approve`, `reject`, `cancel`, `next`,
+`page-next`, `page-prev`, `keys`, `ca-pubkey`, `nostr-pubkey`, `screenshot`
+(with a `path`), and `cleanup`, which ends any session as a card reset would.
+
+## The gate
+
+```console
+$ ./scripts/test.sh
+```
+
+It runs, in order:
+
+1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
+   the firmware target.
+2. The Rust tests: 83 unit and integration tests.
+3. The user stories: 27 scenarios, 208 steps, which run the real tools.
+4. A check that the STM32F469 target still compiles for the `no_std` crates
+   and that the bring-up binary links.
+5. The Python demonstration: an independent client of the card protocol.
+6. A check that the walkthrough pages in `docs/stories/` match a fresh run.
+
+Everything the gate needs is built locally under `target/`. Run it before
+pushing; CI runs the same steps.
+
+## The test tiers
+
+The project proves things in tiers, each closer to the hardware and each
+slower:
+
+| Tier | What runs | What it proves | Where |
+|---|---|---|---|
+| Unit | `cargo test` in each crate | the rules: parsing, policy, approval binding, error codes | `crates/*/src`, `crates/*/tests` |
+| Simulator | user stories and integration tests against `trusted-sim` | whole flows, with real tools, against a faithful device model | `crates/signer-stories`, `tests/` |
+| Emulation | the firmware image under Renode | the firmware starts on an emulated board | `scripts/renode-smoke.sh` |
+| Bench | the board on the lab bench | it runs on silicon | not yet reached |
+
+A claim belongs to the lowest tier that supports it, and no higher. See
+[verification.md](verification.md) for what is claimed where.
+
+## User stories
+
+The stories live in `crates/signer-stories/`. Each `.feature` file is a user
+story in Gherkin, each scenario gets its own simulator, and the steps run the
+real tools: `signer-cli`, `pkcs11-tool`, OpenSSL, the Python demonstration,
+and the card protocol itself.
+
+```console
+$ cargo build -p trusted-sim -p signer-cli -p trusted-pkcs11
+$ cargo test -p signer-stories                      # all of them
+$ cargo test -p signer-stories -- --name Nostr      # scenarios or features matching a pattern
+$ cargo test -p signer-stories -- --tags @needs-openssl-provider
+```
+
+A step without a matching definition fails the run, so a story cannot silently
+stop checking something. A scenario whose tools are missing (tagged
+`@needs-openssl-provider`, `@needs-nak` or `@needs-python-demo`) is left out,
+and the runner says so.
+
+### How a story becomes documentation
+
+Every step records what it did: the command line, its output, the bytes
+exchanged with the card, what it checked. After the run, each feature is
+rendered into a page under `docs/stories/`. Values that differ from run to run
+are replaced by placeholders so that the pages are the same for every run:
+
+| Placeholder | Replaces |
+|---|---|
+| `<tmp>`, `<sim>` | scratch directories |
+| `<port>` | the simulator's TCP port |
+| `<hex>` | keys, signatures, event IDs, fingerprints |
+| `<npub>`, `<note>` | bech32-encoded public keys and event IDs |
+| `<now>` | timestamps |
+| `<time>` | certificate validity |
+| `<ms>` | audit timestamps |
+| `<serial>`, `<length>`, `<offsets>` | certificate serial number and DER lengths that vary with a signature |
+| `<PEM>` | a PEM block |
+
+CI reruns the stories and fails if the pages differ from what is committed,
+so the documentation cannot drift from the behaviour. The rules live in
+`crates/signer-stories/src/transcript.rs`; when a new output contains a
+value that changes between runs, add a rule there rather than editing a page.
+
+```console
+$ scripts/story-docs.sh            # run the stories and refresh docs/stories/
+$ scripts/story-docs.sh --check    # fail if the committed pages are out of date
+$ scripts/story-docs.sh --images   # also capture the simulator's display into docs/stories/images/
+```
+
+The pictures are not compared: they hold values from one run.
+
+### Writing a story
+
+1. **Describe it in `features/`.** Say who wants what and why, then the
+   scenario in the words a user would use. Put the exact command in a
+   `When I run "..."` step: the walkthrough shows it.
+2. **Reuse the existing steps** where you can; they are listed at the top of
+   `src/steps.rs`. Conventions:
+   - `{string}` arguments are quoted; a value in `/.../` is a regular
+     expression, anything else must match exactly.
+   - A two-column table has a header row; a one-column table has none.
+   - Gherkin tables allow only `\n`, `\|` and `\\` as escapes.
+3. **Add a step** only for something a user would say. Put it next to the
+   similar ones and record what it checked with `w.check(...)`, so the page
+   shows the assertion.
+4. **Assert on evidence, not on words.** Prefer the device's audit log
+   (`the device audit log shows 1 approved signing operation`) and independent
+   tools (OpenSSL, libsecp256k1) over the software's own messages.
+5. **Run it, then refresh the pages:** `scripts/story-docs.sh`, and look at the
+   page it wrote. If something varies between runs, the `--check` will tell
+   you.
+
+### The Python demonstration
+
+`scripts/trusted/demo_cert_issue.py` is deliberately a second implementation
+of the card protocol, written from [apdu.md](apdu.md) alone and never sharing
+code with the Rust client. It exercises fifteen protocol rules, including
+those a host could try to break, and renders screenshots. If the protocol and
+its documentation drift apart, this script is what fails.
+
+## Where things are
+
+| Crate | Role |
+|---|---|
+| `trusted-core` | `no_std`. The terminal: sessions, interpreters, the review model, the approval state machine, policy, audit. Device logic that knows nothing about where it runs. |
+| `trusted-backend` | The `SignBackend` trait and the software, virtual-card and mock backends. Private key material never crosses this trait's API. |
+| `trusted-ca`, `trusted-nostr`, `trusted-firmware` | Applications: each parses one kind of content strictly, builds a review and the authoritative bytes to sign. |
+| `trusted-ui` | Renderer-agnostic view model for review screens. |
+| `trusted-sim` | The simulator: renders screens to a display buffer, the console, the TCP card surface. |
+| `trusted-client` | The host side of the card surface and console, used by the CLI, the stories and the PKCS#11 module. |
+| `signer-cli` | The command line. |
+| `trusted-pkcs11` | A read-only PKCS#11 module built on `native-pkcs11`. |
+| `signer-stories` | The user stories and the walkthrough renderer. |
+| `trusted-satochip` | Optional APDU layer for a Satochip card as a Nostr key. |
+
+The contracts between them are described in
+[architecture.md](architecture.md); the wire protocol in [apdu.md](apdu.md).
+
+## Adding an application
+
+The rules are in `AGENTS.md`; in short: an `AppId` and an `Application`
+implementation that parses strictly and builds the bytes to be signed in
+`review()`, tests for the good, the malformed and the refused cases, a story,
+and updates to [apdu.md](apdu.md), [architecture.md](architecture.md) and
+[verification.md](verification.md).
+
+## Working on the documentation
+
+| When you change | Update |
+|---|---|
+| behaviour a user sees | the story that shows it, then `scripts/story-docs.sh` |
+| a command or its output | [cli.md](cli.md) and the story that runs it |
+| the card protocol | [apdu.md](apdu.md), the Python demonstration, and a card-protocol story |
+| what is proven | [verification.md](verification.md), and the front page's table |
+| the design | [architecture.md](architecture.md) and [threat-model.md](threat-model.md) |
+| dependencies | the licence check in `AGENTS.md`, and the research notes |
+| plans | [roadmap.md](roadmap.md) |
+
+Documentation states what is, not what is planned to be; plans go in the
+roadmap. Numbers (tests, scenarios) are quoted from a real run.

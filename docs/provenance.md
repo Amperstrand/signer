@@ -116,9 +116,12 @@ After the review fixes, the tree gained two scoped additions:
 - `trusted-client` and `signer-cli`: a host TCP/console client and a CLI
   (`nostr sign`, `nostr verify`, `nostr pubkey`, `ca issue`, `digest`,
   `keys`, `status`) that drives the simulator, prints the review, approves
-  via the console, signs, and verifies the result.
-  `scripts/e2e-nostr.sh` and `scripts/e2e-ca.sh` are the independent CLI
-  e2e checks.
+  via the console, signs, and verifies the result. Every command can keep
+  the run's audit log and CA root with `--evidence-dir`.
+- `signer-stories` and `docs/stories/`: the user stories that drive the
+  real tools, and the walkthrough pages they render. The stories replaced
+  three end-to-end shell scripts; CI fails when a page differs from a fresh
+  run.
 - `docs/research/2026-12-19-signer-prior-art.md`: the Nostr/OpenPGP/HSM
   prior-art and library survey, including local Satochip/JavaCard assets and
   the Satochip v0.16 Schnorr key-destruction hazard.

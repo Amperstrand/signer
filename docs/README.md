@@ -1,0 +1,72 @@
+# The signer's documentation
+
+Start with the [README](../README.md) for what the project is and why, then
+pick by what you need.
+
+## I want to see it work
+
+- **[Walkthroughs](stories/README.md)**: six user stories as they ran, with
+  the commands, what the device showed, and every check. Begin with
+  [Review before signing](stories/review-before-signing.md), which has
+  pictures of the display.
+
+## I want to understand it
+
+- **[Threat model](threat-model.md)**: what is protected, from whom, and what
+  is explicitly not claimed.
+- **[Architecture](architecture.md)**: the parts, their contracts, and the
+  signing session from begin to commit.
+- **[The card protocol](apdu.md)**: the APDUs a host sends, their status
+  words, and the rules behind them.
+- **[Verification](verification.md)**: what is proven, by which test, and what
+  the tests cannot prove.
+- **[Emulation and test tiers](emulation.md)**: how host tests, the simulator,
+  Renode and the bench relate.
+
+## I want to use it
+
+- **[The command line](cli.md)**: `digest`, `nostr`, `ca`, `keys`, `status`,
+  and keeping evidence.
+- **[PKCS#11 and HSM tooling](pkcs11.md)**: using the CA key with `pkcs11-tool`
+  and OpenSSL, how the Thales-Luna vocabulary maps onto standard tools, and
+  the differences you will notice.
+- **[Nostr](nostr.md)**: what the device signs, the policy, and the optional
+  Satochip key.
+- **[Firmware signing](firmware-signing.md)**: the release manifest and the
+  bootloader half that is still to be built.
+- **[Interoperability](interoperability.md)**: where hashing happens with
+  standard middleware, and what that means for content awareness.
+
+## I want to judge it
+
+- **[Comparison](comparison.md)**: HSMs, hardware wallets, CA software and
+  software signers on four questions, with sources.
+- **[Real-world uses](use-cases.md)**: who would use this, how, what it stops
+  and what is missing.
+- **[Security status](../SECURITY.md)** and
+  **[verification](verification.md)**.
+- **[Prior art](prior-art.md)** and the
+  **[2026-12-19 research notes](research/2026-12-19-signer-prior-art.md)**:
+  what was studied, what was chosen and why, with licences.
+
+## I want to build on it
+
+- **[Development guide](development.md)**: building, the test gate, the user
+  stories, and how to write one.
+- **[Roadmap](roadmap.md)**: the order of work and the reasons.
+- **[Key storage](key-storage.md)**: the options for keys in hardware on the
+  STM32F469.
+- **[Board bring-up](board-bringup.md)** and **[Labgrid](labgrid.md)**: the
+  state of the hardware work and the read-only bench tools.
+- **[NIP-46 bridge](nip46.md)**, **[OpenPGP](openpgp.md)**,
+  **[Satochip](satochip-nostr.md)**: designs for what comes next.
+- **[Provenance](provenance.md)** and **[the original reports](history/)**:
+  where the code came from and what was fixed since.
+
+## Reading the status lines
+
+Every design page opens with a status: **implemented**, **host application
+implemented**, **design note**, or **not implemented**. Those words are
+chosen deliberately. "Implemented" means the gate exercises it; "design note"
+means nothing in the gate depends on it. The one rule for all of these pages
+is that they describe what is; plans live in the roadmap.

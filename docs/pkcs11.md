@@ -60,6 +60,7 @@ function of the same name, which keeps the argument checks in one place:
 | `C_OpenSession`, `C_CloseSession`, `C_CloseAllSessions` | track open sessions, so the last close logs out |
 | `C_SignInit` | require a login before a signing context exists, and start a new device operation |
 | `C_GetMechanismList`, `C_GetMechanismInfo` | advertise ECDSA only; the framework also lists RSA |
+| `C_FindObjectsInit`, `C_FindObjects`, `C_FindObjectsFinal` | list objects in a stable order; the framework's object store is a hash map, so its order changes from run to run |
 
 Signatures are not transformed: the device already returns `r || s`. RustCrypto
 (`p256`) verifies them in tests, and `x509-cert` checks at start-up that the
@@ -85,7 +86,7 @@ key.
 
 The module is `target/debug/libtrusted_pkcs11.so`.
 
-### External simulator (what `scripts/e2e-pkcs11.sh` uses)
+### External simulator (what the stories use)
 
 Separate processes share one token identity:
 
@@ -179,10 +180,11 @@ device refused, its status word.
 | CA issuance with the token key | `openssl ca`, `openssl verify` |
 | login state, token-wide login, last-session logout, raw signature | `cargo test -p trusted-pkcs11` (`cryptoki` client) |
 
-`scripts/e2e-pkcs11.sh` runs the table's shell rows and skips the OpenSSL
-provider rows where the provider is not installed. SoftHSMv2 is the oracle
-for questions about standard behaviour: it is where the raw `r || s` form of
-`CKM_ECDSA` was confirmed before the module was changed to match.
+The [HSM-tooling story](stories/use-standard-hsm-tooling.md) runs every
+shell row and shows the output; its OpenSSL provider scenarios are left out
+where the provider is not installed, and the story says so. SoftHSMv2 is the
+oracle for questions about standard behaviour: it is where the raw `r || s`
+form of `CKM_ECDSA` was confirmed before the module was changed to match.
 
 ## Differences a learner will notice
 
@@ -195,6 +197,8 @@ These come from `native-pkcs11` and are left as they are:
   prints "Usage: none" for them and warns about `CKA_ENCRYPT`, `CKA_VERIFY`,
   `CKA_VERIFY_RECOVER` and `CKA_WRAP`.
 - Private key objects are listed before login. Only signing needs the PIN.
+- A listing always has the same order: the profile object, then the
+  certificate, the public key and the private key.
 - A PKCS#11 3.0 "profile object" (`CKP_BASELINE_PROVIDER`) is listed.
 - `openssl x509 -req ... -CAkey pkcs11:...` fails inside OpenSSL 3.0's own
   application code ("operation not supported for this keytype") before any

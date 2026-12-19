@@ -6,8 +6,10 @@ This is a security-sensitive signer. Read `README.md`,
 ## Gate
 
 Run `./scripts/test.sh` before pushing. It checks formatting, clippy
-(`-D warnings`), all host tests, the STM32F469 target check, the blink
-binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
+(`-D warnings`), all host tests, the user stories (which run the real tools),
+the STM32F469 target check, the blink binary link, the end-to-end demo
+(OpenSSL + digest + firmware manifest), and that the walkthrough pages in
+`docs/stories/` match a fresh run.
 
 ## Invariants
 
@@ -41,10 +43,13 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
   and oversized input.
 3. Build the authoritative payload in `review()`; do not sign host-supplied
   bytes unless the UI explicitly says DIGEST ONLY.
-4. Add unit tests (good, malformed, policy, signature) and a simulator
-   integration test.
+4. Add unit tests (good, malformed, policy, signature), a simulator
+   integration test, and a user story in `crates/signer-stories/features/`
+   that asserts on the device's audit log and ends in a refusal as well as a
+   success.
 5. Update `docs/apdu.md`, `docs/architecture.md`, and
-   `docs/verification.md`; add a demo scenario if the flow is user-visible.
+   `docs/verification.md`; add a demo scenario if the flow is user-visible;
+   run `scripts/story-docs.sh` and read the walkthrough page it wrote.
 
 ## Libraries and tooling
 
@@ -58,6 +63,15 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
   implementation (SoftHSMv2 for PKCS#11), not against memory. The module's
   ECDSA encoding was once "fixed" to DER on a false recollection.
 - Record what was chosen, and what was rejected, in `docs/research/`.
+
+## Documentation
+
+- Documentation describes what is; plans go in `docs/roadmap.md`.
+- When behaviour a user sees changes, the story that shows it changes with
+  it, and `scripts/story-docs.sh` refreshes `docs/stories/`.
+- Explain a workflow once, in the walkthrough that runs it, and link to it
+  from elsewhere rather than repeating it.
+- Say what is not proven next to what is.
 
 ## Labgrid
 
@@ -76,6 +90,10 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
   and independently reviewed (see `docs/key-storage.md`).
 - Do not commit disposable keys or `build/evidence/`; it is ignored because
   the demo writes a private key there.
+- The pages in `docs/stories/` are rendered by the user stories. Never edit
+  one by hand: change the software or the story, then run
+  `scripts/story-docs.sh`.
+- Quote test and scenario counts, command lines and output from a real run.
 
 ## License
 

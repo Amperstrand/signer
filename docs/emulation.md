@@ -10,7 +10,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 | tier | where | what it proves | status |
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding | green |
-| B | `trusted-sim` integration tests + TCP demo | the APDU contract, local approval, result binding, OpenSSL and BIP340 verification | green |
+| B | `trusted-sim` integration tests, the user stories, the TCP demo | whole flows with the real tools (`signer-cli`, `pkcs11-tool`, OpenSSL): the APDU contract, local approval, refusal, result binding, independent verification | green |
 | C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **blink image boots in Renode; signer transport not built** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not built** |
 

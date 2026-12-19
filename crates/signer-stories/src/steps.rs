@@ -1,0 +1,869 @@
+//! The steps the feature files are written with.
+//!
+//! `When I run "..."` runs a command line as a user would type it and records
+//! it for the walkthrough; the `Then` steps assert on what came back and
+//! record what they checked. A value in `/.../` is a regular expression;
+//! anything else must match exactly.
+
+use std::path::Path;
+
+use cucumber::{given, then, when};
+use regex::Regex;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use trusted_client::{
+    apdu, APP_CA_ISSUANCE, APP_NOSTR_EVENT, APP_RAW_DIGEST, INS_BEGIN, INS_CHUNK, INS_COMMIT,
+    INS_REVIEW, INS_SELECT, INS_VERIFY, MECH_ECDSA_PREHASHED, MECH_ECDSA_SHA256,
+    MECH_SCHNORR_BIP340, PROFILE_AID, SIM_PIN,
+};
+
+use crate::transcript::{Apdu, Audit, Evidence};
+use crate::world::{artifact, installed, openssl_pkcs11_provider, Story};
+
+/// Does `actual` satisfy `expected`?
+fn satisfies(expected: &str, actual: &str) -> bool {
+    if expected.len() > 1 && expected.starts_with('/') && expected.ends_with('/') {
+        Regex::new(&expected[1..expected.len() - 1])
+            .expect("a valid expression")
+            .is_match(actual)
+    } else {
+        expected == actual
+    }
+}
+
+/// Does `haystack` hold `needle`? A `/.../` needle is a regular expression.
+fn holds(needle: &str, haystack: &str) -> bool {
+    if needle.len() > 1 && needle.starts_with('/') && needle.ends_with('/') {
+        Regex::new(&needle[1..needle.len() - 1])
+            .expect("a valid expression")
+            .is_match(haystack)
+    } else {
+        haystack.contains(needle)
+    }
+}
+
+/// Follow a path such as `event.tags` or `review[2].value` into JSON.
+fn at<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = value;
+    for part in path.split('.') {
+        let (name, indexes) = part.split_once('[').unwrap_or((part, ""));
+        if !name.is_empty() {
+            current = current.get(name)?;
+        }
+        for index in indexes
+            .trim_end_matches(']')
+            .split("][")
+            .filter(|s| !s.is_empty())
+        {
+            current = current.get(index.parse::<usize>().ok()?)?;
+        }
+    }
+    Some(current)
+}
+
+/// A JSON value as a string, for comparison with a table cell.
+fn text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hexadecimal"))
+        .collect()
+}
+
+/// The rows of a step's two-column table, without the header.
+fn rows(step: &cucumber::gherkin::Step) -> impl Iterator<Item = (&str, &str)> {
+    step.table
+        .as_ref()
+        .expect("the step has a table")
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            (
+                row[0].as_str(),
+                row.get(1).map(String::as_str).unwrap_or(""),
+            )
+        })
+}
+
+/// Every row of a step's single-column table, which has no header.
+fn column(step: &cucumber::gherkin::Step) -> impl Iterator<Item = &str> {
+    step.table
+        .as_ref()
+        .expect("the step has a table")
+        .rows
+        .iter()
+        .map(|row| row[0].trim())
+}
+
+/// The last command, failing the step with its output when its status differs.
+fn expect_status(w: &Story, status: i32) {
+    let run = w.last();
+    assert_eq!(
+        run.exit,
+        Some(status),
+        "the command did not exit with {status}:\n{}",
+        run.stderr
+    );
+}
+
+/// DER `SubjectPublicKeyInfo` for an uncompressed P-256 point.
+fn subject_public_key_info(point: &[u8]) -> Vec<u8> {
+    const HEADER: &str = "3059301306072a8648ce3d020106082a8648ce3d030107034200";
+    let mut spki = unhex(HEADER);
+    spki.extend_from_slice(point);
+    spki
+}
+
+// ------------------------------------------------------------------ given
+
+#[given(expr = "the simulator is running")]
+async fn sim_running(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    w.start_sim(false).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[given(expr = "the simulator is running with automatic approval")]
+async fn sim_auto_approving(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    w.start_sim(true).unwrap_or_else(|e| panic!("{e}"));
+    w.note(
+        "PKCS#11 has no approval step, so the simulator approves by itself here. \
+         That is a simulator-only mode; a hardware signer never does this.",
+    );
+}
+
+#[given(expr = "an unsigned Nostr event saying {string}")]
+async fn nostr_event(w: &mut Story, step: &cucumber::gherkin::Step, content: String) {
+    w.begin(step);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let event = json!({
+        "pubkey": "00".repeat(32),
+        "created_at": now,
+        "kind": 1,
+        "tags": [["t", "signer"]],
+        "content": content,
+    });
+    w.write("event.json", &serde_json::to_string_pretty(&event).unwrap());
+    w.note(
+        "`pubkey` is a placeholder: the device signs only for its own key, \
+         which `--set-pubkey` fills in.",
+    );
+}
+
+fn change_event(w: &mut Story, field: &str, value: Value) {
+    let event: Value =
+        serde_json::from_str(&std::fs::read_to_string(w.dir.join("event.json")).unwrap()).unwrap();
+    let mut event = event;
+    event[field] = value;
+    w.write("event.json", &serde_json::to_string_pretty(&event).unwrap());
+}
+
+#[given(expr = "an unsigned Nostr event of kind {int}")]
+async fn nostr_event_kind(w: &mut Story, step: &cucumber::gherkin::Step, kind: u64) {
+    w.begin(step);
+    change_event(w, "kind", json!(kind));
+    w.note("The device policy allows kind 1 (a text note) only.");
+}
+
+#[given(expr = "an unsigned Nostr event with a timestamp of {int}")]
+async fn nostr_event_stale(w: &mut Story, step: &cucumber::gherkin::Step, created_at: u64) {
+    w.begin(step);
+    change_event(w, "created_at", json!(created_at));
+    w.note("The device policy allows `created_at` within 300 seconds of its own clock.");
+}
+
+/// The request the signer accepts: an EC P-256 key and ecdsa-with-SHA256,
+/// made with the standard tool.
+#[given(expr = "a certificate request for {string}")]
+async fn certificate_request(w: &mut Story, step: &cucumber::gherkin::Step, host: String) {
+    w.begin(step);
+    w.run(&format!(
+        "openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+         -keyout <tmp>/request.key -subj /CN={host} \
+         -addext subjectAltName=DNS:{host} -addext keyUsage=digitalSignature \
+         -out <tmp>/request.pem 2>/dev/null"
+    ));
+    expect_status(w, 0);
+    w.run("openssl req -in <tmp>/request.pem -outform DER -out <tmp>/request.csr");
+    w.run("openssl req -in <tmp>/request.pem -noout -subject");
+}
+
+/// A committed request, so that its length on the wire is always the same.
+#[given(expr = "the certificate request from the fixtures")]
+async fn fixture_certificate_request(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let request = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/router-001.lab.invalid.csr.der"),
+    )
+    .expect("the committed certificate request");
+    std::fs::write(w.dir.join("request.csr"), request).unwrap();
+    w.note("The request is committed with the stories, so that what goes over the wire is always the same; see `fixtures/README.md`.");
+    w.run("openssl req -inform DER -in <tmp>/request.csr -noout -subject");
+}
+
+#[given(expr = "a certificate request altered after it was signed")]
+async fn tampered_request(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let path = w.dir.join("request.csr");
+    let mut csr = std::fs::read(&path).unwrap();
+    let last = csr.len() - 1;
+    csr[last] ^= 0x01;
+    std::fs::write(&path, csr).unwrap();
+    w.note(
+        "One bit of the request's signature is flipped, as if the request were changed in transit.",
+    );
+}
+
+#[given(expr = "a message {string}")]
+async fn message(w: &mut Story, step: &cucumber::gherkin::Step, text: String) {
+    w.begin(step);
+    w.write("message", &text);
+    w.run("openssl dgst -sha256 -binary -out <tmp>/message.sha256 <tmp>/message");
+    expect_status(w, 0);
+    w.run("openssl dgst -sha256 <tmp>/message");
+    let digest = hex(&Sha256::digest(text.as_bytes()));
+    w.token("digest", &digest);
+    w.keep(digest);
+}
+
+#[given(expr = "OpenSSL's PKCS#11 provider is configured")]
+async fn openssl_provider(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let provider = openssl_pkcs11_provider().expect(
+        "OpenSSL's pkcs11-provider is not installed; the scenario is tagged @needs-openssl-provider",
+    );
+    assert!(
+        artifact("debug/libtrusted_pkcs11.so").exists(),
+        "build the module: cargo build -p trusted-pkcs11"
+    );
+    w.token("provider", provider.display().to_string());
+    w.write(
+        "openssl.cnf",
+        "openssl_conf = openssl_init\n\n\
+         [openssl_init]\nproviders = provider_sect\n\n\
+         [provider_sect]\ndefault = default_sect\npkcs11 = pkcs11_sect\n\n\
+         [default_sect]\nactivate = 1\n\n\
+         [pkcs11_sect]\nmodule = <provider>\npkcs11-module-path = <module>\n\
+         pkcs11-module-token-pin = 123456\nactivate = 1\n",
+    );
+}
+
+#[given(expr = "an openssl ca configuration for the token")]
+async fn openssl_ca_config(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    std::fs::create_dir_all(w.dir.join("ca/newcerts")).unwrap();
+    std::fs::write(w.dir.join("ca/index.txt"), "").unwrap();
+    std::fs::write(w.dir.join("ca/serial"), "1000\n").unwrap();
+    w.write(
+        "ca.cnf",
+        "[ca]\ndefault_ca = CA_default\n\n\
+         [CA_default]\ndir = <tmp>/ca\ndatabase = $dir/index.txt\n\
+         new_certs_dir = $dir/newcerts\nserial = $dir/serial\n\
+         certificate = <ca-root>\nprivate_key = pkcs11:id=%01;type=private\n\
+         default_md = sha256\npolicy = policy_any\nx509_extensions = v3\n\
+         copy_extensions = none\nunique_subject = no\n\n\
+         [policy_any]\ncommonName = supplied\n\n\
+         [v3]\nbasicConstraints = CA:FALSE\nkeyUsage = digitalSignature\n\
+         subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n",
+    );
+}
+
+#[given(expr = "the host has selected the applet and verified the PIN")]
+async fn host_session(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let mut select = vec![0x00, INS_SELECT, 0x04, 0x00, PROFILE_AID.len() as u8];
+    select.extend_from_slice(&PROFILE_AID);
+    w.exchange(select).unwrap();
+    verify_pin(w, SIM_PIN);
+}
+
+/// Send a payload with `INS_BEGIN` and `INS_CHUNK`, recording each exchange.
+fn submit(w: &mut Story, app: u8, mech: u8, payload: &[u8]) {
+    w.exchange(apdu(
+        0x80,
+        INS_BEGIN,
+        app,
+        mech,
+        &(payload.len() as u32).to_be_bytes(),
+    ))
+    .unwrap();
+    for chunk in payload.chunks(255) {
+        w.exchange(apdu(0x80, INS_CHUNK, 0x00, 0x00, chunk))
+            .unwrap();
+    }
+}
+
+/// Read every page with `INS_REVIEW`, recording the exchanges, and show the
+/// fields the device displays.
+fn review(w: &mut Story) -> trusted_client::Review {
+    let (page, sw) = w.card().unwrap().review(0).unwrap();
+    w.last_card = Some(sw);
+    let mut review = trusted_client::Review::parse(&page).unwrap();
+    w.record(Evidence::Card(Apdu {
+        command: apdu(0x80, INS_REVIEW, 0x00, 0x00, &[]),
+        data: page,
+        sw,
+    }));
+    for index in 1..review.pages {
+        let (page, sw) = w.card().unwrap().review(index).unwrap();
+        w.record(Evidence::Card(Apdu {
+            command: apdu(0x80, INS_REVIEW, index, 0x00, &[]),
+            data: page.clone(),
+            sw,
+        }));
+        review.extend(index, &page).unwrap();
+    }
+    w.note(format!(
+        "The fields the device shows on its display:\n\n```text\n{}\n```",
+        review.text()
+    ));
+    w.review = Some(review.clone());
+    review
+}
+
+// ------------------------------------------------------------------- when
+
+#[when(expr = "I run {string}")]
+async fn run(w: &mut Story, step: &cucumber::gherkin::Step, command: String) {
+    w.begin(step);
+    w.run(&command);
+}
+
+#[when(expr = "I approve on the device")]
+async fn approve(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let reply = w.console("approve").unwrap();
+    assert_eq!(reply["event"], "approved", "{reply}");
+}
+
+#[when(expr = "I reject on the device")]
+async fn reject(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let reply = w.console("reject").unwrap();
+    assert_eq!(reply["event"], "rejected", "{reply}");
+}
+
+fn verify_pin(w: &mut Story, pin: &str) {
+    let mut data = pin.as_bytes().to_vec();
+    data.resize(8, 0xFF);
+    w.exchange(apdu(0x80, INS_VERIFY, 0x00, 0x00, &data))
+        .unwrap();
+}
+
+#[when(expr = "the host tries the PIN {string}")]
+async fn host_pin(w: &mut Story, step: &cucumber::gherkin::Step, pin: String) {
+    w.begin(step);
+    verify_pin(w, &pin);
+}
+
+#[given(expr = "the host submits the digest for review")]
+async fn host_submits_digest(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let digest = unhex(&w.tokens["digest"]);
+    submit(w, APP_RAW_DIGEST, MECH_ECDSA_PREHASHED, &digest);
+    review(w);
+}
+
+#[given(expr = "the host submits the certificate request for review")]
+async fn host_submits_certificate(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let request = std::fs::read(w.dir.join("request.csr")).unwrap();
+    submit(w, APP_CA_ISSUANCE, MECH_ECDSA_SHA256, &request);
+    review(w);
+}
+
+#[given(expr = "the host submits the Nostr event for review")]
+async fn host_submits_nostr(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    // The event must name the device's own key. The console stands in for
+    // reading the public key off the device.
+    let pubkey = w.console("nostr-pubkey").unwrap()["pubkey"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let event = json!({
+        "pubkey": pubkey,
+        "created_at": now,
+        "kind": 1,
+        "tags": [["t", "signer"]],
+        "content": "Hello from the card protocol",
+    });
+    w.write("event.json", &serde_json::to_string_pretty(&event).unwrap());
+    submit(
+        w,
+        APP_NOSTR_EVENT,
+        MECH_SCHNORR_BIP340,
+        &serde_json::to_vec(&event).unwrap(),
+    );
+    review(w);
+}
+
+fn keep_picture(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let name = w.screenshot().unwrap();
+    w.note(format!("![The device's display](images/{name})"));
+}
+
+#[when(expr = "I keep a picture of the display")]
+async fn picture_when(w: &mut Story, step: &cucumber::gherkin::Step) {
+    keep_picture(w, step);
+}
+
+#[then(expr = "I keep a picture of the display")]
+async fn picture_then(w: &mut Story, step: &cucumber::gherkin::Step) {
+    keep_picture(w, step);
+}
+
+#[when(expr = "the host commits")]
+async fn host_commits(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    w.exchange(apdu(0x80, INS_COMMIT, 0x00, 0x00, &[])).unwrap();
+}
+
+#[when(expr = "the host sends the instruction {string}")]
+async fn host_instruction(w: &mut Story, step: &cucumber::gherkin::Step, instruction: String) {
+    w.begin(step);
+    let ins = u8::from_str_radix(instruction.trim_start_matches("0x"), 16).unwrap();
+    w.exchange(apdu(0x80, ins, 0x00, 0x00, &[])).unwrap();
+}
+
+#[when(expr = "the host fetches the result")]
+async fn host_fetches(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let result = w
+        .card()
+        .unwrap()
+        .fetch_result()
+        .unwrap()
+        .expect("the device left no result");
+    w.fetched = Some(result.len());
+    w.note("Read with `INS_RESULT_LEN` and `INS_RESULT_CHUNK`, as `trusted-client` does.");
+}
+
+// ------------------------------------------------------------------- then
+
+#[then(expr = "it succeeds")]
+async fn succeeds(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    expect_status(w, 0);
+    w.check("exit status 0");
+}
+
+#[then(expr = "it fails")]
+async fn fails(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let status = w.last().exit.expect("the program is installed");
+    assert_ne!(status, 0, "the command unexpectedly succeeded");
+    w.check(format!("exit status {status}"));
+}
+
+#[then(expr = "stdout contains {string}")]
+async fn stdout_contains(w: &mut Story, step: &cucumber::gherkin::Step, expected: String) {
+    w.begin(step);
+    assert!(
+        holds(&expected, &w.last().stdout),
+        "stdout does not contain {expected:?}:\n{}",
+        w.last().stdout
+    );
+    w.check(format!("stdout contains `{expected}`"));
+}
+
+#[then(expr = "stderr contains {string}")]
+async fn stderr_contains(w: &mut Story, step: &cucumber::gherkin::Step, expected: String) {
+    w.begin(step);
+    assert!(
+        holds(&expected, &w.last().stderr),
+        "stderr does not contain {expected:?}:\n{}",
+        w.last().stderr
+    );
+    w.check(format!("stderr contains `{expected}`"));
+}
+
+#[then(expr = "the JSON has:")]
+async fn json_has(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let json = w.json();
+    for (path, expected) in rows(step) {
+        let actual = text(at(&json, path).unwrap_or_else(|| panic!("{path} is missing")));
+        assert!(
+            satisfies(expected, &actual),
+            "{path}: {actual:?} does not match {expected:?}"
+        );
+        w.check(if expected.starts_with('/') {
+            format!("{path} matches {expected}")
+        } else {
+            format!("{path} is {actual}")
+        });
+    }
+}
+
+#[then(expr = "the JSON field {string} is written to {string}")]
+async fn json_field_to_file(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    path: String,
+    file: String,
+) {
+    w.begin(step);
+    let value = text(at(&w.json(), &path).unwrap_or_else(|| panic!("{path} is missing")));
+    let target = w.expand(&file);
+    let bytes = if value.len().is_multiple_of(2) && value.chars().all(|c| c.is_ascii_hexdigit()) {
+        unhex(&value)
+    } else {
+        value.into_bytes()
+    };
+    std::fs::write(&target, bytes).unwrap();
+    w.check(format!("{path} is saved to {file}"));
+}
+
+#[then(expr = "the JSON lists {int} keys")]
+async fn json_lists_keys(w: &mut Story, step: &cucumber::gherkin::Step, expected: usize) {
+    w.begin(step);
+    let json = w.json();
+    let keys = json["keys"].as_array().expect("a list of keys");
+    assert_eq!(keys.len(), expected, "{keys:?}");
+    w.check(format!("The device holds {expected} keys."));
+}
+
+#[then(expr = "the display shows the review:")]
+async fn display_shows_review(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let review = w.review.clone().expect("the device shows a review");
+    for (name, expected) in rows(step) {
+        let actual = review
+            .value(name)
+            .unwrap_or_else(|| panic!("no {name:?} in {review:?}"));
+        assert!(
+            satisfies(expected, actual),
+            "{name}: {actual:?} does not match {expected:?}"
+        );
+        w.check(format!("the display shows {name}: {actual}"));
+    }
+}
+
+#[then(expr = "the device showed the review:")]
+async fn review_shows(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let json = w.json();
+    let fields = json["review"]
+        .as_array()
+        .expect("the command reported the device's review");
+    for (name, expected) in rows(step) {
+        let field = fields
+            .iter()
+            .find(|f| f["name"] == name)
+            .unwrap_or_else(|| panic!("the review has no {name:?}: {fields:?}"));
+        let actual = text(&field["value"]);
+        assert!(
+            satisfies(expected, &actual),
+            "{name}: {actual:?} does not match {expected:?}"
+        );
+        w.check(if expected.starts_with('/') {
+            format!("the device showed {name} matching {expected}")
+        } else {
+            format!("the device showed {name}: {actual}")
+        });
+    }
+}
+
+#[then(expr = "the event id is the SHA-256 of the serialized event")]
+async fn event_id(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let event = w.json()["event"].clone();
+    let serialized = serde_json::to_vec(&json!([
+        0,
+        event["pubkey"],
+        event["created_at"],
+        event["kind"],
+        event["tags"],
+        event["content"],
+    ]))
+    .unwrap();
+    let recomputed = hex(&Sha256::digest(serialized));
+    assert_eq!(
+        event["id"], recomputed,
+        "the event id is not the digest of the event"
+    );
+    w.check("The id equals SHA-256 of `[0, pubkey, created_at, kind, tags, content]`");
+}
+
+#[then(expr = "the BIP340 signature verifies with libsecp256k1")]
+async fn bip340(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let event = w.json()["event"].clone();
+    let key: [u8; 32] = unhex(&text(&event["pubkey"])).try_into().unwrap();
+    let message: [u8; 32] = unhex(&text(&event["id"])).try_into().unwrap();
+    let signature: [u8; 64] = unhex(&text(&event["sig"])).try_into().unwrap();
+    secp256k1::schnorr::verify(
+        &secp256k1::schnorr::Signature::from_byte_array(signature),
+        &message,
+        &secp256k1::XOnlyPublicKey::from_byte_array(key).unwrap(),
+    )
+    .expect("the BIP340 signature does not verify");
+    w.check("libsecp256k1 verifies the 64-byte BIP340 signature over the id");
+}
+
+#[then(expr = "the npub and note encode the pubkey and id")]
+async fn bech32_roundtrip(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let json = w.json();
+    let (hrp, pubkey) = bech32::decode(json["npub"].as_str().unwrap()).unwrap();
+    assert_eq!(hrp.as_str(), "npub");
+    assert_eq!(hex(&pubkey), json["event"]["pubkey"].as_str().unwrap());
+    let (hrp, id) = bech32::decode(json["note"].as_str().unwrap()).unwrap();
+    assert_eq!(hrp.as_str(), "note");
+    assert_eq!(hex(&id), json["event"]["id"].as_str().unwrap());
+    w.check("`npub` is the pubkey in bech32, and `note` is the id");
+}
+
+#[then(expr = "nak, when installed, verifies the event")]
+async fn nak(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    if installed("nak").is_none() {
+        w.note("`nak` is not installed here, so this third-party check was skipped.");
+        return;
+    }
+    let event = serde_json::to_string_pretty(&w.json()["event"]).unwrap();
+    w.write("event.signed.json", &event);
+    w.run("nak verify < <tmp>/event.signed.json");
+    expect_status(w, 0);
+    w.check("`nak verify` accepts the event");
+}
+
+/// Turn a raw `r || s` file into the DER `ECDSA-Sig-Value` X.509 uses, with
+/// OpenSSL's own ASN.1 template, and let OpenSSL verify it.
+fn openssl_verifies_raw(w: &mut Story, key: &str, message: &str) {
+    let raw = std::fs::read(w.dir.join("signature.raw")).unwrap();
+    assert_eq!(raw.len(), 64, "a P-256 signature is 64 bytes of r || s");
+    w.write(
+        "signature.asn1",
+        &format!(
+            "asn1=SEQUENCE:ecdsa_sig\n\n[ecdsa_sig]\n\
+             r=INTEGER:0x{}\ns=INTEGER:0x{}\n",
+            hex(&raw[..32]),
+            hex(&raw[32..])
+        ),
+    );
+    w.run("openssl asn1parse -genconf <tmp>/signature.asn1 -out <tmp>/signature.der");
+    expect_status(w, 0);
+    w.run(&format!(
+        "openssl dgst -sha256 -verify <tmp>/{key} -signature <tmp>/signature.der <tmp>/{message}"
+    ));
+    expect_status(w, 0);
+    w.check("OpenSSL verifies the signature over the message with the CA public key");
+}
+
+#[then(expr = "the digest signature verifies with OpenSSL")]
+async fn digest_signature_openssl(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let json = w.json();
+    std::fs::write(
+        w.dir.join("ca-pub.der"),
+        subject_public_key_info(&unhex(json["ca_pubkey"].as_str().unwrap())),
+    )
+    .unwrap();
+    std::fs::write(
+        w.dir.join("signature.raw"),
+        unhex(json["signature"].as_str().unwrap()),
+    )
+    .unwrap();
+    w.run("openssl pkey -pubin -inform DER -in <tmp>/ca-pub.der -out <tmp>/ca-pub.pem");
+    expect_status(w, 0);
+    openssl_verifies_raw(w, "ca-pub.pem", "message");
+}
+
+#[then(expr = "the exported signature {string} verifies with OpenSSL")]
+async fn exported_signature_openssl(w: &mut Story, step: &cucumber::gherkin::Step, file: String) {
+    w.begin(step);
+    std::fs::copy(w.expand(&file), w.dir.join("signature.raw")).unwrap();
+    openssl_verifies_raw(w, "ca-pub.pem", "message");
+}
+
+#[then(expr = "OpenSSL verifies the certificate {string} against the CA root")]
+async fn openssl_verifies_certificate(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    certificate: String,
+) {
+    w.begin(step);
+    assert_ne!(
+        w.tokens["ca-root"], "<none>",
+        "no CA root certificate is known"
+    );
+    w.run(&format!("openssl verify -CAfile <ca-root> {certificate}"));
+    expect_status(w, 0);
+}
+
+#[then(expr = "the certificate {string} says:")]
+async fn certificate_says(w: &mut Story, step: &cucumber::gherkin::Step, certificate: String) {
+    w.begin(step);
+    w.run(&format!(
+        "openssl x509 -in {certificate} -noout -subject -issuer -dates \
+         -ext keyUsage,subjectAltName,basicConstraints"
+    ));
+    expect_status(w, 0);
+    for expected in rows(step).map(|(expected, _)| expected) {
+        assert!(
+            w.last().stdout.contains(expected.trim()),
+            "the certificate does not say {expected:?}:\n{}",
+            w.last().stdout
+        );
+        w.check(format!("the certificate says `{expected}`"));
+    }
+}
+
+#[then(expr = "the device audit log shows {int} approved signing operation(s)")]
+async fn audit_sign(w: &mut Story, step: &cucumber::gherkin::Step, expected: usize) {
+    w.begin(step);
+    let audit = w.audit().unwrap();
+    assert_eq!(
+        audit.sign,
+        expected,
+        "the audit log holds {}",
+        audit.describe()
+    );
+    assert_eq!(
+        audit.approved, expected,
+        "every signature needs exactly one approval"
+    );
+    w.check(format!("The audit log holds {}.", audit.describe()));
+}
+
+#[then(expr = "nothing was signed")]
+async fn nothing_signed(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let audit = w.audit().unwrap();
+    assert_eq!(audit.sign, 0, "the audit log holds {}", audit.describe());
+    w.check(format!("The audit log holds {}.", audit.describe()));
+}
+
+#[then(expr = "the audit log holds {int} wrong PIN attempt(s) and {int} lockout(s)")]
+async fn audit_wrong_pin(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    wrong: usize,
+    locked: usize,
+) {
+    w.begin(step);
+    let audit = w.audit().unwrap();
+    assert_eq!(
+        (audit.wrong_pin, audit.locked),
+        (wrong, locked),
+        "the audit log holds {}",
+        audit.describe()
+    );
+    w.check(format!("The audit log holds {}.", audit.describe()));
+}
+
+#[then(expr = "the device refused with status word {string}")]
+async fn device_refused(w: &mut Story, step: &cucumber::gherkin::Step, status_word: String) {
+    w.begin(step);
+    let needle = format!("SW {status_word}");
+    assert!(
+        w.last().stderr.contains(&needle),
+        "stderr does not report {needle}:\n{}",
+        w.last().stderr
+    );
+    let audit = w.audit().unwrap();
+    assert!(
+        audit.refused > 0,
+        "the audit log records no refusal: {}",
+        audit.describe()
+    );
+    w.check(format!(
+        "The device answered {status_word}; the audit log holds {}.",
+        audit.describe()
+    ));
+}
+
+#[then(expr = "the card answers {string}")]
+async fn card_answers(w: &mut Story, step: &cucumber::gherkin::Step, status_word: String) {
+    w.begin(step);
+    let expected = u16::from_str_radix(status_word.trim_start_matches("0x"), 16).unwrap();
+    assert_eq!(
+        w.last_card,
+        Some(expected),
+        "the card did not answer {status_word}"
+    );
+    w.check(format!("The card answered SW {status_word}."));
+}
+
+#[then(expr = "the host received {int} bytes")]
+async fn received(w: &mut Story, step: &cucumber::gherkin::Step, expected: usize) {
+    w.begin(step);
+    assert_eq!(w.fetched, Some(expected), "the result has another length");
+    w.check(format!("The host received {expected} bytes."));
+}
+
+#[then(expr = "the token offers the objects:")]
+async fn token_objects(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let mut labels: Vec<String> = w
+        .last()
+        .stdout
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("label:").map(str::trim))
+        .map(String::from)
+        .collect();
+    let mut expected: Vec<String> = column(step).map(String::from).collect();
+    labels.sort();
+    expected.sort();
+    assert_eq!(labels, expected, "the token lists {labels:?}");
+    w.check(format!("The token offers {}.", labels.join(", ")));
+}
+
+#[then(expr = "the file {string} is {int} bytes")]
+async fn file_size(w: &mut Story, step: &cucumber::gherkin::Step, file: String, size: usize) {
+    w.begin(step);
+    let path = w.expand(&file);
+    let real = std::fs::metadata(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path))
+        .len();
+    assert_eq!(real, size as u64, "{file} is {real} bytes");
+    w.check(format!("{file} is {size} bytes."));
+}
+
+#[then(expr = "the file {string} is the simulator's CA certificate")]
+async fn file_is_ca(w: &mut Story, step: &cucumber::gherkin::Step, file: String) {
+    w.begin(step);
+    let sim = w.sim.as_ref().expect("a simulator is running");
+    let exported = std::fs::read(w.expand(&file)).unwrap();
+    assert_eq!(
+        exported,
+        std::fs::read(sim.fixtures_dir.join("ca_root.der")).unwrap()
+    );
+    w.check(format!(
+        "{file} is byte for byte the certificate of the simulator's CA."
+    ));
+}
+
+#[then(expr = "the audit log {string} shows {int} signing operation(s)")]
+async fn evidence_audit(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    audit_log: String,
+    expected: usize,
+) {
+    w.begin(step);
+    let audit = Audit::read(std::path::Path::new(&w.expand(&audit_log))).unwrap();
+    assert_eq!(audit.sign, expected, "{}", audit.describe());
+    w.check(format!("`{audit_log}` holds {}.", audit.describe()));
+}

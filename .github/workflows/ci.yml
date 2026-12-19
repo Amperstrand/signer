@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install demo dependencies
+      - name: Install demonstration and story dependencies
         run: |
           python -m pip install --disable-pip-version-check cryptography secp256k1 bech32
           sudo apt-get update -qq
@@ -37,8 +37,9 @@ jobs:
           cargo clippy -p trusted-satochip --features mock --all-targets --locked -- -D warnings
       - name: Tests
         run: |
-          # The PKCS#11 client test loads the built module and starts the built simulator.
-          cargo build --locked -p trusted-sim -p trusted-pkcs11
+          # The PKCS#11 client test and the user stories load the built module
+          # and start the built simulator and CLI.
+          cargo build --locked -p trusted-sim -p signer-cli -p trusted-pkcs11
           cargo test --workspace --locked
           cargo test --locked -p trusted-satochip --features mock
       - name: STM32F469 target check
@@ -49,16 +50,12 @@ jobs:
         run: cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings
       - name: Build simulator
         run: cargo build --locked -p trusted-sim
-      - name: End-to-end demo (OpenSSL + digest signing)
+      - name: Protocol demonstration (an independent client of the card protocol)
         run: python3 scripts/trusted/demo_cert_issue.py
-      - name: End-to-end CLI (Nostr + digest)
-        run: ./scripts/e2e-nostr.sh
-      - name: End-to-end CLI (CA issuance)
-        run: ./scripts/e2e-ca.sh
-      - name: End-to-end PKCS#11 (pkcs11-tool, OpenSSL provider and CA)
-        run: ./scripts/e2e-pkcs11.sh
+      - name: User story walkthroughs are up to date
+        run: ./scripts/story-docs.sh --check
       # Demo evidence is intentionally not uploaded: it contains a
       # disposable private key and artifact storage is not a release path.
-      - name: Show demo evidence
+      - name: Show demonstration evidence
         if: always()
         run: cat build/evidence/results.json || true

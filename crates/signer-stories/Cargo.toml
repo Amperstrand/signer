@@ -1,0 +1,27 @@
+[package]
+name = "signer-stories"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "User stories for the trusted signer: Gherkin features that drive the real tools and render the walkthrough documentation"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[dependencies]
+bech32 = "0.12"
+cucumber = "0.23"
+futures = "0.3"
+regex = "1"
+secp256k1 = { version = "0.33", features = ["rand"] }
+serde_json = "1"
+sha2 = { version = "0.11", default-features = false }
+trusted-client = { path = "../trusted-client" }
+
+[[test]]
+name = "stories"
+harness = false
+path = "tests/stories.rs"
+
+[lints]
+workspace = true

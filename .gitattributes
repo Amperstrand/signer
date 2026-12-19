@@ -1,5 +1,4 @@
-# Preserve historical patch files byte-for-byte; they are provenance, not
-# source to be reformatted.
-*.patch -whitespace
-*.der binary
+# Pictures taken from the simulator's display hold per-run values.
 *.png binary
+# Pages rendered by the user stories; refreshed with scripts/story-docs.sh.
+docs/stories/*-*.md linguist-generated=true

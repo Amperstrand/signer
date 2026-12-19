@@ -8,7 +8,8 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 74 Rust tests plus the end-to-end demo.
+- 83 Rust tests, 27 user stories that run the real tools, and the
+  end-to-end demonstration.
 - STM32F469 target check for the no_std crates.
 
 ## 1. HSM compatibility — host-side done
@@ -17,9 +18,11 @@ the authorization model fixed and add interpreters, curves, and hardware.
 P-256 CA key, built on `native-pkcs11`. OpenSC `pkcs11-tool` lists it and
 signs; OpenSSL's PKCS#11 provider loads the key, signs, and runs `openssl
 ca` against it; `cargo test -p trusted-pkcs11` covers the login rules
-through the `cryptoki` client; `scripts/e2e-pkcs11.sh` runs in CI. This is
-the poor-man's-HSM surface for learning/testing. Next: `pkcs11-tool --test`
-coverage, a fork-safe story, and a `cmu`-like teaching CLI.
+through the `cryptoki` client, and the
+[HSM-tooling story](stories/use-standard-hsm-tooling.md) runs it all in CI
+and renders the walkthrough. This is the poor-man's-HSM surface for
+learning/testing. Next: `pkcs11-tool --test` coverage, a fork-safe story, and
+the small gaps offered upstream to `native-pkcs11`.
 
 ## 2. Hardware-backed key storage — next
 
@@ -67,10 +70,10 @@ See [firmware-signing.md](firmware-signing.md).
 policy (kinds, tags, content/tag bounds, clock skew, delegation), computes
 the event ID on the device, and signs it with BIP340 Schnorr through
 `SignBackend`. `signer-cli` provides `nostr sign`, `nostr pubkey`, `digest`,
-and `status` against the simulator; `scripts/e2e-nostr.sh` verifies the
-event ID, BIP340 signature, review content, and P-256 digest signature
-independently. The simulator uses a software secp256k1 key. See
-[nostr.md](nostr.md) and [cli.md](cli.md).
+and `status` against the simulator; the
+[Nostr story](stories/sign-a-nostr-event.md) verifies the event ID and BIP340
+signature independently and shows what the policy refuses. The simulator
+uses a software secp256k1 key. See [nostr.md](nostr.md) and [cli.md](cli.md).
 
 Next product layer: a keyless NIP-46 bridge in front of the trusted device
 (see [nip46.md](nip46.md)), then the Satochip secure-channel client. `trusted-satochip` now has

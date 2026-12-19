@@ -86,8 +86,9 @@ storage path is independently reviewed.
 1. **Nostr/CA/HSM product path (now):** `signer-cli nostr sign`,
    `nostr verify`, `ca issue`, `digest`, `keys`, and `status` drive the
    simulator, print the review, approve via the local console, sign, verify,
-   and emit JSON. `scripts/e2e-nostr.sh` and `scripts/e2e-ca.sh` verify the
-   outputs independently. The same APDU flows can move to a device transport.
+   and emit JSON. The user stories in `crates/signer-stories` verify the
+   outputs independently and render the walkthrough pages. The same APDU
+   flows can move to a device transport.
 2. **NIP-46 bridge (next):** a host daemon that exposes a signer to Nostr
    clients (like Heartwood) but forwards signing to the trusted device. The
    bridge must not hold the key or approve.
@@ -278,8 +279,75 @@ and RustCrypto `p256` and `x509-cert`.
   the backend (three objects), the adapter (simulator, PIN login, the
   once-per-operation rule) and the replaced entries. The digest-signing APDU
   sequence lives once, in `trusted-client`, shared with `signer-cli`.
-- Interoperability is tested with the real tools: `scripts/e2e-pkcs11.sh`
-  (`pkcs11-tool`, the OpenSSL CLI, the OpenSSL provider and `openssl ca`)
-  and `cargo test -p trusted-pkcs11` (`cryptoki`).
+- Interoperability is tested with the real tools: the
+  [HSM-tooling story](../stories/use-standard-hsm-tooling.md)
+  (`pkcs11-tool`, the OpenSSL CLI, the OpenSSL provider and `openssl ca`) and
+  `cargo test -p trusted-pkcs11` (`cryptoki`).
 - Open: `pkcs11-tool --test`/`--test-fork`, fork safety, and offering the
   public-key `CKA_VERIFY` gap and the exit-safe tracing path upstream.
+
+## 9. User stories as the end-to-end layer and as documentation (2026-12-19)
+
+Instruction for this round: improve the project again, and build the
+documentation out so that the tests which prove things also *are* the
+documentation a reader can look at.
+
+### Candidates
+
+| option | verdict |
+|---|---|
+| shell end-to-end scripts (what existed: three of them, with Python checks) | replaced. Each checked one path, printed one line, and nothing showed a reader what had happened |
+| `trycmd` 1.2 (documentation blocks that are executed) | attractive for CLIs, but it matches literal output, and this project's output is full of per-run values (keys, signatures, ports, times). It also has no notion of a narrative or an assertion on evidence |
+| **`cucumber` 0.23** (the Rust Cucumber, Apache-2.0 OR MIT) | **chosen**. A `.feature` file is a user story in Given/When/Then; each scenario gets its own world, so each runs its own simulator; steps run the real tools; and a step without a definition can be made to fail the run |
+
+Supporting choices: the stories record what each step did and render it as
+Markdown themselves (about 600 lines with their tests) instead of adding a
+second tool;
+RustCrypto (`sha2`, `secp256k1`) for independent checks; OpenSSL's CLI for
+verification and `asn1parse -genconf` for converting a raw `r || s` pair to
+DER, which is the documented way to do it with standard tools.
+
+### Findings
+
+- **A Gherkin step without a matching definition is only "skipped", and the
+  run still exits 0.** The runner turns on fail-on-skipped; without it a
+  story can silently stop checking something. Two quoting mistakes in the
+  feature files were caught only by that switch.
+- **Cucumber `{string}` does not unescape, and Gherkin tables allow only
+  `\n`, `\|` and `\\` as escapes.** A regex needle therefore has to be
+  written as `"/\"all_passed\": true/"`.
+- **The simulator served one TCP connection at a time.** A host that keeps a
+  session open, which PKCS#11 modules do, blocked every other client. It now
+  serves connections concurrently under the same per-APDU lock
+  (`an_idle_connection_does_not_block_another`).
+- **The simulator's screenshots were unreadable**: a hand-written 5x7 font
+  read bit 6 of each 5-bit row. It is replaced by the public-domain `font8x8`
+  crate, which removes about 200 lines and covers Latin-1 (the review uses a
+  middle dot).
+- **A run is not deterministic by itself.** Sources of difference between two
+  runs, each now handled once: the order of a PKCS#11 listing (fixed in the
+  module by serving search results in handle order), the length of an
+  OpenSSL-generated request (random ECDSA nonce; the wire-level story uses a
+  committed request), DER integer lengths, the module's absolute path, and
+  every key, port and time (placeholders). The test is two runs diffed
+  against each other and against the committed pages.
+- **Removing generated pages is dangerous.** A filtered run once deleted a
+  committed page. The renderer now replaces only the pages of features that
+  actually ran, and a selection never writes to `docs/stories/`.
+
+### Decisions
+
+- `crates/signer-stories` holds six feature files, 27 scenarios and 208
+  steps; `docs/stories/` holds the pages they render, and CI fails when a
+  page differs from a fresh run. The three shell scripts are gone.
+- The Python demonstration stays, as the only client implemented from the
+  documentation alone, and a story runs it.
+- Pictures of the simulator's display are captured with
+  `scripts/story-docs.sh --images` and are not compared: they hold values
+  from one run.
+- The documentation around the stories was rewritten to describe what is:
+  the front page, [comparison.md](../comparison.md) with sources read on
+  2026-12-19, [use-cases.md](../use-cases.md),
+  [development.md](../development.md), [cli.md](../cli.md) and
+  [verification.md](../verification.md).
+
