@@ -7,7 +7,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 
 - `no_std` core, CA application, digest application, software/virtual/mock
   backends, simulator, OpenSSL-verified demo.
-- 37 Rust tests plus the end-to-end demo.
+- 40 Rust tests plus the end-to-end demo.
 - STM32F469 target check for the no_std crates.
 
 ## 1. Hardware-backed key storage — next
@@ -43,21 +43,24 @@ A host-computed digest is not enough for release signing: the device should
 verify a signed manifest (magic, version, target, image length, SHA-256,
 maybe a counter) and display those fields. The manifest interpreter is a new
 `Application` with `Coverage::Semantic` or `FullContent`; the digest
-application remains available for generic HSM use.
+application remains available for generic HSM use. A format sketch is in
+[firmware-signing.md](firmware-signing.md).
 
 ## 4. Nostr signer
 
 NIP-01 event signing needs BIP340 Schnorr over secp256k1 and SHA-256 event
 IDs. Add a `secp256k1`/Schnorr backend behind `SignBackend`, an `AppId`
 for Nostr, and an interpreter that displays the event kind, tags, content
-hash, and recipient. Approval remains local and bound to the exact event.
+hash, and recipient. Approval remains local and bound to the exact event. See
+[nostr.md](nostr.md) for the design notes.
 
 ## 5. OpenPGP signer
 
 OpenPGP signature packets and key formats are a larger parser surface. Start
 with Ed25519/Curve25519 or RSA, keep the parser strict and bounded, and
 display the signed digest, key fingerprint, and notation. This is a
-separate application; it must not reuse the CA parser.
+separate application; it must not reuse the CA parser. See
+[openpgp.md](openpgp.md) for the minimum viable shape and risks.
 
 ## 6. Hardening
 
