@@ -15,6 +15,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAlg {
     EcP256,
+    Secp256k1,
 }
 
 use alloc::vec::Vec;
@@ -23,6 +24,7 @@ impl KeyAlg {
     pub fn name(&self) -> &'static str {
         match self {
             KeyAlg::EcP256 => "EC P-256 (secp256r1)",
+            KeyAlg::Secp256k1 => "secp256k1 (BIP340 Schnorr / Nostr)",
         }
     }
 }
@@ -35,6 +37,9 @@ pub enum Mechanism {
     EcdsaP256Sha256,
     /// Caller supplies a 32-byte digest. Digest-approval semantics only.
     EcdsaP256Prehashed,
+    /// BIP340 Schnorr over secp256k1. The application supplies the 32-byte
+    /// event/message hash; the backend signs it directly.
+    SchnorrSecp256k1Sha256,
 }
 
 impl Mechanism {
@@ -42,6 +47,7 @@ impl Mechanism {
         match self {
             Mechanism::EcdsaP256Sha256 => 0x01,
             Mechanism::EcdsaP256Prehashed => 0x02,
+            Mechanism::SchnorrSecp256k1Sha256 => 0x03,
         }
     }
 
@@ -49,6 +55,7 @@ impl Mechanism {
         match c {
             0x01 => Some(Mechanism::EcdsaP256Sha256),
             0x02 => Some(Mechanism::EcdsaP256Prehashed),
+            0x03 => Some(Mechanism::SchnorrSecp256k1Sha256),
             _ => None,
         }
     }
@@ -57,6 +64,9 @@ impl Mechanism {
         match self {
             Mechanism::EcdsaP256Sha256 => "ECDSA P-256 with SHA-256 (terminal-computed digest)",
             Mechanism::EcdsaP256Prehashed => "ECDSA P-256 over supplied digest (digest approval)",
+            Mechanism::SchnorrSecp256k1Sha256 => {
+                "BIP340 Schnorr over secp256k1 (supplied 32-byte hash)"
+            }
         }
     }
 }
@@ -134,6 +144,27 @@ pub trait SignBackend {
         digest: &[u8],
         sig: &[u8],
     ) -> Result<bool, crate::error::BackendError>;
+
+    /// Sign a 32-byte hash with BIP340 Schnorr over secp256k1; returns the
+    /// 64-byte `R || s` signature. The default refuses: only secp256k1
+    /// backends implement this.
+    fn sign_schnorr(
+        &mut self,
+        _key_id: u8,
+        _digest: &[u8],
+    ) -> Result<Vec<u8>, crate::error::BackendError> {
+        Err(crate::error::BackendError::UnsupportedAlgorithm)
+    }
+
+    /// Verify a BIP340 Schnorr signature over a 32-byte hash.
+    fn verify_schnorr(
+        &self,
+        _key_id: u8,
+        _digest: &[u8],
+        _sig: &[u8],
+    ) -> Result<bool, crate::error::BackendError> {
+        Err(crate::error::BackendError::UnsupportedAlgorithm)
+    }
 
     /// Explicit operation cancellation (best effort).
     fn cancel(&mut self, op: u32) -> Result<(), crate::error::BackendError>;

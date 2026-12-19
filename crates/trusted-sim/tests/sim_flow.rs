@@ -182,6 +182,61 @@ fn ca_flow_issues_certificate_and_rejects_early_commit() {
     assert_eq!(h.result_len().unwrap_err(), 0x6985);
 }
 
+fn nostr_event(pubkey: &[u8; 32], kind: u64) -> Vec<u8> {
+    let mut pubkey_hex = String::new();
+    for b in pubkey {
+        pubkey_hex.push_str(&format!("{b:02x}"));
+    }
+    serde_json::to_vec(&serde_json::json!({
+        "pubkey": pubkey_hex,
+        "created_at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+        "kind": kind,
+        "tags": [["t", "signer"], ["client", "sim"]],
+        "content": "Hello from the trusted signer simulator"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn nostr_flow_signs_the_event_id() {
+    let mut h = Harness::new("nostr");
+    assert_eq!(h.select().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    let pubkey = *h.sim.nostr_pubkey();
+    let event = nostr_event(&pubkey, 1);
+    let begin = h.begin(0x17, 0x03, event.len()).unwrap();
+    assert_eq!(begin[4..], [0x90, 0x00]);
+    for chunk in event.chunks(255) {
+        assert_eq!(h.chunk(chunk).unwrap(), vec![0x90, 0x00]);
+    }
+    let review = h.review().unwrap();
+    assert_eq!(review.last().unwrap(), &0x00);
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    assert_eq!(h.console(r#"{"cmd":"approve"}"#), r#"{"event":"approved"}"#);
+    assert_eq!(h.commit().unwrap(), vec![0x90, 0x00]);
+    let sig = h.fetch_result().unwrap();
+    assert_eq!(sig.len(), 64);
+    let parsed = trusted_nostr::event::parse_unsigned(&event).unwrap();
+    assert!(h
+        .sim
+        .terminal
+        .backend()
+        .verify_schnorr(2, &parsed.event_id, &sig)
+        .unwrap());
+
+    // Policy rejects a kind the device is not configured to sign.
+    let bad = nostr_event(&pubkey, 2);
+    let begin = h.begin(0x17, 0x03, bad.len()).unwrap();
+    assert_eq!(begin[4..], [0x90, 0x00]);
+    for chunk in bad.chunks(255) {
+        h.chunk(chunk).unwrap();
+    }
+    assert_eq!(h.review().unwrap_err(), 0x6985);
+}
+
 #[test]
 fn wrong_pin_reports_remaining_tries_then_locks() {
     let mut h = Harness::new("pin");

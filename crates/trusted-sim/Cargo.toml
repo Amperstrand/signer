@@ -20,6 +20,7 @@ trusted-core = { path = "../trusted-core" }
 trusted-backend = { path = "../trusted-backend" }
 trusted-ca = { path = "../trusted-ca" }
 trusted-firmware = { path = "../trusted-firmware" }
+trusted-nostr = { path = "../trusted-nostr", features = ["software-backend"] }
 trusted-ui = { path = "../trusted-ui" }
 sha2 = { version = "0.11", default-features = false }
 png = "0.18"

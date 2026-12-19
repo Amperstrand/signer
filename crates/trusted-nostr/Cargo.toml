@@ -1,0 +1,27 @@
+[package]
+name = "trusted-nostr"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Nostr event application and policy engine for the trusted terminal"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+keywords = ["nostr", "signing", "policy", "no-std"]
+categories = ["embedded", "no-std", "cryptography"]
+
+[features]
+default = []
+std = []
+# Host-only software backend for the simulator and tests. A hardware
+# backend (Satochip/secure element) is a separate adapter.
+software-backend = ["std", "dep:secp256k1"]
+
+[dependencies]
+trusted-core = { path = "../trusted-core" }
+sha2 = { version = "0.11", default-features = false }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+secp256k1 = { version = "0.33", optional = true, features = ["rand"] }
+
+[lints]
+workspace = true

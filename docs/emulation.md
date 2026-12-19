@@ -10,7 +10,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 | tier | where | what it proves | status |
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding | green |
-| B | `trusted-sim` integration tests + TCP demo | the APDU contract, local approval, result binding, OpenSSL verification | green |
+| B | `trusted-sim` integration tests + TCP demo | the APDU contract, local approval, result binding, OpenSSL and BIP340 verification | green |
 | C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **blink image links; Renode not run** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not built** |
 
@@ -27,6 +27,14 @@ the physical device. **A pass at one tier is not a pass at the next.**
 - The signer's APDU contract is already exercised without TCP in
   `crates/trusted-sim/tests/sim_flow.rs`, so a firmware implementation can
   reuse the same byte-level expectations.
+
+## Labgrid availability
+
+The STM32F469 is available through the labgrid coordinator. `stm32-ccid`
+(F469 CCID stamp, ST-Link + USB) is free; `f469-specter-film`
+(F469I-DISCO, VCP + camera) is currently held by the boltcard bench. See
+[labgrid.md](labgrid.md) for the read-only commands and the rules. No
+hardware was flashed in this session.
 
 ## Suggested Renode lane
 

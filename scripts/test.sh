@@ -10,7 +10,8 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 cargo check --locked \
-    -p trusted-core -p trusted-backend -p trusted-ca -p trusted-ui \
+    -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware \
+    -p trusted-nostr -p trusted-ui \
     --target thumbv7em-none-eabihf
 cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf
 cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings

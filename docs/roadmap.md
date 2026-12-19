@@ -8,7 +8,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 48 Rust tests plus the end-to-end demo.
+- 59 Rust tests plus the end-to-end demo.
 - STM32F469 target check for the no_std crates.
 
 ## 1. Hardware-backed key storage — next
@@ -50,13 +50,19 @@ SHA-256(manifest). What remains is bootloader integration: verify the image
 hash, enforce the counter in protected storage, and validate the signature.
 See [firmware-signing.md](firmware-signing.md).
 
-## 4. Nostr signer
+## 4. Nostr signer — host application done
 
-NIP-01 event signing needs BIP340 Schnorr over secp256k1 and SHA-256 event
-IDs. Add a `secp256k1`/Schnorr backend behind `SignBackend`, an `AppId`
-for Nostr, and an interpreter that displays the event kind, tags, content
-hash, and recipient. Approval remains local and bound to the exact event. See
-[nostr.md](nostr.md) for the design notes.
+`trusted-nostr` now parses unsigned NIP-01 events, enforces a configurable
+policy (kinds, tags, content/tag bounds, clock skew, delegation), computes
+the event ID on the device, and signs it with BIP340 Schnorr through
+`SignBackend`. The simulator uses a software secp256k1 key; the demo verifies
+the signature with the Python `secp256k1` package. See
+[nostr.md](nostr.md).
+
+Remaining: the optional Satochip adapter. Satochip v0.14-0.2+ supports Nostr
+Schnorr without key tweaking (`INS 0x7C` P2=1, `INS 0x7B`), but the Rust
+client in `specte-rs` only exposes ECDSA `sign_hash`; add the two commands
+and a `SignBackend` adapter.
 
 ## 5. OpenPGP signer
 

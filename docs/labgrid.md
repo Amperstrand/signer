@@ -1,0 +1,71 @@
+# Labgrid and on-device testing
+
+Status: **queried, not run on hardware in this session**. No firmware was
+flashed and no card was personalized. The only write was a probe
+acquire/release of `stm32-ccid` to confirm it was free; it was released
+immediately.
+
+## What the coordinator currently exposes
+
+`labgrid-client who` and `labgrid-client -p <place> show` (read-only) show:
+
+| place | device | resources | status |
+|---|---|---|---|
+| `stm32-ccid` | STM32F469 CCID stamp, Cherry ST-2xxx profile | `stm32f469-ccid/USBDevice`, `stm32f469-stlink/SerialPort` | **free** |
+| `f469-specter-film` | STM32F469I-DISCO specter film rig | `f469-specter-vcp` serial, `s20-camera` | **held by `ubuntu@ai-legion-small` since 2026-12-16**, owner-assigned to the boltcard bench (phone screen/camera) |
+| `stm32-f746` | STM32F746-DISCO | serial + USB | free |
+| `vcard-satochip` | virtual Satochip in jCardSim behind the specte-rs bridge | network service | held by a CI lease (`verify-*`) |
+| `vcard-javacard` | virtual JavaCard | network service | available |
+
+The F469 is therefore available, but the seat with the display/camera is
+currently reserved. `stm32-ccid` is the better seat for flashing and CCID
+transport; it may not have the trusted LCD. `f469-specter-film` is the seat
+to use for the display/touch review once the boltcard bench releases it.
+
+## Rules
+
+- Acquire through labgrid before touching USB, serial, or power. Do not run
+  `probe-rs`, `openocd`, `pcscd`, or a serial console outside a place lease.
+- Do not power-cycle the F469 casually; the bench notes record USB CDC
+  wedges from concurrent access. Use the labgrid USB gate and one owner per
+  place.
+- Flashing is an owner-authorized operation. Record the image hash and the
+  place in the evidence, and release the place in a `finally`.
+- `stm32-ccid` has an ST-Link serial and a USB CCID interface; the signer
+  firmware would use the ST-Link for flashing/console and the USB interface
+  for CCID. The trusted display path needs `f469-specter-film` or a board
+  with the LCD.
+
+## Dry-run lanes with specte-rs / Renode
+
+The tier model is in [emulation.md](emulation.md). For this signer:
+
+1. **Host unit/integration** (done): parsers, policy, state machine,
+   signature encoding, simulator APDU flow.
+2. **Loopback** (done): `trusted-sim` speaks the profile APDU surface and the
+   demo verifies certificates and Schnorr signatures.
+3. **Renode** (next): reuse the `ccid-firmware-rs` lane
+   (`tests/hardware/renode/run_f469_usbip.py`, `f469-usbip.resc.tmpl`,
+   `stm32f469-ccid.repl.tmpl`). Build the firmware for
+   `thumbv7em-none-eabihf`, boot Renode with USB/IP, and replay the same
+   `sim_flow` APDU vectors. This proves boot/USB/CCID without hardware.
+4. **Bench** (next): acquire `stm32-ccid` for flashing/CCID, then
+   `f469-specter-film` for the LCD/touch review. Run the same demo through
+   pcscd/CCID or a serial console.
+
+## Commands
+
+```bash
+# read-only status
+labgrid-client who
+labgrid-client -p stm32-ccid show
+labgrid-client -p f469-specter-film show
+labgrid-client -p vcard-satochip show
+
+# only with owner authorization and a recorded lease:
+labgrid-client -p stm32-ccid acquire
+# ... flash / console / test ...
+labgrid-client -p stm32-ccid release
+```
+
+A helper `scripts/labgrid-status.sh` runs only the read-only commands.

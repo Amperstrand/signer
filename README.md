@@ -33,6 +33,10 @@ also provides explicit digest signing for HSM-style operations.
   counter) is parsed on the device, displayed as a **semantic** review, and
   signed after local approval. The bootloader must still verify the image
   hash and counter.
+- **Nostr event signer** (`trusted-nostr`): unsigned NIP-01 events are
+  parsed strictly, checked against a device-configured policy, the event ID
+  is computed on the device, and the event is signed with BIP340 Schnorr
+  after local approval. The host chooses relays and broadcasts.
 - **Backends** (`trusted-backend`): software, virtual-card, and mock
   implementations behind one `SignBackend` contract. Private key material
   never crosses the backend API.
@@ -41,7 +45,7 @@ also provides explicit digest signing for HSM-style operations.
 - **Demo** (`scripts/trusted/demo_cert_issue.py`): generates a disposable
   CA, issues a certificate through the terminal, verifies it with OpenSSL,
   and exercises reject/cancel/duplicate/malformed/oversized/digest/firmware-
-  manifest/lockout paths.
+  manifest/Nostr/lockout paths.
 - **Board smoke test** (`firmware/stm32f469`): a blink-only binary that
   links for `thumbv7em-none-eabihf`; it has not been run on hardware and is
   not a signer firmware yet.
@@ -53,6 +57,7 @@ crates/trusted-core/      no_std terminal, authz, audit, clock, app traits
 crates/trusted-backend/   software / virtual-card / mock backends
 crates/trusted-ca/        PKCS#10 -> policy -> TBS -> certificate
 crates/trusted-firmware/  firmware-release manifest application
+crates/trusted-nostr/     NIP-01 event parser, policy, BIP340 signer app
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens
 crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)
@@ -99,16 +104,17 @@ controls, and explicit gaps.
    then Renode and bench validation.
 3. Bootloader integration for the firmware manifest: verify the image hash,
    enforce the counter in protected storage, and validate the signature.
-4. Nostr event signing (NIP-01/BIP340 over secp256k1) and OpenPGP signing
-   as additional `Application` implementations; both need a second curve
-   and signature backend, not a change to the authorization model.
+4. Satochip-backed Nostr keys and OpenPGP signing as additional
+   `Application`/`SignBackend` implementations; neither changes the
+   authorization model.
 5. Authenticated, hash-chained audit records in flash; secure messaging on
    the APDU surface.
 
 See [docs/roadmap.md](docs/roadmap.md) for the sequence and the reasons,
 [docs/key-storage.md](docs/key-storage.md) for the hardware-backed key
 options, and [docs/emulation.md](docs/emulation.md) for the host/Renode/
-bench tiers.
+bench tiers, and [docs/labgrid.md](docs/labgrid.md) for the current
+STM32F469 places and the read-only status commands.
 For the current security posture and reporting, see
 [SECURITY.md](SECURITY.md).
 

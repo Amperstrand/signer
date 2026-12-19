@@ -1,0 +1,149 @@
+//! Configurable Nostr signing policy.
+//!
+//! The policy is device configuration. It is not supplied by the host and it
+//! cannot be widened over the APDU surface in this prototype. A policy change
+//! is a firmware/configuration change.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use crate::event::NostrEvent;
+use trusted_core::error::TerminalError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NostrPolicy {
+    /// Display name for the review screen and audit.
+    pub name: String,
+    /// Event kinds this policy will sign. Empty means sign nothing.
+    pub allowed_kinds: Vec<u16>,
+    /// Tag names allowed in the event. Empty means no tags are allowed.
+    pub allowed_tags: Vec<String>,
+    /// Maximum content length in bytes.
+    pub max_content_bytes: usize,
+    /// Maximum number of tags.
+    pub max_tags: usize,
+    /// Maximum total bytes across all strings of one tag.
+    pub max_tag_bytes: usize,
+    /// How far `created_at` may be from the trusted clock, in seconds.
+    pub created_at_skew_secs: u64,
+    /// Require a `client` tag, which names the composing application.
+    pub require_client_tag: bool,
+    /// Refuse NIP-26 delegation tags unless explicitly allowed.
+    pub deny_delegation: bool,
+}
+
+impl Default for NostrPolicy {
+    fn default() -> Self {
+        NostrPolicy {
+            name: "default".to_string(),
+            allowed_kinds: alloc::vec![1],
+            allowed_tags: alloc::vec!["e".into(), "p".into(), "t".into(), "client".into()],
+            max_content_bytes: 512,
+            max_tags: 8,
+            max_tag_bytes: 64,
+            created_at_skew_secs: 300,
+            require_client_tag: false,
+            deny_delegation: true,
+        }
+    }
+}
+
+impl NostrPolicy {
+    /// Apply the policy. `now_secs` must come from the trusted clock.
+    pub fn check(&self, event: &NostrEvent, now_secs: u64) -> Result<(), TerminalError> {
+        if !self.allowed_kinds.contains(&event.kind) {
+            return Err(TerminalError::PolicyRejected("nostr kind not allowed"));
+        }
+        if event.content.len() > self.max_content_bytes {
+            return Err(TerminalError::PolicyRejected("nostr content too long"));
+        }
+        if event.tags.len() > self.max_tags {
+            return Err(TerminalError::PolicyRejected(
+                "nostr event has too many tags",
+            ));
+        }
+
+        if event.created_at > now_secs {
+            if event.created_at - now_secs > self.created_at_skew_secs {
+                return Err(TerminalError::PolicyRejected(
+                    "nostr created_at is too far in the future",
+                ));
+            }
+        } else if now_secs - event.created_at > self.created_at_skew_secs {
+            return Err(TerminalError::PolicyRejected("nostr created_at is too old"));
+        }
+
+        let mut has_client = false;
+        for tag in &event.tags {
+            let name = tag
+                .first()
+                .ok_or(TerminalError::PolicyRejected("nostr tag is empty"))?;
+            if !self.allowed_tags.iter().any(|t| t == name) {
+                return Err(TerminalError::PolicyRejected("nostr tag not allowed"));
+            }
+            if self.deny_delegation && name == "delegation" {
+                return Err(TerminalError::PolicyRejected("nostr delegation tag denied"));
+            }
+            if name == "client" {
+                has_client = true;
+            }
+            let bytes = tag.iter().map(|s| s.len()).sum::<usize>();
+            if bytes > self.max_tag_bytes {
+                return Err(TerminalError::PolicyRejected("nostr tag too long"));
+            }
+        }
+        if self.require_client_tag && !has_client {
+            return Err(TerminalError::PolicyRejected("nostr client tag required"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::parse_unsigned;
+
+    const EVENT_JSON: &str = r#"{"pubkey":"3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d","created_at":1734567890,"kind":1,"tags":[["t","signer"],["client","signer-demo"]],"content":"Hello"}"#;
+
+    fn event() -> NostrEvent {
+        parse_unsigned(EVENT_JSON.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn default_policy_allows_the_test_event() {
+        let e = event();
+        NostrPolicy::default().check(&e, e.created_at).unwrap();
+    }
+
+    #[test]
+    fn rejects_kind_tag_content_and_time() {
+        let mut e = event();
+        e.kind = 2;
+        assert!(NostrPolicy::default().check(&e, e.created_at).is_err());
+
+        let mut e = event();
+        e.tags = alloc::vec![alloc::vec!["delegation".to_string()]];
+        assert!(NostrPolicy::default().check(&e, e.created_at).is_err());
+
+        let mut e = event();
+        e.content = "x".repeat(513);
+        assert!(NostrPolicy::default().check(&e, e.created_at).is_err());
+
+        let e = event();
+        assert!(NostrPolicy::default()
+            .check(&e, e.created_at + 301)
+            .is_err());
+    }
+
+    #[test]
+    fn require_client_tag_is_enforced() {
+        let p = NostrPolicy {
+            require_client_tag: true,
+            ..NostrPolicy::default()
+        };
+        let mut e = event();
+        e.tags = alloc::vec![alloc::vec!["t".to_string(), "x".to_string()]];
+        assert!(p.check(&e, e.created_at).is_err());
+    }
+}

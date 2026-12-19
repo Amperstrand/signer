@@ -1,33 +1,130 @@
-# Nostr event signing (design note)
+# Nostr event signing
 
-Status: **not implemented**. Nostr is a good fit for the trusted-terminal
-model because the event is self-contained and the user can review the
-semantics before signing.
+Status: **host application implemented** in `trusted-nostr`; the optional
+Satochip backend is a separate adapter (see §6). The simulator uses a
+software secp256k1 key; hardware-backed Nostr keys are not implemented yet.
 
-## What changes
+## What the device signs
 
-- **Curve/signature:** NIP-01 uses BIP340 Schnorr over secp256k1 with
-  SHA-256 event IDs, not ECDSA P-256. Add a new `SignBackend` mechanism
-  (`SchnorrSecp256k1Sha256`) and a secp256k1 implementation; do not reuse the
-  P-256 CA backend.
-- **Application:** add `AppId::NostrEvent` and a `NostrApplication` that
-  parses the canonical event JSON (bounded), computes the event ID, and
-  displays kind, pubkey, created_at, tags, content hash, and a short content
-  preview.
-- **Approval:** the approval binding already covers the authoritative payload
-  (the event ID or canonical event bytes). The user approves the displayed
-  event; the host never supplies the event ID to sign.
-- **Key:** the Nostr key is a device key. Derivation from a seed is a policy
-  decision; it must not silently reuse the CA key.
+The host sends an unsigned NIP-01 event:
 
-## Open questions
+```json
+{
+  "pubkey": "<64 lowercase hex chars, x-only>",
+  "created_at": 1734567890,
+  "kind": 1,
+  "tags": [["t", "signer"], ["client", "signer-demo"]],
+  "content": "Hello from the trusted signer"
+}
+```
 
-- Which JSON parser and canonicalization rules? NIP-01 is specific; a
-  hand-written bounded parser may be safer than a general JSON crate.
-- How much of the content is displayed? Long content should be paged and
-  hashed, with a clear "content not fully shown" assumption.
-- Should the device verify a relay-provided event or only sign locally
-  composed events? The latter is the safer default.
+The object must contain exactly those five fields. `id` and `sig` are
+rejected: the device computes the event ID and produces the signature, so
+the host cannot supply either.
 
-No code exists for this yet; the roadmap item is deliberately separate from
-the CA/digest work.
+On the device:
+
+1. Parse the JSON strictly with bounded allocations.
+2. Require `pubkey` to equal the device's x-only Nostr public key.
+3. Apply the device policy (`NostrPolicy`).
+4. Compute the NIP-01 event ID:
+   `SHA256(JSON.serialize([0, pubkey, created_at, kind, tags, content]))`
+   with no whitespace.
+5. Build a review with kind, author, created_at, every tag, the full content
+   in 64-character chunks, the event ID, and the policy name.
+6. After local approval, sign the 32-byte event ID with BIP340 Schnorr over
+   secp256k1.
+7. Return the 64-byte `R || s` signature; the host hex-encodes it, adds `id`
+   and `sig`, and broadcasts to relays of its choice.
+
+The device never chooses relays and never broadcasts. Relay selection is
+outside the review, and the review says so.
+
+## Policy
+
+`NostrPolicy` is device configuration. It is not supplied by the host and
+cannot be widened over the APDU surface in this prototype. A policy change is
+a firmware/configuration change.
+
+| field | default | meaning |
+|---|---|---|
+| `allowed_kinds` | `[1]` | event kinds the device will sign |
+| `allowed_tags` | `e,p,t,client` | tag names allowed |
+| `max_content_bytes` | 512 | content bound |
+| `max_tags` | 8 | tag count bound |
+| `max_tag_bytes` | 64 | total bytes per tag |
+| `created_at_skew_secs` | 300 | how far from the trusted clock |
+| `require_client_tag` | false | require a `client` tag |
+| `deny_delegation` | true | refuse NIP-26 `delegation` tags |
+
+The policy rejects unknown kinds, unknown tags, oversized content/tags,
+future/past timestamps outside the skew, and delegation by default. It
+displays every tag and the full content, so `Coverage::FullContent` is
+honest; long content is split into review fields rather than truncated.
+
+## Why not the `rust-nostr` crate directly?
+
+Research notes (2026-12-19):
+
+- [`rust-nostr/nostr`](https://github.com/rust-nostr/nostr) supports `no_std`
+  with `alloc`, has an embedded example, and implements NIP-01 event IDs and
+  Schnorr signatures. Its embedded README warns that libsecp256k1 context
+  initialization wants a minimum heap around **256 KiB**. The STM32F469 has
+  320 KiB of SRAM, so that is possible but tight once the LCD, USB, and
+  terminal buffers are added.
+- The crate also pulls a large NIP surface. This project only needs the NIP-01
+  event shape and BIP340 signing, so `trusted-nostr` uses:
+  - `serde_json` with `alloc` (no_std-compatible) for strict JSON parsing and
+    compact canonical serialization;
+  - `sha2` for the event ID;
+  - the `secp256k1` crate (0.33.1, CC0-1.0) for the host software backend.
+- This keeps the no_std application small and auditable; the trade-off is
+  that we own the event parser and must test it against independent vectors
+  (the sample event ID in `event.rs` is checked against the Python `nostr`
+  package).
+
+## Satochip path (optional hardware key)
+
+Satochip v0.14-0.2 and later support **Nostr Schnorr without key tweaking**.
+The relevant applet commands are:
+
+- `TaprootTweakPrivateKey` (INS `0x7C`), P1 = key number or `0xFF` for the
+  last BIP32-derived key, P2 = `0x01` (`TAPROOT_BYPASS_TWEAK`) for Nostr.
+  This stages the untweaked private key and returns the uncompressed public
+  key with an authentikey signature. It requires `feature_nostr_policy` to be
+  enabled.
+- `SignSchnorrHash` (INS `0x7B`), P1 = `0x00`, data = 32-byte hash. It returns
+  the 64-byte BIP340 signature. It requires `feature_schnorr_policy` to be
+  enabled and a key staged by the previous command.
+- The device's x-only Nostr pubkey is the x coordinate of the staged public
+  key (or of `get_extended_key(path, for_signing=true)`), not an ECDSA
+  compressed point.
+
+`specte-rs` already has a Satochip client (`rust/satochip`) with secure
+channel, PIN, BIP32, and ECDSA `sign_hash`, but it does not expose the
+Schnorr commands. The intended integration is:
+
+1. Add `sign_schnorr_hash` and `taproot_bypass` to that client (or a trimmed
+   Nostr-only client), reusing its channel and PIN logic.
+2. Implement `SignBackend` for a `SatochipNostrBackend`:
+   `public_key` returns the x-only key, `sign_schnorr` stages the path and
+   signs the event ID, and `auth_state`/`verify_pin` delegate to the card.
+3. Use a dedicated BIP32 path (for example a NIP-06-style account path) so the
+   Nostr key is not the CA key.
+
+The applet's feature policy must allow `nostr` (and `schnorr`); a card with
+2FA enabled is out of scope for this prototype. The card's authentikey should
+be pinned so a swapped card is refused before the PIN is sent.
+
+No Satochip code is in this repository yet. The `SignBackend` seam and the
+Nostr application are ready for it; the secure-channel client is the missing
+adapter.
+
+## Tests
+
+- `trusted-nostr`: event parsing/ID, malformed input, policy matrix,
+  pubkey binding, Schnorr sign/verify, PIN lockout.
+- `trusted-sim`: full Nostr APDU flow, signature verified with the backend,
+  policy rejection before approval.
+- Demo: builds an event, signs it, verifies the BIP340 signature with the
+  Python `secp256k1` package, and checks a disallowed kind is rejected.

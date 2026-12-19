@@ -37,9 +37,12 @@ Response `9000`, `63C<n>` (wrong, n tries left), or `6983` (locked).
 ### TT_BEGIN — `80 50 P1 P2 04 <total u32>`
 
 - P1 = application id (`01` CA issuance, `02` digest signing, `16`
-  firmware-release manifest).
+  firmware-release manifest, `17` Nostr event).
 - P2 = mechanism (`01` terminal hashes the payload, `02` payload is already
-  a 32-byte digest). `00` defaults to `01`.
+  a 32-byte digest, `03` BIP340 Schnorr over secp256k1). `00` defaults to
+  `01`.
+- Key selection is device policy, not a host parameter: the Nostr application
+  uses key 2 in the simulator; the other applications use key 1.
 - data = declared total content length.
 
 Response: `session_id u32 ‖ 9000`. A new session cancels any active one.
@@ -115,6 +118,25 @@ Host-initiated rejection. The host may only say no. Response `9000`, or
 
 Host-initiated cancellation. The host may only cancel. Response `9000`, or
 `6A86` if not cancellable.
+
+## Nostr event flow
+
+```
+SELECT
+VERIFY
+TT_BEGIN  P1=17 P2=03  total=<unsigned event JSON length>
+TT_CHUNK  <unsigned event JSON>
+TT_REVIEW             -> review: kind, author, tags, full content, event ID
+(local console/touch) approve
+TT_COMMIT             -> 9000
+TT_RESULT_LEN         -> 64
+TT_RESULT_CHUNK       -> BIP340 Schnorr signature over the event ID
+```
+
+The event object must contain exactly `pubkey`, `created_at`, `kind`,
+`tags`, and `content`. `id` and `sig` are rejected. The device computes the
+NIP-01 event ID, checks `pubkey` against the device key, and applies the
+configured `NostrPolicy`. The host adds `id` and `sig` and broadcasts.
 
 ## Firmware manifest flow
 

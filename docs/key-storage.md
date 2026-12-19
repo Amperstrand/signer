@@ -62,3 +62,22 @@ lifecycle/provisioning.
 - `VirtualCardBackend`: in-process simulation of non-extractability, still
   shares the host process.
 - No RDP/PCROP, JavaCard, or secure-element backend exists yet.
+
+## Satochip + Nostr (specific path)
+
+Satochip v0.14-0.2+ supports BIP340 Schnorr for Nostr without key tweaking:
+
+- `INS 0x7C` (`TaprootTweakPrivateKey`), P1 key number or `0xFF`, P2 `0x01`
+  (`TAPROOT_BYPASS_TWEAK`) stages the untweaked key; `feature_nostr_policy`
+  must be enabled.
+- `INS 0x7B` (`SignSchnorrHash`), P1 `0x00`, data = 32-byte hash returns the
+  64-byte signature; `feature_schnorr_policy` must be enabled.
+- The x-only Nostr pubkey is the x coordinate of the staged public key (or
+  `get_extended_key(path, for_signing=true)`).
+- `specte-rs`'s `rust/satochip` has the secure channel, PIN, BIP32, and
+  ECDSA `sign_hash`, but not these two commands. Adding them is the missing
+  adapter; a swapped card must be refused via the pinned authentikey before
+  the PIN is sent.
+
+This path is optional: the Nostr application and `SignBackend` seam are
+already in place.

@@ -416,7 +416,7 @@ impl Terminal {
         // the signed bytes.
         let digest: [u8; 32] = match mechanism {
             Mechanism::EcdsaP256Sha256 => Sha256::digest(&payload).into(),
-            Mechanism::EcdsaP256Prehashed => {
+            Mechanism::EcdsaP256Prehashed | Mechanism::SchnorrSecp256k1Sha256 => {
                 let mut d = [0u8; 32];
                 if payload.len() != 32 {
                     if let Some(s) = self.session.as_mut() {
@@ -435,19 +435,27 @@ impl Terminal {
                 d
             }
         };
-        let sig = match self.backend.sign(key_id, &digest) {
-            Ok(sig) => sig,
-            Err(e) => {
-                if let Some(s) = self.session.as_mut() {
-                    s.state = SessionState::Failed("backend-error");
-                }
-                self.audit(OpKind::Fail, Some("backend-failure"), Some("failed"));
-                return Err(TerminalError::Backend(e.as_static()));
+        let sig = match mechanism {
+            Mechanism::EcdsaP256Sha256 | Mechanism::EcdsaP256Prehashed => {
+                self.backend.sign(key_id, &digest)
             }
-        };
+            Mechanism::SchnorrSecp256k1Sha256 => self.backend.sign_schnorr(key_id, &digest),
+        }
+        .map_err(|e| {
+            if let Some(s) = self.session.as_mut() {
+                s.state = SessionState::Failed("backend-error");
+            }
+            self.audit(OpKind::Fail, Some("backend-failure"), Some("failed"));
+            TerminalError::Backend(e.as_static())
+        })?;
         // Defense in depth: the terminal verifies its own signature before
         // completing the operation.
-        let ok = match self.backend.verify(key_id, &digest, &sig) {
+        let ok = match match mechanism {
+            Mechanism::EcdsaP256Sha256 | Mechanism::EcdsaP256Prehashed => {
+                self.backend.verify(key_id, &digest, &sig)
+            }
+            Mechanism::SchnorrSecp256k1Sha256 => self.backend.verify_schnorr(key_id, &digest, &sig),
+        } {
             Ok(ok) => ok,
             Err(_) => {
                 if let Some(s) = self.session.as_mut() {

@@ -42,6 +42,7 @@ digest-only signing.
 | `trusted-backend` | no_std + alloc | `SignBackend` contract; `SoftwareBackend`, `VirtualCardBackend`, `MockBackend` |
 | `trusted-ca` | no_std + alloc | strict PKCS#10 parsing, proof of possession, issuance policy, authoritative TBSCertificate, DER certificate assembly |
 | `trusted-firmware` | no_std + alloc | firmware-release manifest parser, semantic review, policy, DER signature output |
+| `trusted-nostr` | no_std + alloc (+ host software backend) | strict NIP-01 event parser, configurable policy, event-ID computation, BIP340 signing through `SignBackend` |
 | `trusted-ui` | no_std + alloc | renderer-agnostic review screens, paging, action selection |
 | `trusted-sim` | host | headless 480×800 PNG review screens, JSON console, VPCD-shaped TCP APDU surface |
 | `trusted-pkcs11` | host | documented stub only; a future PKCS#11 provider must not claim content awareness |
@@ -140,14 +141,25 @@ SHA-256(manifest) after local approval. The output is a DER ECDSA signature.
 The bootloader must verify the image hash and enforce the counter in
 protected storage.
 
-### 4.4 Future applications
+### 4.4 Nostr events
+
+`NostrApplication` parses an unsigned NIP-01 event with exactly `pubkey`,
+`created_at`, `kind`, `tags`, and `content`; `id` and `sig` are rejected. It
+requires the event `pubkey` to equal the device's x-only Nostr key, applies a
+device-configured `NostrPolicy` (allowed kinds/tags, content/tag bounds,
+clock skew, optional `client` tag, delegation denial), computes the event ID
+on the device, and displays every tag and the full content in chunks. The
+authoritative payload is the 32-byte event ID; `Terminal::sign` asks the
+secp256k1 backend for a BIP340 Schnorr signature. The host adds `id`/`sig`
+and broadcasts; relay selection is outside the review.
+
+### 4.5 Future applications
 
 `AppId` reserves codes for plain text, binary artifacts, JSON, CBOR,
-OpenPGP, PSBT, and unknown. Nostr event signing and OpenPGP signing should
-be new `Application` implementations with their own interpreters. They will
-need a second curve/signature backend (secp256k1/Schnorr for Nostr; Ed25519
-or RSA for OpenPGP), but they should reuse the same authorization and audit
-machinery unchanged.
+OpenPGP, PSBT, and unknown. OpenPGP signing should be a new `Application`
+implementation with its own interpreter and a second curve/signature backend
+(Ed25519 or RSA). It should reuse the same authorization and audit machinery
+unchanged.
 
 ## 5. APDU surface
 
@@ -222,12 +234,15 @@ exact boundary between host proof and hardware proof.
 
 - No physical STM32F469 run, no Renode run, no LCD/touch approval path. A
   blink-only bring-up binary links for the target but has not been run.
+- The Nostr key is a host software key in the simulator. The optional
+  Satochip path is designed but not implemented.
 - No hardware-backed key storage; the demo CA key is software and
   extractable.
 - No secure channel on the APDU surface; PIN and APDUs are plaintext.
 - Audit records are not authenticated.
 - PKCS#11 is a stub; no production middleware integration.
-- No Nostr, OpenPGP, or firmware-manifest interpreter yet.
+- OpenPGP is not implemented; Nostr and the firmware manifest are host-side
+  applications only.
 
 ## 10. Licensing
 

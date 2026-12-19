@@ -18,9 +18,11 @@
 extern crate alloc;
 
 pub mod mock;
+pub mod multi;
 pub mod software;
 pub mod virtual_card;
 
 pub use mock::MockBackend;
+pub use multi::MultiBackend;
 pub use software::SoftwareBackend;
 pub use virtual_card::VirtualCardBackend;

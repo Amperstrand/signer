@@ -79,7 +79,7 @@ found three blocking implementation bugs and several protocol issues.
   backend and its key is extractable.
 - No physical STM32F469 or Renode run.
 - No secure channel, no tamper-evident audit, no PKCS#11 provider.
-- No Nostr, OpenPGP, or firmware-manifest interpreter.
+- No Satochip-backed Nostr keys or OpenPGP interpreter.
 - The simulator's field values are truncated to 200 bytes in the APDU
   response; the trusted UI shows the full value. This is documented, but a
   future protocol revision should page long fields rather than truncate.
@@ -106,6 +106,9 @@ After the review fixes, the tree gained two scoped additions:
 - `firmware/stm32f469`: a blink-only board bring-up binary that links for
   `thumbv7em-none-eabihf`. It has not been run on hardware and is not a
   signer firmware.
+- `trusted-nostr`: a host-side Nostr event parser, configurable policy,
+  event-ID computation, and BIP340 Schnorr application with a software
+  secp256k1 backend. The optional Satochip adapter is still missing.
 
 Both are covered by the host test gate and CI; neither changes the security
 claims in this document.

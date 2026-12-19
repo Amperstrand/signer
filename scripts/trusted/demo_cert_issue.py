@@ -391,7 +391,71 @@ def main():
         results["firmware_manifest_signature_valid"] = False
     console.cmd({"cmd": "cleanup"})
 
-    # ---------- scenario 15: PIN lockout ----------
+    # ---------- scenario 15: Nostr event signing ----------
+    ev = console.cmd({"cmd": "nostr-pubkey"})
+    nostr_pubkey = ev.get("pubkey")
+    results["nostr_pubkey_available"] = isinstance(nostr_pubkey, str) and len(nostr_pubkey) == 64
+    if nostr_pubkey:
+        created_at = int(time.time())
+        tags = [["t", "signer"], ["client", "signer-demo"]]
+        content = "Hello from the trusted signer"
+        nostr_event = {
+            "pubkey": nostr_pubkey,
+            "created_at": created_at,
+            "kind": 1,
+            "tags": tags,
+            "content": content,
+        }
+        event_bytes = json.dumps(nostr_event, separators=(",", ":"), ensure_ascii=False).encode()
+        _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
+        _, sw = card.xch(apdu(0x80, INS_VERIFY, data=PIN.encode().ljust(8, b"\xFF")))
+        _, sw = card.xch(apdu(0x80, INS_BEGIN, p1=0x17, p2=0x03, data=len(event_bytes).to_bytes(4, "big")))
+        results["nostr_begin"] = sw == 0x9000
+        for i in range(0, len(event_bytes), 255):
+            _, sw = card.xch(apdu(0x80, INS_CHUNK, data=event_bytes[i:i + 255]))
+            if sw != 0x9000:
+                break
+        results["nostr_chunk"] = sw == 0x9000
+        _, sw = card.xch(apdu(0x80, INS_REVIEW))
+        results["nostr_review_accepted"] = sw == 0x9000
+        _, sw = card.xch(apdu(0x80, INS_COMMIT))
+        results["nostr_no_signature_before_approval"] = sw != 0x9000
+        ev2 = console.cmd({"cmd": "approve"})
+        results["nostr_local_approval"] = ev2.get("event") == "approved"
+        _, sw = card.xch(apdu(0x80, INS_COMMIT))
+        results["nostr_commit"] = sw == 0x9000
+        nostr_sig = fetch_result(card) if sw == 0x9000 else None
+        results["nostr_signature_issued"] = nostr_sig is not None and len(nostr_sig) == 64
+        if nostr_sig:
+            canonical = json.dumps([0, nostr_pubkey, created_at, 1, tags, content],
+                                   separators=(",", ":"), ensure_ascii=False).encode()
+            event_id = hashlib.sha256(canonical).digest()
+            try:
+                import secp256k1
+                pk = secp256k1.PublicKey(b"\x02" + bytes.fromhex(nostr_pubkey), True)
+                results["nostr_signature_valid"] = bool(pk.schnorr_verify(event_id, nostr_sig, None, True))
+            except Exception:
+                results["nostr_signature_valid"] = False
+        else:
+            results["nostr_signature_valid"] = False
+
+        # A kind outside the device policy is rejected before approval.
+        bad_event = dict(nostr_event, kind=2)
+        bad_bytes = json.dumps(bad_event, separators=(",", ":"), ensure_ascii=False).encode()
+        _, sw = card.xch(apdu(0x80, INS_BEGIN, p1=0x17, p2=0x03, data=len(bad_bytes).to_bytes(4, "big")))
+        for i in range(0, len(bad_bytes), 255):
+            card.xch(apdu(0x80, INS_CHUNK, data=bad_bytes[i:i + 255]))
+        _, sw = card.xch(apdu(0x80, INS_REVIEW))
+        results["nostr_policy_reject_wrong_kind"] = sw == 0x6985
+        console.cmd({"cmd": "cleanup"})
+    else:
+        for key in ("nostr_begin", "nostr_chunk", "nostr_review_accepted",
+                    "nostr_no_signature_before_approval", "nostr_local_approval",
+                    "nostr_commit", "nostr_signature_issued", "nostr_signature_valid",
+                    "nostr_policy_reject_wrong_kind"):
+            results[key] = False
+
+    # ---------- scenario 16: PIN lockout ----------
     _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
     last_sw = None
     for _ in range(3):

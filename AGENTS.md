@@ -22,6 +22,9 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
 - A result is bound to the exact completed session; cleanup or a new session
   clears it.
 - Do not add a signing path that bypasses `Terminal` or the backend trait.
+- Nostr: the device computes the event ID; `id` and `sig` are rejected in
+  the input; the event `pubkey` must equal the device key; the policy is
+  device configuration, not a host parameter.
 - Do not log keys, PINs, or request content. Audit fields are typed and
   static; no free-text from the request.
 
@@ -36,6 +39,14 @@ binary link, and the end-to-end demo (OpenSSL + digest + firmware manifest).
    integration test.
 5. Update `docs/apdu.md`, `docs/architecture.md`, and
    `docs/verification.md`; add a demo scenario if the flow is user-visible.
+
+## Labgrid
+
+- `scripts/labgrid-status.sh` is read-only. Do not acquire a place, flash,
+  power-cycle, or open a console without an owner-authorized hardware window.
+- `stm32-ccid` is the F469 CCID/ST-Link seat; `f469-specter-film` is the
+  display/camera seat and may be held by another bench. See
+  `docs/labgrid.md`.
 
 ## Claims
 

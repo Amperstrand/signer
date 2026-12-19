@@ -18,6 +18,8 @@ pub enum AppId {
     BinaryArtifact,
     /// Firmware-release manifest (trusted-firmware crate).
     FirmwareManifest,
+    /// Nostr event (trusted-nostr crate).
+    NostrEvent,
     Json,
     Cbor,
     OpenPgp,
@@ -33,6 +35,7 @@ impl AppId {
             AppId::PlainText => 0x10,
             AppId::BinaryArtifact => 0x11,
             AppId::FirmwareManifest => 0x16,
+            AppId::NostrEvent => 0x17,
             AppId::Json => 0x12,
             AppId::Cbor => 0x13,
             AppId::OpenPgp => 0x14,
@@ -48,6 +51,7 @@ impl AppId {
             0x10 => AppId::PlainText,
             0x11 => AppId::BinaryArtifact,
             0x16 => AppId::FirmwareManifest,
+            0x17 => AppId::NostrEvent,
             0x12 => AppId::Json,
             0x13 => AppId::Cbor,
             0x14 => AppId::OpenPgp,
@@ -63,6 +67,7 @@ impl AppId {
             AppId::PlainText => "plain text",
             AppId::BinaryArtifact => "binary artifact",
             AppId::FirmwareManifest => "firmware release manifest",
+            AppId::NostrEvent => "Nostr event",
             AppId::Json => "JSON",
             AppId::Cbor => "CBOR",
             AppId::OpenPgp => "OpenPGP content",

@@ -1,7 +1,7 @@
 # Verification
 
 Last host run: 2026-12-19, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13,
-Python 3.12 with `cryptography`.
+Python 3.12 with `cryptography` and `secp256k1`.
 
 ## The rule
 
@@ -22,7 +22,7 @@ This runs, in order:
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace --locked`
-4. `cargo check -p trusted-core -p trusted-backend -p trusted-ca -p trusted-ui --target thumbv7em-none-eabihf`
+4. `cargo check -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui --target thumbv7em-none-eabihf`
 5. `cargo build -p signer-firmware --target thumbv7em-none-eabihf`
 6. `cargo clippy -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings`
 7. `cargo build -p trusted-sim`
@@ -37,10 +37,11 @@ This runs, in order:
 | `trusted-backend` | 10 | sign/verify roundtrip, PIN enforcement and lockout, unknown key rejection, software vs generated origin, virtual-card session semantics, mock failure injection |
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
+| `trusted-nostr` | 10 | NIP-01 parse/ID vector, malformed input, policy matrix, device-pubkey binding, Schnorr sign/verify, PIN lockout |
 | `trusted-ui` | 1 | paging and action selection |
-| `trusted-sim` integration | 5 | CA flow, digest flow, firmware-manifest flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
+| `trusted-sim` integration | 6 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
 
-Total: 48 Rust tests (plus doc tests with zero cases).
+Total: 59 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 
@@ -64,6 +65,9 @@ Current result: **all checks pass**, including:
   `firmware_manifest_signature_valid`
 - `result_cleared_after_cleanup`, `approve_apdu_absent`,
   `malformed_apdu_rejected`, `pin_lockout`
+- `nostr_review_accepted`, `nostr_no_signature_before_approval`,
+  `nostr_signature_issued`, `nostr_signature_valid`,
+  `nostr_policy_reject_wrong_kind`
 - certificate fields: subject, SAN, KU, CA:FALSE, P-256, pubkey matches CSR
 - `openssl verify -CAfile fixtures/ca_root.pem cert.pem` prints `OK`
 
@@ -78,7 +82,7 @@ directory is ignored by git because it contains a private key.
 - Secure messaging / PIN confidentiality on the wire.
 - Tamper-evident audit storage.
 - PKCS#11 middleware integration (the crate is a stub).
-- Nostr, OpenPGP, or firmware-manifest signing.
+- Satochip-backed Nostr keys; OpenPGP signing.
 - Resistance to physical attacks, fault injection, or side channels.
 
 ## Reproducing a specific claim
@@ -91,3 +95,6 @@ directory is ignored by git because it contains a private key.
 - **No host approval**: the demo sends INS `0x54` and expects `6D00`; the
   simulator has no APPROVE handler.
 - **Result binding**: after `cleanup`, `TT_RESULT_LEN` returns `6985`.
+- **Nostr signature**: the demo computes the NIP-01 event ID with Python
+  `hashlib` and verifies the 64-byte BIP340 signature with the `secp256k1`
+  package; `results.json` reports `nostr_signature_valid: true`.

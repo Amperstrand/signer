@@ -22,7 +22,7 @@ use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use trusted_backend::SoftwareBackend;
+use trusted_backend::{MultiBackend, SoftwareBackend};
 use trusted_ca::{
     assemble_certificate, bitstring_der, build_name, cert_pem, der_seq, ext_der, serial_bytes_from,
     tbs_der, tlv, validity_der, CaApplication, CaIdentity, IssuancePolicy, OID_O,
@@ -34,6 +34,7 @@ use trusted_core::clock::TrustedClock;
 use trusted_core::error::TerminalError;
 use trusted_core::Terminal;
 use trusted_firmware::FirmwareManifestApplication;
+use trusted_nostr::{software::NostrSoftwareBackend, NostrApplication, NostrPolicy};
 use trusted_ui::Screen;
 
 pub const CARD_PORT_DEFAULT: u16 = 7432;
@@ -126,6 +127,7 @@ pub struct Sim {
     result_session: Option<u32>,
     pub ca_pem: String,
     pub ca_display: String,
+    pub nostr_pubkey: [u8; 32],
     last_error: Option<TerminalError>,
 }
 
@@ -180,7 +182,14 @@ impl Sim {
         std::fs::write(alloc::format!("{fixtures}/ca_root.pem"), &ca_pem)
             .map_err(|e| e.to_string())?;
 
-        // --- terminal with CA application + explicit digest application ---
+        // --- Nostr key: a software secp256k1 key for the simulator. The
+        // optional Satochip backend replaces this in hardware.
+        let nostr = NostrSoftwareBackend::from_secret(2, &[0x42u8; 32], SIM_PIN)
+            .map_err(|_| "nostr keygen")?;
+        let nostr_pubkey = nostr.public_xonly();
+        let backend = MultiBackend::new(alloc::vec![Box::new(backend), Box::new(nostr),]);
+
+        // --- terminal with CA, digest, firmware, and Nostr applications ---
         let ca_app = CaApplication {
             identity: CaIdentity {
                 name_der: identity.name_der,
@@ -197,6 +206,7 @@ impl Sim {
                 Box::new(FirmwareManifestApplication::new(
                     trusted_firmware::FirmwarePolicy::default(),
                 )),
+                Box::new(NostrApplication::new(NostrPolicy::default(), nostr_pubkey,)),
             ],
             Box::new(backend),
             Box::new(WallClock),
@@ -233,6 +243,7 @@ impl Sim {
             result_session: None,
             ca_pem,
             ca_display,
+            nostr_pubkey,
             last_error: None,
         })
     }
@@ -242,6 +253,11 @@ impl Sim {
     /// PEM of the disposable CA root generated for this simulator run.
     pub fn ca_pem(&self) -> &str {
         &self.ca_pem
+    }
+
+    /// The x-only Nostr public key of the simulator's software key.
+    pub fn nostr_pubkey(&self) -> &[u8; 32] {
+        &self.nostr_pubkey
     }
 
     /// Last terminal error observed by the APDU surface (diagnostics only).
@@ -356,7 +372,14 @@ pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
             }
             let total = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
             let mechanism = if p2 == 0 { 0x01 } else { p2 };
-            match sim.terminal.begin(p1, 1, mechanism, total) {
+            // Key selection is device policy, not a host parameter: the
+            // Nostr application uses key 2; the other applications use key 1.
+            let key_id = if p1 == trusted_core::content::AppId::NostrEvent.code() {
+                2
+            } else {
+                1
+            };
+            match sim.terminal.begin(p1, key_id, mechanism, total) {
                 Ok(session_id) => {
                     sim.clear_result();
                     Ok(u32_to_bytes(session_id)
@@ -618,6 +641,14 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
         "page-prev" => {
             sim.ui.prev_page();
             json_ev("ok", None, None)
+        }
+        "nostr-pubkey" => {
+            let pubkey = hex(&sim.nostr_pubkey);
+            json_ev(
+                "nostr-pubkey",
+                None,
+                Some(alloc::format!("\"pubkey\":\"{pubkey}\"")),
+            )
         }
         "screenshot" => {
             let path = v
