@@ -44,11 +44,12 @@ The tier model is in [emulation.md](emulation.md). For this signer:
    signature encoding, simulator APDU flow.
 2. **Loopback** (done): `trusted-sim` speaks the profile APDU surface and the
    demo verifies certificates and Schnorr signatures.
-3. **Renode** (next): reuse the `ccid-firmware-rs` lane
-   (`tests/hardware/renode/run_f469_usbip.py`, `f469-usbip.resc.tmpl`,
-   `stm32f469-ccid.repl.tmpl`). Build the firmware for
-   `thumbv7em-none-eabihf`, boot Renode with USB/IP, and replay the same
-   `sim_flow` APDU vectors. This proves boot/USB/CCID without hardware.
+3. **Renode**: `scripts/renode-smoke.sh` already boots the blink image and
+   checks the PC leaves the reset handler. For the signer, reuse the
+   `ccid-firmware-rs` lane (`tests/hardware/renode/run_f469_usbip.py`,
+   `f469-usbip.resc.tmpl`, `stm32f469-ccid.repl.tmpl`): build the firmware,
+   boot Renode with USB/IP, and replay the same `sim_flow` APDU vectors.
+   This proves boot/USB/CCID without hardware.
 4. **Bench** (next): acquire `stm32-ccid` for flashing/CCID, then
    `f469-specter-film` for the LCD/touch review. Run the same demo through
    pcscd/CCID or a serial console.

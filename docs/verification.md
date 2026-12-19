@@ -30,6 +30,10 @@ This runs, in order:
 9. `cargo build -p trusted-sim`
 10. `python3 scripts/trusted/demo_cert_issue.py`
 
+Optional (Renode installed): `./scripts/renode-smoke.sh` loads the blink
+image, runs it for a second, and checks the PC is in flash past the reset
+handler. It is not part of CI because Renode is not installed there.
+
 ## What the Rust tests prove
 
 | suite | count | proof |
@@ -80,7 +84,9 @@ directory is ignored by git because it contains a private key.
 ## What is not proven
 
 - Physical STM32F469 boot, USB/CCID enumeration, LCD/touch review.
-- Renode execution of the profile.
+- Renode execution of the signer profile/USB transport. The blink image
+  boots under Renode via the optional `scripts/renode-smoke.sh`; that is a
+  boot smoke test, not a signer test.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
 - Tamper-evident audit storage.

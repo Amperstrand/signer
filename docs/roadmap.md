@@ -38,8 +38,9 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
   renderer.
 - Implement `TrustedClock` from the RTC and `SerialSource` from the
   hardware RNG.
-- Validate under Renode, then on the bench with the same APDU demo. The
-  tier model and the ccid Renode lane to reuse are in
+- The blink image boots under Renode (`scripts/renode-smoke.sh`); add the
+  signer transport and replay the APDU demo under Renode, then on the bench.
+  The tier model and the ccid Renode lane to reuse are in
   [emulation.md](emulation.md).
 
 ## 3. Firmware-release manifest — host application done

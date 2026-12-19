@@ -11,7 +11,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding | green |
 | B | `trusted-sim` integration tests + TCP demo | the APDU contract, local approval, result binding, OpenSSL and BIP340 verification | green |
-| C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **blink image links; Renode not run** |
+| C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **blink image boots in Renode; signer transport not built** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not built** |
 
 ## What exists for tier C/D
@@ -50,5 +50,8 @@ hardware was flashed in this session.
 ## Why not claim Renode now
 
 There is a blink-only `firmware/stm32f469` binary that links for the
-target. That is not boot, USB enumeration, or a working display/touch path.
-The roadmap keeps those as explicit milestones.
+target and boots under Renode: `scripts/renode-smoke.sh` loads the ELF,
+runs it for a second, and checks that the PC is in flash past the reset
+handler. That proves the image executes in the generic STM32F4 model; it
+does not prove USB enumeration, the signer transport, or a working
+display/touch path. The roadmap keeps those as explicit milestones.

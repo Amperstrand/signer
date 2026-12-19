@@ -60,7 +60,7 @@ it, parses strictly, and rejects what it does not fully understand.
 - Audit records are plain JSON lines, not authenticated.
 - The APDU surface is plaintext; no secure messaging yet.
 - The PKCS#11 crate is a stub.
-- No physical STM32F469, Renode, LCD/touch, or hardware key storage.
+- No physical STM32F469 run, no signer Renode lane, no LCD/touch, and no hardware key storage. The blink image boots under Renode.
 - Long review field values are truncated to 200 bytes in the APDU response;
   the trusted UI shows the full value. A future protocol revision should
   page them.

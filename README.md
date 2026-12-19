@@ -11,8 +11,8 @@ also provides explicit digest signing for HSM-style operations.
 > **Status: host-verified prototype, not production hardware.** The Rust
 > core is `no_std` and cross-compiles for `thumbv7em-none-eabihf`, but the
 > current backend is a software backend used by the simulator. Physical
-> STM32F469, secure key storage, a real trusted display, Renode, and a
-> hardware-backed backend are not yet implemented. See
+> STM32F469, secure key storage, a real trusted display, the signer Renode
+> lane, and a hardware-backed backend are not yet implemented. See
 > [docs/verification.md](docs/verification.md) for exactly what is proven.
 
 ## What works today
@@ -83,6 +83,9 @@ firmware/                 STM32F469 blink-only bring-up binary + notes
 
 # just the simulator (card surface on 127.0.0.1:7432, console on stdin/stdout)
 cargo run -p trusted-sim
+
+# optional: boot the blink image under Renode (requires `renode` on PATH)
+./scripts/renode-smoke.sh
 
 # in another shell, run the end-to-end demo against a fresh simulator
 python3 scripts/trusted/demo_cert_issue.py

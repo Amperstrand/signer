@@ -77,7 +77,7 @@ found three blocking implementation bugs and several protocol issues.
 
 - No hardware-backed key storage. `SoftwareBackend` is still the demo
   backend and its key is extractable.
-- No physical STM32F469 or Renode run.
+- No physical STM32F469 run; the blink image boots under Renode, but the signer transport has no Renode lane.
 - No secure channel, no tamper-evident audit, no PKCS#11 provider.
 - No Satochip-backed Nostr keys or OpenPGP interpreter.
 - The simulator's field values are truncated to 200 bytes in the APDU
@@ -104,7 +104,8 @@ After the review fixes, the tree gained two scoped additions:
   (`AppId 0x16`) with a semantic review and DER signature output. This is a
   new application, not part of the original prototype.
 - `firmware/stm32f469`: a blink-only board bring-up binary that links for
-  `thumbv7em-none-eabihf`. It has not been run on hardware and is not a
+  `thumbv7em-none-eabihf` and boots under Renode via
+  `scripts/renode-smoke.sh`. It has not been run on hardware and is not a
   signer firmware.
 - `trusted-nostr`: a host-side Nostr event parser, configurable policy,
   event-ID computation, and BIP340 Schnorr application with a software

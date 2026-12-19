@@ -1,0 +1,11 @@
+:name: signer-firmware Renode smoke
+:description: Load the blink-only STM32F469 image and verify it leaves the reset handler.
+
+using sysbus
+mach create
+machine LoadPlatformDescription @platforms/cpus/stm32f4.repl
+sysbus LoadELF @target/thumbv7em-none-eabihf/debug/signer-firmware
+start
+sleep 1
+sysbus.cpu PC
+quit

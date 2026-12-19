@@ -234,8 +234,9 @@ exact boundary between host proof and hardware proof.
 
 ## 9. Current limits
 
-- No physical STM32F469 run, no Renode run, no LCD/touch approval path. A
-  blink-only bring-up binary links for the target but has not been run.
+- No physical STM32F469 run and no LCD/touch approval path. A blink-only
+  bring-up binary links and boots under Renode (`scripts/renode-smoke.sh`),
+  but the signer transport and UI are not built.
 - The Nostr key is a host software key in the simulator. The optional
   Satochip adapter is implemented as an APDU layer plus a card trait, but the
   real secure-channel client is not wired yet.
