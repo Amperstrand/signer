@@ -104,3 +104,91 @@ storage path is independently reviewed.
 - No OpenPGP implementation; only research.
 - Nostr policy is device configuration loaded at boot; it is not runtime
   configurable over APDU (by design).
+
+## 7. Local ecosystem survey (2026-12-19)
+
+This section records what is actually checked out under `/storage/src` and
+`/home/ubuntu/specte-virt`, so the next agent does not repeat the search.
+
+### Nostr
+
+| path | what | reuse |
+|---|---|---|
+| `/storage/src/cdk/crates/cdk-nostr` | `nostr-sdk` 0.44/0.45 keys, NIP-44, NIP-17 inbox, NIP-47 service | Independent host oracle for event IDs and Schnorr |
+| `/storage/src/cdk/crates/cdk-integration-tests/tests/nwc_e2e.rs` | NIP-47 relay e2e | Relay e2e structure |
+| `/storage/src/seedling-m1/internal/nip46` | Go NIP-46 client (`nostrconnect://`, kind 24133) | Peer for a future NIP-46 bridge |
+| `/storage/src/seedling-m1/cmd/bboot-testsigner` | Go test signer with `-deny`/`-bad-secret` | Negative-path harness shape |
+| `/storage/src/tollgate-rust-parity/.../nostr_event.rs` | 60-line NIP-01 + `sign_schnorr_no_aux_rand` | Minimal computation shape |
+| `/storage/src/tollgate-lab/.../nostr_events.py`, `/storage/src/prta-rust-v2/lib/nostr.py` | Python event-ID/Schnorr via `coincurve` | Second independent oracle |
+| `/storage/src/sim/tollgate-t-a7670g/main/nostr_event.c` | ESP32 C: cJSON + mbedTLS + libsecp256k1 | Embedded event-ID serialization pitfalls |
+| `/storage/src/conwrt/scripts/generate_nostr_keypair.py` | Pure-Python bech32 npub/nsec | NIP-19 reference |
+
+No local device-side Nostr signer or policy engine was found. The signer's
+`trusted-nostr` is the first.
+
+### Satochip / JavaCard / HSM
+
+| path | what | caveat |
+|---|---|---|
+| `/home/ubuntu/specte-virt/specte-rs` branch `pr-gate-474`, `rust/satochip` | no_std Satochip client, secure channel, PIN, BIP32, authentikey pinning, T=1 | Not on `main`; no Schnorr constants/methods |
+| `/storage/src/specter-javacard/tests/host/satochip-client` | MIT Satochip client, protocol spec, golden vectors, fuzz targets | `channel.rs::init_response` ignores the authentikey signature |
+| `/storage/src/specter-javacard/tests/host/spec/satochip-protocol.yaml`, `spec/vectors/satochip-v*.yaml` | Machine-readable contract and chaincode/coordx vectors | `TAPROOT_TWEAK_PRIVKEY`/`SIGN_SCHNORR_HASH` only list code/handler |
+| `/storage/src/satochip-applet-farm`, `/storage/src/cardbench-satochip/SatochipApplet` | Applet source v0.16-0.1, JUnit BIP340 tests | AGPL-3.0: read for semantics, do not copy |
+| `/storage/src/specter-javacard` | MIT applets (SecureApplet, MemoryCard, SingleUseKey) + virtual-card harness | Reference for PIN/secure-channel and one-shot signing |
+| `/storage/src/specter-diy/bootloader` | Signed-firmware bootloader for `stm32f469disco`: threshold ECDSA, anti-rollback, redundant copies | C; SD-card delivery; prior art for Option A key storage |
+| `/storage/src/specter-diy/docs/t1-usart-fix.md`, `/storage/src/f469-disco/usermods/scard/` | F469 T=1 card reader over USART | Directly relevant to a board-as-reader Satochip path |
+| `/storage/src/ccid-firmware-rs/docs/SECURITY_AND_BOOTLOADER.md`, `BOOTLOADER_OTA_PRACTICES.md` | RDP levels, WRP, PCROP, flash map, Specter bootloader integration | Design doc, not implemented |
+| `/storage/src/microfips/docs/adr/0002-flash-key-storage.md` | Proposed `KeyStore`/F469 sector layout; states flash without RDP is convenience isolation | Proposed, not implemented |
+| `/storage/src/microfips`, `/storage/src/fips-lab` | STM32F469 no_std FIPS leaf + labgrid rig patterns | "FIPS" here is Free Internetworking Peering System, not FIPS-140 |
+| `/storage/src/vsmartcard` | vpcd/vpicc, pcsc relay | Simulator-to-pcscd attachment |
+
+Not present locally: YubiHSM, SmartCard-HSM, Pico HSM source, SoftHSM, or a
+PKCS#11 module other than the signer's stub.
+
+### OpenPGP
+
+No Rust OpenPGP code exists locally. The only artifacts are card harnesses:
+
+- `/storage/src/ccid-firmware-rs/tests/soak/soak_04_openpgp.py` — raw
+  OpenPGP card APDUs (SELECT AID, GET DATA tags, key slots).
+- `/storage/src/ccid-firmware-rs/tests/soak/soak_07_gpg.py` — GnuPG
+  `--card-status`/`--card-edit` through pcscd.
+- `/storage/src/ccid-firmware-rs/tests/hardware/vpcd/test_smartpgp_lifecycle.py`
+  and `setup_smartpgp.sh` — virtual SmartPGP card recipe.
+- `/storage/src/ccid-firmware-rs/tests/hardware/nfc/j3r180_gpg_lifecycle.py`
+  — J3R180 OpenPGP lifecycle. It embeds an org GlobalPlatform dev keyset
+  inline; do not copy that into the signer repo.
+
+The locally tested OpenPGP applet is SmartPGP built `rsa_up_to_4096` on a
+J3R180. For a first card-backed PGP path, RSA-2048 has a local oracle;
+Ed25519/Curve25519 is cleaner but has no local card oracle yet.
+
+### Test/e2e patterns to reuse
+
+- `/storage/src/ccid-firmware-rs/tests/ccid_harness.rs` and
+  `tests/replay_seedkeeper.rs` — host characterization and APDU replay.
+- `/storage/src/ccid-firmware-rs/fuzz/` — cargo-fuzz with "crash is a
+  finding"; apply to the DER and JSON parsers.
+- `/storage/src/ccid-firmware-rs/tools/boot-smoke/`,
+  `docs/BOOT-SMOKE-GATE.md` — "compile-green ≠ boots"; turn the Renode smoke
+  into a gate when Renode is in CI.
+- `/storage/src/ccid-firmware-rs/tests/hardware/labgrid/` — lease, flash,
+  record, release in a `finally`.
+- `/storage/src/embassy-stm32f469i-disco/tests/on_target.rs` — 26
+  `embedded-test` HIL tests over probe-rs with a phased runner.
+- `/storage/src/microfips/crates/microfips-core/tests/golden_vectors*` —
+  typed vector file with unknown-type rejection and deviations.
+- `/storage/src/fips-lab/fips_lab` — board safety contract and preflight.
+- `/storage/src/seedling-m1/scripts/sb-e2e.sh` — negative-path peer harness.
+
+### Corrections applied to signer docs
+
+- Satochip client locations: `specte-rs` branch `pr-gate-474` and the
+  `specter-javacard` client, not `specte-rs` `main`.
+- Satochip v0.16 Schnorr hazard: pre-0.16 `SignSchnorrHash` destroys the
+  staged key; re-stage before every signature or refuse below v0.16.
+- `INS_TAPROOT_TWEAK_PRIVKEY` is the applet's constant name.
+- The Renode lane files cited in `docs/emulation.md` are in upstream
+  `ccid-firmware-rs` at/after `f42d94e`; the local clone predates them.
+- The virtual-card bridge is the `vjavacard` bridge in
+  `ccid-firmware-rs/tests/hardware/host/vjavacard`, not a specte-rs bridge.
