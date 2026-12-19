@@ -127,6 +127,22 @@ real card adapter: the secure-channel/PIN/BIP32 client (best added to
 `specte-rs`'s `rust/satochip`) implementing that trait. The exact commands
 and client sketch are in [satochip-nostr.md](satochip-nostr.md).
 
+## Sources
+
+- NIP-01: <https://github.com/nostr-protocol/nips/blob/master/01.md>
+- rust-nostr: <https://github.com/rust-nostr/nostr> — no_std support and the
+  embedded example; the embedded README's 256 KiB heap note.
+- `nostr` crate: <https://crates.io/crates/nostr>
+- `secp256k1` crate: <https://docs.rs/secp256k1/0.33.1> — BIP340 Schnorr and
+  the host software backend.
+- Satochip v0.14-0.2 release notes:
+  <https://github.com/Toporin/SatochipApplet/releases> — Schnorr for Nostr
+  without key tweaking.
+- pysatochip `SignSchnorrHash` and `TaprootTweakPrivateKey`:
+  <https://github.com/Toporin/pysatochip>
+- The Python `nostr` package was used to independently check the sample
+  event ID in `event.rs`.
+
 ## Tests
 
 - `trusted-nostr`: event parsing/ID, malformed input, policy matrix,

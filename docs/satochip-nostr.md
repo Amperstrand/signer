@@ -137,6 +137,16 @@ use and refuse a swapped card before sending the PIN.
    card, lost channel, seed reset. The device must fail closed and never
    produce a signature.
 
+## Sources
+
+- SatochipApplet releases: <https://github.com/Toporin/SatochipApplet/releases>
+- pysatochip `card_sign_schnorr_hash` and `card_taproot_tweak_privkey`:
+  <https://github.com/Toporin/pysatochip>
+- Satochip applet source `SignSchnorrHash` / `TaprootTweakPrivateKey`:
+  <https://github.com/Toporin/SatochipApplet>
+- `specte-rs` Satochip client:
+  <https://github.com/Amperstrand/specte-rs> (`rust/satochip`)
+
 ## Labgrid
 
 `vcard-satochip` is the virtual Satochip place; it is currently held by a CI
