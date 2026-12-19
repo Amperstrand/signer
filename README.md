@@ -112,6 +112,17 @@ bench tiers.
 For the current security posture and reporting, see
 [SECURITY.md](SECURITY.md).
 
+## Related projects
+
+- [`specte-rs`](https://github.com/Amperstrand/specte-rs) is a trusted
+  device on the same STM32F469 platform. This project follows the same
+  host-first test tier pattern (unit → loopback/simulator → Renode → bench)
+  and reuses the same BSP/HAL family, but the signer is a separate
+  application; no specte-rs source is copied.
+- [`ccid-firmware-rs`](https://github.com/Amperstrand/ccid-firmware-rs) is
+  where the trusted-HSM profile was originally prototyped. Its Renode and
+  CCID lanes are the reference for the hardware integration.
+
 ## Provenance
 
 This tree is a clean extraction of the trusted-HSM prototype originally
