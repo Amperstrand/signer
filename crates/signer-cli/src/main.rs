@@ -65,6 +65,14 @@ enum NostrCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Verify a signed NIP-01 event's id and BIP340 signature.
+    Verify {
+        /// Path to the signed event JSON.
+        #[arg(long)]
+        event: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Sign an unsigned NIP-01 event and print the signed event.
     Sign {
         /// Path to the unsigned event JSON (no `id` or `sig`).
@@ -287,6 +295,63 @@ fn nostr_sign(
     Ok(())
 }
 
+fn nostr_verify(event_path: PathBuf, json_out: bool) -> Result<(), String> {
+    let bytes = fs::read(&event_path).map_err(|e| format!("read {}: {e}", event_path.display()))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("parse {}: {e}", event_path.display()))?;
+    let mut value = if let Some(event) = value.get("event").and_then(Value::as_object) {
+        Value::Object(event.clone())
+    } else {
+        value
+    };
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| "event is not a JSON object".to_string())?;
+    let id = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("event has no id")?
+        .to_string();
+    let sig_hex = obj
+        .get("sig")
+        .and_then(Value::as_str)
+        .ok_or("event has no sig")?
+        .to_string();
+    obj.remove("id");
+    obj.remove("sig");
+    let unsigned = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+    let event = trusted_nostr::event::parse_unsigned(&unsigned)
+        .map_err(|e| format!("invalid event: {e}"))?;
+    if hex_encode(&event.event_id) != id {
+        return Err("event id does not match the unsigned fields".into());
+    }
+    let sig = hex_decode(&sig_hex)?;
+    if sig.len() != 64 {
+        return Err("signature must be 64 bytes".into());
+    }
+    let pk = XOnlyPublicKey::from_byte_array(event.pubkey)
+        .map_err(|_| "pubkey is not a valid x-only key".to_string())?;
+    let mut raw = [0u8; 64];
+    raw.copy_from_slice(&sig);
+    let signature = Signature::from_byte_array(raw);
+    schnorr::verify(&signature, &event.event_id, &pk)
+        .map_err(|_| "signature did not verify".to_string())?;
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "event_id": id,
+                "pubkey": event.pubkey_hex,
+                "verified": true,
+            }))
+            .map_err(|e| e.to_string())?
+        );
+    } else {
+        eprintln!("verified event {id}");
+    }
+    Ok(())
+}
+
 fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
     let digest = hex_decode(&hash_hex)?;
     if digest.len() != 32 {
@@ -437,6 +502,7 @@ fn main() -> ExitCode {
                     Err(e) => Err(e),
                 }
             }
+            NostrCmd::Verify { event, json } => nostr_verify(event, json),
             NostrCmd::Sign {
                 event,
                 set_pubkey,

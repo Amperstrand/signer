@@ -51,6 +51,15 @@ Prints the backend descriptors (key id, label, algorithm, origin,
 capabilities). In the simulator this shows the P-256 CA key (id 1) and the
 secp256k1 Nostr key (id 2).
 
+## Nostr verify
+
+```bash
+target/debug/signer-cli nostr verify --event signed-event.json --json
+```
+
+Checks the event ID against the unsigned fields and verifies the BIP340
+signature with the event pubkey. It does not contact a relay or a device.
+
 ## Digest / HSM
 
 ```bash
