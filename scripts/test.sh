@@ -8,7 +8,9 @@ export CARGO_TARGET_DIR="$PWD/target"
 
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p trusted-satochip --features mock --all-targets -- -D warnings
 cargo test --workspace --locked
+cargo test --locked -p trusted-satochip --features mock
 cargo check --locked \
     -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware \
     -p trusted-nostr -p trusted-ui \

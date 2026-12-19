@@ -6,6 +6,7 @@ members = [
     "crates/trusted-ca",
     "crates/trusted-firmware",
     "crates/trusted-nostr",
+    "crates/trusted-satochip",
     "crates/trusted-ui",
     "crates/trusted-sim",
     "crates/trusted-pkcs11",

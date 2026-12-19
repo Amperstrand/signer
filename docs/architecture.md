@@ -43,6 +43,7 @@ digest-only signing.
 | `trusted-ca` | no_std + alloc | strict PKCS#10 parsing, proof of possession, issuance policy, authoritative TBSCertificate, DER certificate assembly |
 | `trusted-firmware` | no_std + alloc | firmware-release manifest parser, semantic review, policy, DER signature output |
 | `trusted-nostr` | no_std + alloc (+ host software backend) | strict NIP-01 event parser, configurable policy, event-ID computation, BIP340 signing through `SignBackend` |
+| `trusted-satochip` | host | optional Satochip Nostr APDU layer and `SignBackend` adapter over `SatochipNostrCard` |
 | `trusted-ui` | no_std + alloc | renderer-agnostic review screens, paging, action selection |
 | `trusted-sim` | host | headless 480×800 PNG review screens, JSON console, VPCD-shaped TCP APDU surface |
 | `trusted-pkcs11` | host | documented stub only; a future PKCS#11 provider must not claim content awareness |
@@ -235,7 +236,8 @@ exact boundary between host proof and hardware proof.
 - No physical STM32F469 run, no Renode run, no LCD/touch approval path. A
   blink-only bring-up binary links for the target but has not been run.
 - The Nostr key is a host software key in the simulator. The optional
-  Satochip path is designed but not implemented.
+  Satochip adapter is implemented as an APDU layer plus a card trait, but the
+  real secure-channel client is not wired yet.
 - No hardware-backed key storage; the demo CA key is software and
   extractable.
 - No secure channel on the APDU surface; PIN and APDUs are plaintext.

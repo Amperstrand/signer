@@ -21,12 +21,14 @@ This runs, in order:
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace --locked`
-4. `cargo check -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui --target thumbv7em-none-eabihf`
-5. `cargo build -p signer-firmware --target thumbv7em-none-eabihf`
-6. `cargo clippy -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings`
-7. `cargo build -p trusted-sim`
-8. `python3 scripts/trusted/demo_cert_issue.py`
+3. `cargo clippy -p trusted-satochip --features mock --all-targets -- -D warnings`
+4. `cargo test --workspace --locked`
+5. `cargo test -p trusted-satochip --features mock --locked`
+6. `cargo check -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui --target thumbv7em-none-eabihf`
+7. `cargo build -p signer-firmware --target thumbv7em-none-eabihf`
+8. `cargo clippy -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings`
+9. `cargo build -p trusted-sim`
+10. `python3 scripts/trusted/demo_cert_issue.py`
 
 ## What the Rust tests prove
 
@@ -38,10 +40,11 @@ This runs, in order:
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
 | `trusted-nostr` | 10 | NIP-01 parse/ID vector, malformed input, policy matrix, device-pubkey binding, Schnorr sign/verify, PIN lockout |
+| `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` | 1 | paging and action selection |
 | `trusted-sim` integration | 6 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
 
-Total: 59 Rust tests (plus doc tests with zero cases).
+Total: 62 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 

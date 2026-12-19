@@ -116,9 +116,12 @@ The applet's feature policy must allow `nostr` (and `schnorr`); a card with
 2FA enabled is out of scope for this prototype. The card's authentikey should
 be pinned so a swapped card is refused before the PIN is sent.
 
-No Satochip code is in this repository yet. The `SignBackend` seam and the
-Nostr application are ready for it; the secure-channel client is the missing
-adapter.
+`trusted-satochip` contains the Nostr APDU layer (`bypass_tweak_apdu`,
+`sign_schnorr_apdu`, response parsers) and a `SatochipNostrBackend` that
+routes `SignBackend` calls through the `SatochipNostrCard` trait. A mock
+card tests the routing and signature verification. The missing piece is the
+real card adapter: the secure-channel/PIN/BIP32 client (best added to
+`specte-rs`'s `rust/satochip`) implementing that trait.
 
 ## Tests
 
@@ -126,5 +129,7 @@ adapter.
   pubkey binding, Schnorr sign/verify, PIN lockout.
 - `trusted-sim`: full Nostr APDU flow, signature verified with the backend,
   policy rejection before approval.
+- `trusted-satochip`: APDU shapes, bypass response parsing, and backend
+  routing to a mock card (the real card adapter is still pending).
 - Demo: builds an event, signs it, verifies the BIP340 signature with the
   Python `secp256k1` package, and checks a disallowed kind is rejected.

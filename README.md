@@ -37,6 +37,10 @@ also provides explicit digest signing for HSM-style operations.
   parsed strictly, checked against a device-configured policy, the event ID
   is computed on the device, and the event is signed with BIP340 Schnorr
   after local approval. The host chooses relays and broadcasts.
+- **Optional Satochip Nostr key** (`trusted-satochip`): the APDU layer for
+  Satochip v0.14-0.2+ Nostr Schnorr (`INS 0x7C` bypass, `INS 0x7B` sign) and
+  a `SignBackend` adapter over a card trait. The real secure-channel client
+  is the remaining adapter.
 - **Backends** (`trusted-backend`): software, virtual-card, and mock
   implementations behind one `SignBackend` contract. Private key material
   never crosses the backend API.
@@ -58,6 +62,7 @@ crates/trusted-backend/   software / virtual-card / mock backends
 crates/trusted-ca/        PKCS#10 -> policy -> TBS -> certificate
 crates/trusted-firmware/  firmware-release manifest application
 crates/trusted-nostr/     NIP-01 event parser, policy, BIP340 signer app
+crates/trusted-satochip/  optional Satochip Nostr APDU layer + backend adapter
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens
 crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)

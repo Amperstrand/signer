@@ -1,0 +1,25 @@
+[package]
+name = "trusted-satochip"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Optional Satochip Nostr key backend and APDU command layer"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+keywords = ["satochip", "nostr", "smartcard", "secp256k1"]
+categories = ["cryptography", "hardware-support"]
+
+[features]
+default = []
+# Host-only mock card used by tests. The real card client is an adapter
+# that implements SatochipNostrCard.
+mock = []
+
+[dependencies]
+trusted-core = { path = "../trusted-core" }
+sha2 = { version = "0.11", default-features = false }
+secp256k1 = { version = "0.33", features = ["rand"] }
+
+[lints]
+workspace = true

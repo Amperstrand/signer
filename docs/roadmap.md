@@ -8,7 +8,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 59 Rust tests plus the end-to-end demo.
+- 62 Rust tests plus the end-to-end demo.
 - STM32F469 target check for the no_std crates.
 
 ## 1. Hardware-backed key storage — next
@@ -59,10 +59,11 @@ the event ID on the device, and signs it with BIP340 Schnorr through
 the signature with the Python `secp256k1` package. See
 [nostr.md](nostr.md).
 
-Remaining: the optional Satochip adapter. Satochip v0.14-0.2+ supports Nostr
-Schnorr without key tweaking (`INS 0x7C` P2=1, `INS 0x7B`), but the Rust
-client in `specte-rs` only exposes ECDSA `sign_hash`; add the two commands
-and a `SignBackend` adapter.
+Remaining: the Satochip secure-channel client. `trusted-satochip` now has
+the Nostr APDU layer (`INS 0x7C` P2=1 bypass, `INS 0x7B` sign) and a
+`SatochipNostrBackend` adapter over `SatochipNostrCard`, with a mock card
+test. The Rust client in `specte-rs` only exposes ECDSA `sign_hash`; add the
+two commands there and implement the card trait.
 
 ## 5. OpenPGP signer
 

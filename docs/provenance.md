@@ -108,7 +108,10 @@ After the review fixes, the tree gained two scoped additions:
   signer firmware.
 - `trusted-nostr`: a host-side Nostr event parser, configurable policy,
   event-ID computation, and BIP340 Schnorr application with a software
-  secp256k1 backend. The optional Satochip adapter is still missing.
+  secp256k1 backend.
+- `trusted-satochip`: the optional Satochip Nostr APDU layer and a
+  `SatochipNostrBackend` adapter over a card trait, tested with a mock card;
+  the real secure-channel client is still the missing adapter.
 
 Both are covered by the host test gate and CI; neither changes the security
 claims in this document.

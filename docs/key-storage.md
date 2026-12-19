@@ -80,4 +80,6 @@ Satochip v0.14-0.2+ supports BIP340 Schnorr for Nostr without key tweaking:
   the PIN is sent.
 
 This path is optional: the Nostr application and `SignBackend` seam are
-already in place.
+already in place. `trusted-satochip` has the APDU command layer and a
+`SatochipNostrBackend` adapter over a `SatochipNostrCard` trait; the real
+secure-channel client is the remaining adapter.

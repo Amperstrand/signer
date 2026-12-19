@@ -29,9 +29,13 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p trusted-satochip --features mock --all-targets --locked -- -D warnings
       - name: Tests
-        run: cargo test --workspace --locked
+        run: |
+          cargo test --workspace --locked
+          cargo test --locked -p trusted-satochip --features mock
       - name: STM32F469 target check
         run: cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui --target thumbv7em-none-eabihf
       - name: Build STM32F469 bring-up binary

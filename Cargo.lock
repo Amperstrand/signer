@@ -1000,6 +1000,15 @@ name = "trusted-pkcs11"
 version = "0.1.0"
 
 [[package]]
+name = "trusted-satochip"
+version = "0.1.0"
+dependencies = [
+ "secp256k1",
+ "sha2",
+ "trusted-core",
+]
+
+[[package]]
 name = "trusted-sim"
 version = "0.1.0"
 dependencies = [
