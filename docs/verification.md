@@ -109,8 +109,10 @@ directory is ignored by git because it contains a private key.
 - **CLI end-to-end**: `./scripts/e2e-nostr.sh` runs `signer-cli nostr sign`,
   `nostr verify`, `keys`, and `digest`, then independently verifies the
   NIP-01 event ID, BIP340 signature, review content, NIP-19 `npub`/`note`,
-  the key list, and P-256 digest signature. `./scripts/e2e-ca.sh` issues a
-  certificate through `signer-cli ca issue` and verifies it with OpenSSL.
+  the key list, and P-256 digest signature. If `nak` is installed, the
+  signed event is also checked by `nak verify` as a third-party oracle.
+  `./scripts/e2e-ca.sh` issues a certificate through `signer-cli ca issue`
+  and verifies it with OpenSSL.
 - **Nostr signature**: the demo computes the NIP-01 event ID with Python
   `hashlib` and verifies the 64-byte BIP340 signature with the `secp256k1`
   package; `results.json` reports `nostr_signature_valid: true`.

@@ -28,6 +28,11 @@ target/debug/signer-cli nostr sign \
 
 target/debug/signer-cli nostr verify --event "$tmp/signed.json" --json > "$tmp/verify.json"
 
+# Optional third-party oracle: nak verify checks id + BIP340 signature.
+if command -v nak >/dev/null 2>&1; then
+  python3 -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["event"], sys.stdout)' "$tmp/signed.json" | nak verify
+fi
+
 target/debug/signer-cli digest \
   --hash 0000000000000000000000000000000000000000000000000000000000000001 \
   --json > "$tmp/digest.json"
