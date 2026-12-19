@@ -25,7 +25,8 @@ milestone must make the private key non-extractable:
 
 Acceptance: key material never appears in host memory or logs; a host
 compromise cannot export the CA key; independent review of the storage
-path. Until then, do not describe the device as hardware-backed.
+path. Until then, do not describe the device as hardware-backed. The
+options and their trade-offs are in [key-storage.md](key-storage.md).
 
 ## 2. Firmware integration
 

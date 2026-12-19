@@ -1,0 +1,64 @@
+# Hardware-backed key storage (design note)
+
+Status: **not implemented**. The demo uses `SoftwareBackend`, whose private
+key is extractable by construction. A production signer must replace it.
+The `SignBackend` contract is the seam: keep it unchanged and make the key
+non-extractable behind one of the options below.
+
+## Option A — STM32F469 flash + RDP/PCROP
+
+- Store the CA/release private key in a dedicated flash sector.
+- Enable RDP level 2 (debug port disabled) and PCROP on the key sector.
+- Add a secure bootloader that verifies the application image before
+  jumping; otherwise an attacker can replace the firmware and ask it to sign.
+- Derive/attest the key at provisioning; never export it.
+- Provide a `SignBackend` that performs P-256 with a software implementation
+  but reads the scalar only inside the protected region.
+
+**Pros:** no extra hardware; same board. **Cons:** the STM32F4 has no
+hardware ECC engine for P-256 signing in this crate; the scalar still exists
+in memory while signing, and RDP/PCROP must be reviewed against the exact
+revision. A compromised application can still ask the key to sign; the
+trusted UI and policy are the remaining control.
+
+## Option B — JavaCard applet
+
+- Use a JCOP3 J3R180/J3R200 card with IsoApplet (GPL-3.0) or a reviewed
+  applet.
+- The card generates the P-256 key; the host/terminal sends a digest and
+  receives a signature. The scalar never leaves the card.
+- Implement `SignBackend` over ISO 7816 (the `ccid-firmware-rs` smartcard
+  transport is a reference).
+- PIN and try-counter live on the card; secure messaging is still needed on
+  the wire.
+
+**Pros:** strongest practical non-extractability for this project; card can
+be removed. **Cons:** extra hardware, applet licensing (IsoApplet GPL-3.0
+vs this project's GPL-2.0-or-later is compatible only via GPLv3), and card
+lifecycle/provisioning.
+
+## Option C — external secure element
+
+- ATECC608/SE050 or similar with a reviewed Rust driver.
+- Key slots and policy are configured at provisioning; signing happens
+  inside the element.
+- Requires a board revision or a shield; verify the exact part's curve and
+  authentication guarantees.
+
+## What "hardware-backed" must mean here
+
+1. The private key never appears in host RAM, logs, or a debug interface.
+2. The signing operation is only reachable through the terminal's
+   authorization state machine and local approval.
+3. The boot chain verifies the application image; otherwise the key is only
+   as trustworthy as the flash contents.
+4. The key cannot be exported through any documented or debug interface.
+5. The claim is independently reviewed against the exact silicon revision
+   and configuration. Do not infer it from "the key is in flash."
+
+## Current status
+
+- `SoftwareBackend`: real P-256, extractable, demo only.
+- `VirtualCardBackend`: in-process simulation of non-extractability, still
+  shares the host process.
+- No RDP/PCROP, JavaCard, or secure-element backend exists yet.

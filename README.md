@@ -104,7 +104,9 @@ controls, and explicit gaps.
    the APDU surface.
 
 See [docs/roadmap.md](docs/roadmap.md) for the sequence and the reasons,
-and [docs/emulation.md](docs/emulation.md) for the host/Renode/bench tiers.
+[docs/key-storage.md](docs/key-storage.md) for the hardware-backed key
+options, and [docs/emulation.md](docs/emulation.md) for the host/Renode/
+bench tiers.
 For the current security posture and reporting, see
 [SECURITY.md](SECURITY.md).
 
