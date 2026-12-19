@@ -16,6 +16,8 @@ pub enum AppId {
     /// Reserved codes for future interpreters.
     PlainText,
     BinaryArtifact,
+    /// Firmware-release manifest (trusted-firmware crate).
+    FirmwareManifest,
     Json,
     Cbor,
     OpenPgp,
@@ -30,6 +32,7 @@ impl AppId {
             AppId::RawDigest => 0x02,
             AppId::PlainText => 0x10,
             AppId::BinaryArtifact => 0x11,
+            AppId::FirmwareManifest => 0x16,
             AppId::Json => 0x12,
             AppId::Cbor => 0x13,
             AppId::OpenPgp => 0x14,
@@ -44,6 +47,7 @@ impl AppId {
             0x02 => AppId::RawDigest,
             0x10 => AppId::PlainText,
             0x11 => AppId::BinaryArtifact,
+            0x16 => AppId::FirmwareManifest,
             0x12 => AppId::Json,
             0x13 => AppId::Cbor,
             0x14 => AppId::OpenPgp,
@@ -58,6 +62,7 @@ impl AppId {
             AppId::RawDigest => "raw digest signing",
             AppId::PlainText => "plain text",
             AppId::BinaryArtifact => "binary artifact",
+            AppId::FirmwareManifest => "firmware release manifest",
             AppId::Json => "JSON",
             AppId::Cbor => "CBOR",
             AppId::OpenPgp => "OpenPGP content",

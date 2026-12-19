@@ -5,9 +5,10 @@ the authorization model fixed and add interpreters, curves, and hardware.
 
 ## 0. Host prototype — done
 
-- `no_std` core, CA application, digest application, software/virtual/mock
-  backends, simulator, OpenSSL-verified demo.
-- 40 Rust tests plus the end-to-end demo.
+- `no_std` core, CA application, digest application, firmware-manifest
+  application, software/virtual/mock backends, simulator, OpenSSL-verified
+  demo.
+- 44 Rust tests plus the end-to-end demo.
 - STM32F469 target check for the no_std crates.
 
 ## 1. Hardware-backed key storage — next
@@ -37,14 +38,13 @@ path. Until then, do not describe the device as hardware-backed.
   hardware RNG.
 - Validate under Renode, then on the bench with the same APDU demo.
 
-## 3. Firmware-release manifest interpreter
+## 3. Firmware-release manifest — host application done
 
-A host-computed digest is not enough for release signing: the device should
-verify a signed manifest (magic, version, target, image length, SHA-256,
-maybe a counter) and display those fields. The manifest interpreter is a new
-`Application` with `Coverage::Semantic` or `FullContent`; the digest
-application remains available for generic HSM use. A format sketch is in
-[firmware-signing.md](firmware-signing.md).
+`trusted-firmware` now parses a canonical manifest, applies target/size/
+counter policy, displays a semantic review, and returns a DER signature over
+SHA-256(manifest). What remains is bootloader integration: verify the image
+hash, enforce the counter in protected storage, and validate the signature.
+See [firmware-signing.md](firmware-signing.md).
 
 ## 4. Nostr signer
 

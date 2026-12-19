@@ -33,10 +33,11 @@ This runs, in order:
 | `trusted-core` integration | 8 | PIN before session, no sign before approval, reject/cancel terminal, cleanup deauth, timeout, backend failure leaves no result, public-key failure fails closed, self-verify error fails closed |
 | `trusted-backend` | 9 | sign/verify roundtrip, PIN enforcement and lockout, software vs generated origin, virtual-card session semantics, mock failure injection |
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
+| `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
 | `trusted-ui` | 1 | paging and action selection |
-| `trusted-sim` integration | 3 | CA flow, digest flow, status JSON, no APPROVE APDU, malformed Lc, result session binding |
+| `trusted-sim` integration | 4 | CA flow, digest flow, firmware-manifest flow, status JSON, no APPROVE APDU, malformed Lc, result session binding |
 
-Total: 40 Rust tests (plus doc tests with zero cases).
+Total: 44 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 
@@ -54,6 +55,10 @@ Current result: **all checks pass**, including:
 - `tampered_csr_rejected`, `malformed_der_rejected`, `oversized_rejected`
 - `digest_review_accepted`, `digest_no_signature_before_approval`,
   `digest_signature_issued`, `digest_signature_valid`
+- `firmware_manifest_review_accepted`,
+  `firmware_manifest_no_signature_before_approval`,
+  `firmware_manifest_signature_issued`,
+  `firmware_manifest_signature_valid`
 - `result_cleared_after_cleanup`, `approve_apdu_absent`,
   `malformed_apdu_rejected`, `pin_lockout`
 - certificate fields: subject, SAN, KU, CA:FALSE, P-256, pubkey matches CSR

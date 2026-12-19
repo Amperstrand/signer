@@ -22,7 +22,7 @@ Outputs into --out (default build/evidence):
   review.png, approved.png, completed.png, rejected.png, cancelled.png,
   results.json (machine-readable), trusted-audit.jsonl
 """
-import argparse, json, os, socket, subprocess, sys, time
+import argparse, json, os, socket, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -340,7 +340,53 @@ def main():
     _, sw = card.xch(bytes([0x80, 0x51, 0x00, 0x00, 0xFF, 0x01]))
     results["malformed_apdu_rejected"] = sw == 0x6700
 
-    # ---------- scenario 14: PIN lockout ----------
+    # ---------- scenario 14: firmware-release manifest ----------
+    manifest = (
+        b"SGNFW1"
+        + struct.pack(">H", 1)
+        + bytes([len(b"stm32f469")]) + b"stm32f469"
+        + bytes([len(b"2026.12.19")]) + b"2026.12.19"
+        + struct.pack(">Q", 1024)
+        + bytes([0xCD]) * 32
+        + struct.pack(">Q", 7)
+    )
+    _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
+    _, sw = card.xch(apdu(0x80, INS_VERIFY, data=PIN.encode().ljust(8, b"\xFF")))
+    _, sw = card.xch(apdu(0x80, INS_BEGIN, p1=0x16, p2=0x01, data=len(manifest).to_bytes(4, "big")))
+    results["firmware_manifest_begin"] = sw == 0x9000
+    for i in range(0, len(manifest), 255):
+        _, sw = card.xch(apdu(0x80, INS_CHUNK, data=manifest[i:i + 255]))
+        if sw != 0x9000:
+            break
+    results["firmware_manifest_chunk"] = sw == 0x9000
+    _, sw = card.xch(apdu(0x80, INS_REVIEW))
+    results["firmware_manifest_review_accepted"] = sw == 0x9000
+    _, sw = card.xch(apdu(0x80, INS_COMMIT))
+    results["firmware_manifest_no_signature_before_approval"] = sw != 0x9000
+    ev = console.cmd({"cmd": "approve"})
+    results["firmware_manifest_local_approval"] = ev.get("event") == "approved"
+    _, sw = card.xch(apdu(0x80, INS_COMMIT))
+    results["firmware_manifest_commit"] = sw == 0x9000
+    fw_sig = fetch_result(card) if sw == 0x9000 else None
+    results["firmware_manifest_signature_issued"] = fw_sig is not None and len(fw_sig) > 64
+    if fw_sig:
+        from cryptography import x509
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.exceptions import InvalidSignature
+        ca_pub = x509.load_pem_x509_certificate(open(ca_pem, "rb").read()).public_key()
+        try:
+            ca_pub.verify(fw_sig, __import__("hashlib").sha256(manifest).digest(),
+                          ec.ECDSA(Prehashed(hashes.SHA256())))
+            results["firmware_manifest_signature_valid"] = True
+        except InvalidSignature:
+            results["firmware_manifest_signature_valid"] = False
+    else:
+        results["firmware_manifest_signature_valid"] = False
+    console.cmd({"cmd": "cleanup"})
+
+    # ---------- scenario 15: PIN lockout ----------
     _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
     last_sw = None
     for _ in range(3):

@@ -536,31 +536,7 @@ pub fn tbs_der(
 /// `SEQUENCE { r INTEGER, s INTEGER }` form required by X.509 (RFC 5480).
 /// The backend works in fixed 64-byte form; the certificate must carry DER.
 pub fn raw64_to_der_signature(raw: &[u8]) -> Result<Vec<u8>, TerminalError> {
-    if raw.len() != 64 {
-        return Err(TerminalError::Backend("unexpected signature length"));
-    }
-    if raw[..32].iter().all(|&b| b == 0) || raw[32..].iter().all(|&b| b == 0) {
-        return Err(TerminalError::Backend("signature component is zero"));
-    }
-    let int = |v: &[u8]| -> Vec<u8> {
-        // DER INTEGER: minimal two's-complement, non-negative, so strip
-        // leading zero bytes and add one only when the high bit is set.
-        let mut i = 0;
-        while i + 1 < v.len() && v[i] == 0 {
-            i += 1;
-        }
-        let body = &v[i..];
-        if body[0] & 0x80 != 0 {
-            let mut out = alloc::vec![0u8];
-            out.extend_from_slice(body);
-            out
-        } else {
-            body.to_vec()
-        }
-    };
-    let r = der_int(&int(&raw[..32]));
-    let s = der_int(&int(&raw[32..]));
-    Ok(der_seq(&[&r, &s]))
+    trusted_core::sig::raw64_to_der(raw)
 }
 
 /// Assemble a full Certificate from a TBS and a raw r||s signature.

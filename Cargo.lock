@@ -556,6 +556,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "trusted-firmware"
+version = "0.1.0"
+dependencies = [
+ "p256",
+ "sha2",
+ "trusted-core",
+]
+
+[[package]]
 name = "trusted-pkcs11"
 version = "0.1.0"
 
@@ -570,6 +579,7 @@ dependencies = [
  "trusted-backend",
  "trusted-ca",
  "trusted-core",
+ "trusted-firmware",
  "trusted-ui",
 ]
 

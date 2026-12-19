@@ -33,6 +33,7 @@ use trusted_core::backend::SignBackend;
 use trusted_core::clock::TrustedClock;
 use trusted_core::error::TerminalError;
 use trusted_core::Terminal;
+use trusted_firmware::FirmwareManifestApplication;
 use trusted_ui::Screen;
 
 pub const CARD_PORT_DEFAULT: u16 = 7432;
@@ -190,7 +191,13 @@ impl Sim {
             policy: IssuancePolicy::default(),
         };
         let terminal = Terminal::new(
-            alloc::vec![Box::new(ca_app), Box::new(DigestApplication)],
+            alloc::vec![
+                Box::new(ca_app),
+                Box::new(DigestApplication),
+                Box::new(FirmwareManifestApplication::new(
+                    trusted_firmware::FirmwarePolicy::default(),
+                )),
+            ],
             Box::new(backend),
             Box::new(WallClock),
             Box::new(OsSerial),

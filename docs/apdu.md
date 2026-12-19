@@ -36,7 +36,8 @@ Response `9000`, `63C<n>` (wrong, n tries left), or `6983` (locked).
 
 ### TT_BEGIN — `80 50 P1 P2 04 <total u32>`
 
-- P1 = application id (`01` CA issuance, `02` digest signing).
+- P1 = application id (`01` CA issuance, `02` digest signing, `16`
+  firmware-release manifest).
 - P2 = mechanism (`01` terminal hashes the payload, `02` payload is already
   a 32-byte digest). `00` defaults to `01`.
 - data = declared total content length.
@@ -114,6 +115,26 @@ Host-initiated rejection. The host may only say no. Response `9000`, or
 
 Host-initiated cancellation. The host may only cancel. Response `9000`, or
 `6A86` if not cancellable.
+
+## Firmware manifest flow
+
+```
+SELECT
+VERIFY
+TT_BEGIN  P1=16 P2=01  total=<manifest length>
+TT_CHUNK  <canonical manifest>
+TT_REVIEW             -> SEMANTIC review (manifest only; image not seen)
+(local console/touch) approve
+TT_COMMIT             -> 9000
+TT_RESULT_LEN         -> DER signature length
+TT_RESULT_CHUNK       -> DER ECDSA signature over SHA-256(manifest)
+```
+
+Manifest v1: `SGNFW1` (6 bytes), `u16` format version = 1, `u8` target
+length + ASCII target, `u8` release length + ASCII release, `u64` image
+length, 32-byte image SHA-256, `u64` anti-rollback counter. All integers
+big-endian. The bootloader must verify the image hash and enforce the
+counter.
 
 ## Digest flow
 

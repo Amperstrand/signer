@@ -1,6 +1,7 @@
 # Firmware-release signing (design note)
 
-Status: **not implemented**. The current digest application can sign a
+Status: **host application implemented** in `trusted-firmware`; bootloader
+integration is not. The digest application can sign a
 32-byte image hash, but that is a digest-only approval: the device has not
 seen the release metadata and cannot display "what" it is signing beyond the
 hash. A release signer should verify a manifest.
@@ -11,7 +12,7 @@ A canonical, length-prefixed binary manifest keeps the parser small and
 deterministic:
 
 ```
-magic          6 bytes   "SGNFW1\0"
+magic          6 bytes   "SGNFW1"
 format_version u16 BE    = 1
 target_len     u8        1..=32
 target         ASCII     e.g. "stm32f469"
@@ -22,7 +23,8 @@ image_sha256   32 bytes  SHA-256 of the firmware image
 counter        u64 BE    anti-rollback counter
 ```
 
-The manifest is the authoritative payload. The device:
+The manifest is the authoritative payload. The device (implemented in
+`trusted-firmware`):
 
 1. parses it with strict bounds and printable-ASCII checks;
 2. displays target, release, image length, image SHA-256, and counter;

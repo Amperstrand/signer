@@ -41,6 +41,7 @@ digest-only signing.
 | `trusted-core` | no_std + alloc | `Terminal` dispatcher, `Application` trait, authorization state machine, approval binding, audit records, trusted clock |
 | `trusted-backend` | no_std + alloc | `SignBackend` contract; `SoftwareBackend`, `VirtualCardBackend`, `MockBackend` |
 | `trusted-ca` | no_std + alloc | strict PKCS#10 parsing, proof of possession, issuance policy, authoritative TBSCertificate, DER certificate assembly |
+| `trusted-firmware` | no_std + alloc | firmware-release manifest parser, semantic review, policy, DER signature output |
 | `trusted-ui` | no_std + alloc | renderer-agnostic review screens, paging, action selection |
 | `trusted-sim` | host | headless 480×800 PNG review screens, JSON console, VPCD-shaped TCP APDU surface |
 | `trusted-pkcs11` | host | documented stub only; a future PKCS#11 provider must not claim content awareness |
@@ -129,7 +130,17 @@ also the current building block for firmware-release signing, but a real
 release workflow should add a manifest interpreter so the device verifies
 release metadata rather than relying on a host-computed hash.
 
-### 4.3 Future applications
+### 4.3 Firmware-release manifest
+
+`FirmwareManifestApplication` parses a bounded canonical manifest (magic,
+format version, target, release, image length, image SHA-256, anti-rollback
+counter). It displays those fields, declares `Coverage::Semantic` because the
+image itself is not seen, applies target/size/counter policy, and signs
+SHA-256(manifest) after local approval. The output is a DER ECDSA signature.
+The bootloader must verify the image hash and enforce the counter in
+protected storage.
+
+### 4.4 Future applications
 
 `AppId` reserves codes for plain text, binary artifacts, JSON, CBOR,
 OpenPGP, PSBT, and unknown. Nostr event signing and OpenPGP signing should

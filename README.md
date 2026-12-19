@@ -26,6 +26,11 @@ also provides explicit digest signing for HSM-style operations.
   32-byte digest, the device labels it **DIGEST ONLY**, the user approves,
   and the device signs that digest. This is the honest shape of an HSM
   `CKM_ECDSA` operation; it never claims content awareness.
+- **Firmware-release manifest** (`trusted-firmware`): a bounded canonical
+  manifest (target, release, image length, image SHA-256, anti-rollback
+  counter) is parsed on the device, displayed as a **semantic** review, and
+  signed after local approval. The bootloader must still verify the image
+  hash and counter.
 - **Backends** (`trusted-backend`): software, virtual-card, and mock
   implementations behind one `SignBackend` contract. Private key material
   never crosses the backend API.
@@ -33,8 +38,8 @@ also provides explicit digest signing for HSM-style operations.
   console as the local-approval channel, and a VPCD-shaped TCP APDU surface.
 - **Demo** (`scripts/trusted/demo_cert_issue.py`): generates a disposable
   CA, issues a certificate through the terminal, verifies it with OpenSSL,
-  and exercises reject/cancel/duplicate/malformed/oversized/digest/lockout
-  paths.
+  and exercises reject/cancel/duplicate/malformed/oversized/digest/firmware-
+  manifest/lockout paths.
 
 ## Repository layout
 
@@ -42,6 +47,7 @@ also provides explicit digest signing for HSM-style operations.
 crates/trusted-core/      no_std terminal, authz, audit, clock, app traits
 crates/trusted-backend/   software / virtual-card / mock backends
 crates/trusted-ca/        PKCS#10 -> policy -> TBS -> certificate
+crates/trusted-firmware/  firmware-release manifest application
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens
 crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)
@@ -86,8 +92,8 @@ controls, and explicit gaps.
    backend over ISO 7816), and a real LCD/touch approval path.
 2. Firmware integration: feature-gated APDU seam in a CCID/USB transport,
    then Renode and bench validation.
-3. A firmware-release manifest interpreter (device verifies the manifest,
-   not just a host-supplied digest).
+3. Bootloader integration for the firmware manifest: verify the image hash,
+   enforce the counter in protected storage, and validate the signature.
 4. Nostr event signing (NIP-01/BIP340 over secp256k1) and OpenPGP signing
    as additional `Application` implementations; both need a second curve
    and signature backend, not a change to the authorization model.

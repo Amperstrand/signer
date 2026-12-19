@@ -110,6 +110,43 @@ fn digest_flow(h: &mut Harness) -> (Vec<u8>, [u8; 32]) {
     (raw, digest)
 }
 
+fn firmware_manifest() -> Vec<u8> {
+    let mut m = Vec::new();
+    m.extend_from_slice(b"SGNFW1");
+    m.extend_from_slice(&1u16.to_be_bytes());
+    m.push(9);
+    m.extend_from_slice(b"stm32f469");
+    m.push(10);
+    m.extend_from_slice(b"2026.12.19");
+    m.extend_from_slice(&1024u64.to_be_bytes());
+    m.extend_from_slice(&[0xCDu8; 32]);
+    m.extend_from_slice(&7u64.to_be_bytes());
+    m
+}
+
+#[test]
+fn firmware_manifest_flow_returns_der_signature() {
+    let mut h = Harness::new("firmware");
+    assert_eq!(h.select().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    let manifest = firmware_manifest();
+    let begin = h.begin(0x16, 0x01, manifest.len()).unwrap();
+    assert_eq!(begin[4..], [0x90, 0x00]);
+    for chunk in manifest.chunks(255) {
+        assert_eq!(h.chunk(chunk).unwrap(), vec![0x90, 0x00]);
+    }
+    let review = h.review().unwrap();
+    assert_eq!(review.last().unwrap(), &0x00);
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    assert_eq!(h.console(r#"{"cmd":"approve"}"#), r#"{"event":"approved"}"#);
+    assert_eq!(h.commit().unwrap(), vec![0x90, 0x00]);
+    let sig = h.fetch_result().unwrap();
+    assert!(sig.len() > 64);
+    assert_eq!(sig[0], 0x30); // DER SEQUENCE
+    assert_eq!(h.console(r#"{"cmd":"cleanup"}"#), r#"{"event":"ok"}"#);
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+}
+
 #[test]
 fn digest_signing_is_bound_to_approval_and_session() {
     let mut h = Harness::new("digest");
