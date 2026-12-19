@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target"
 
 cargo build --locked -p trusted-sim -p signer-cli
-tmp=$(mktemp -d /tmp/opencode/signer-e2e.XXXXXX)
+tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 python3 - "$tmp/event.json" <<'PY'
