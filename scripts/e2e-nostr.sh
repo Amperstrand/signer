@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# End-to-end CLI test: signer-cli -> trusted-sim -> signed Nostr event and
+# P-256 digest signature, independently verified on the host.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/target"
+
+cargo build --locked -p trusted-sim -p signer-cli
+tmp=$(mktemp -d /tmp/opencode/signer-e2e.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+
+python3 - "$tmp/event.json" <<'PY'
+import json, sys, time
+event = {
+    "pubkey": "00" * 32,
+    "created_at": int(time.time()),
+    "kind": 1,
+    "tags": [["t", "signer"], ["client", "signer-cli"]],
+    "content": "Hello from signer-cli e2e",
+}
+with open(sys.argv[1], "w") as f:
+    json.dump(event, f)
+PY
+
+target/debug/signer-cli nostr sign \
+  --event "$tmp/event.json" --set-pubkey --json > "$tmp/signed.json"
+
+target/debug/signer-cli digest \
+  --hash 0000000000000000000000000000000000000000000000000000000000000001 \
+  --json > "$tmp/digest.json"
+
+python3 - "$tmp/signed.json" "$tmp/digest.json" <<'PY'
+import hashlib, json, sys
+import secp256k1
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+from cryptography.hazmat.primitives import hashes
+from cryptography.exceptions import InvalidSignature
+
+signed = json.load(open(sys.argv[1]))
+event = signed["event"]
+canonical = json.dumps(
+    [0, event["pubkey"], event["created_at"], event["kind"], event["tags"], event["content"]],
+    separators=(",", ":"), ensure_ascii=False,
+).encode()
+event_id = hashlib.sha256(canonical).digest()
+assert event["id"] == event_id.hex(), "event id mismatch"
+pk = secp256k1.PublicKey(b"\x02" + bytes.fromhex(event["pubkey"]), True)
+assert pk.schnorr_verify(event_id, bytes.fromhex(event["sig"]), None, True), "nostr schnorr verify failed"
+assert signed["verified"] is True
+review_values = " ".join(f["value"] for f in signed["review"])
+assert event["content"] in review_values, "content not shown in review"
+
+digest = json.load(open(sys.argv[2]))
+sig = bytes.fromhex(digest["signature"])
+ca = bytes.fromhex(digest["ca_pubkey"])
+key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ca)
+r = int.from_bytes(sig[:32], "big")
+s = int.from_bytes(sig[32:], "big")
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+der = encode_dss_signature(r, s)
+try:
+    key.verify(der, bytes.fromhex(digest["hash"]), ec.ECDSA(Prehashed(hashes.SHA256())))
+except InvalidSignature:
+    raise SystemExit("P-256 digest signature verify failed")
+
+print("e2e-nostr: Nostr event id, BIP340 signature, review content, and P-256 digest signature verified")
+PY

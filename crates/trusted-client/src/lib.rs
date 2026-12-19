@@ -1,0 +1,290 @@
+//! Host client for `trusted-sim`.
+//!
+//! The simulator exposes two surfaces: a TCP card surface (VPCD-shaped
+//! framing plus a prototype `0x81` marker) and a JSON console on stdin/stdout
+//! that stands in for the trusted local UI. This crate drives both so a CLI
+//! or test can act as the untrusted host while approval remains a local
+//! console event.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+pub const PROFILE_AID: [u8; 5] = [0xF0, 0x54, 0x54, 0x50, 0x01];
+pub const SIM_PIN: &str = "123456";
+
+pub const INS_BEGIN: u8 = 0x50;
+pub const INS_CHUNK: u8 = 0x51;
+pub const INS_REVIEW: u8 = 0x52;
+pub const INS_COMMIT: u8 = 0x57;
+pub const INS_RESULT_LEN: u8 = 0x58;
+pub const INS_RESULT_CHUNK: u8 = 0x59;
+pub const INS_STATUS: u8 = 0x5A;
+pub const INS_VERIFY: u8 = 0x20;
+pub const INS_SELECT: u8 = 0xA4;
+
+pub fn apdu(cla: u8, ins: u8, p1: u8, p2: u8, data: &[u8]) -> Vec<u8> {
+    let mut out = vec![cla, ins, p1, p2, data.len() as u8];
+    out.extend_from_slice(data);
+    out
+}
+
+/// A client for the simulator's TCP card surface.
+pub struct CardClient {
+    stream: TcpStream,
+}
+
+impl CardClient {
+    pub fn connect(addr: &str) -> std::io::Result<Self> {
+        Ok(Self {
+            stream: TcpStream::connect(addr)?,
+        })
+    }
+
+    pub fn connect_with_retries(
+        addr: &str,
+        attempts: usize,
+        delay: Duration,
+    ) -> std::io::Result<Self> {
+        let mut last = None;
+        for _ in 0..attempts {
+            match Self::connect(addr) {
+                Ok(client) => return Ok(client),
+                Err(e) => {
+                    last = Some(e);
+                    std::thread::sleep(delay);
+                }
+            }
+        }
+        Err(last.unwrap_or_else(|| std::io::Error::other("no attempts")))
+    }
+
+    fn read_exact(&mut self, n: usize) -> std::io::Result<Vec<u8>> {
+        let mut out = vec![0u8; n];
+        self.stream.read_exact(&mut out)?;
+        Ok(out)
+    }
+
+    /// Send one APDU and return `(data, SW)`. The simulator appends a `0x81`
+    /// marker after the response; this client strips it.
+    pub fn xch(&mut self, apdu: &[u8]) -> std::io::Result<(Vec<u8>, u16)> {
+        let mut msg = vec![0x01];
+        msg.extend_from_slice(apdu);
+        let len = (msg.len() as u16).to_be_bytes();
+        self.stream.write_all(&len)?;
+        self.stream.write_all(&msg)?;
+
+        let hdr = self.read_exact(2)?;
+        let n = u16::from_be_bytes([hdr[0], hdr[1]]) as usize;
+        let body = self.read_exact(n)?;
+        if body.len() < 3 || body[body.len() - 1] != 0x81 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "card response missing 0x81 marker",
+            ));
+        }
+        let payload = &body[..body.len() - 1];
+        let sw = u16::from_be_bytes([payload[payload.len() - 2], payload[payload.len() - 1]]);
+        Ok((payload[..payload.len() - 2].to_vec(), sw))
+    }
+
+    pub fn select(&mut self) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x00, INS_SELECT, 0x04, 0x00, &PROFILE_AID))
+    }
+
+    pub fn verify(&mut self, pin: &str) -> std::io::Result<(Vec<u8>, u16)> {
+        let mut data = pin.as_bytes().to_vec();
+        data.resize(8, 0xFF);
+        self.xch(&apdu(0x80, INS_VERIFY, 0x00, 0x00, &data))
+    }
+
+    pub fn begin(&mut self, app: u8, mech: u8, total: usize) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(
+            0x80,
+            INS_BEGIN,
+            app,
+            mech,
+            &(total as u32).to_be_bytes(),
+        ))
+    }
+
+    pub fn chunk(&mut self, data: &[u8]) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_CHUNK, 0x00, 0x00, data))
+    }
+
+    pub fn review(&mut self, page: u8) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_REVIEW, page, 0x00, &[]))
+    }
+
+    pub fn commit(&mut self) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_COMMIT, 0x00, 0x00, &[]))
+    }
+
+    pub fn result_len(&mut self) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_RESULT_LEN, 0x00, 0x00, &[]))
+    }
+
+    pub fn result_chunk(&mut self, off: usize) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(
+            0x80,
+            INS_RESULT_CHUNK,
+            (off >> 8) as u8,
+            (off & 0xff) as u8,
+            &[],
+        ))
+    }
+
+    /// Fetch the completed result, or `None` if the status word is not 9000.
+    pub fn fetch_result(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        let (resp, sw) = self.result_len()?;
+        if sw != 0x9000 || resp.len() < 5 {
+            return Ok(None);
+        }
+        let len = u32::from_be_bytes([resp[1], resp[2], resp[3], resp[4]]) as usize;
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            let (chunk, sw) = self.result_chunk(out.len())?;
+            if sw != 0x9000 || chunk.is_empty() {
+                return Ok(None);
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(if out.len() == len { Some(out) } else { None })
+    }
+
+    pub fn status(&mut self) -> std::io::Result<(Vec<u8>, u16)> {
+        self.xch(&apdu(0x80, INS_STATUS, 0x00, 0x00, &[]))
+    }
+}
+
+/// A running `trusted-sim` child process with its console and card surface.
+pub struct SimChild {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    pub port: u16,
+    pub fixtures_dir: PathBuf,
+    pub audit_path: PathBuf,
+    stopped: bool,
+}
+
+impl SimChild {
+    pub fn start(sim_bin: &Path, nostr_policy: Option<&Path>) -> Result<Self, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "signer-sim-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let fixtures_dir = dir.join("fixtures");
+        let audit_path = dir.join("audit.jsonl");
+        let port = find_free_port().ok_or("no free TCP port")?;
+
+        let mut cmd = Command::new(sim_bin);
+        cmd.arg("--card-port")
+            .arg(port.to_string())
+            .arg("--fixtures")
+            .arg(&fixtures_dir)
+            .arg("--audit")
+            .arg(&audit_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Some(policy) = nostr_policy {
+            cmd.arg("--nostr-policy").arg(policy);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("start {}: {e}", sim_bin.display()))?;
+        let stdin = child.stdin.take().ok_or("sim stdin")?;
+        let stdout = BufReader::new(child.stdout.take().ok_or("sim stdout")?);
+        let sim = Self {
+            child,
+            stdin,
+            stdout,
+            port,
+            fixtures_dir,
+            audit_path,
+            stopped: false,
+        };
+        // Wait for the TCP surface.
+        let addr = format!("127.0.0.1:{port}");
+        CardClient::connect_with_retries(&addr, 50, Duration::from_millis(50))
+            .map_err(|e| format!("sim card surface {addr}: {e}"))?;
+        Ok(sim)
+    }
+
+    pub fn console_json(&mut self, value: Value) -> Result<Value, String> {
+        let line = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| self.stdin.write_all(b"\n"))
+            .and_then(|_| self.stdin.flush())
+            .map_err(|e| format!("sim console write: {e}"))?;
+        let mut out = String::new();
+        self.stdout
+            .read_line(&mut out)
+            .map_err(|e| format!("sim console read: {e}"))?;
+        if out.trim().is_empty() {
+            return Err("sim console closed".into());
+        }
+        serde_json::from_str(out.trim()).map_err(|e| format!("sim console JSON: {e}"))
+    }
+
+    pub fn console(&mut self, cmd: &str) -> Result<Value, String> {
+        self.console_json(serde_json::json!({ "cmd": cmd }))
+    }
+
+    pub fn nostr_pubkey(&mut self) -> Result<String, String> {
+        let v = self.console("nostr-pubkey")?;
+        v.get("pubkey")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "no nostr-pubkey in console response".to_string())
+    }
+
+    pub fn card(&self) -> Result<CardClient, String> {
+        CardClient::connect(&format!("127.0.0.1:{}", self.port))
+            .map_err(|e| format!("connect card: {e}"))
+    }
+
+    pub fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(self.fixtures_dir.parent().unwrap_or(&self.fixtures_dir));
+    }
+}
+
+impl Drop for SimChild {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn find_free_port() -> Option<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    listener.local_addr().ok()?.port().into()
+}
+
+/// Wait until `deadline` for a condition; used by tests and callers.
+pub fn wait_until(deadline: Instant, mut f: impl FnMut() -> bool) -> bool {
+    while Instant::now() < deadline {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    f()
+}

@@ -46,6 +46,8 @@ jobs:
         run: cargo build --locked -p trusted-sim
       - name: End-to-end demo (OpenSSL + digest signing)
         run: python3 scripts/trusted/demo_cert_issue.py
+      - name: End-to-end CLI (Nostr + digest)
+        run: ./scripts/e2e-nostr.sh
       # Demo evidence is intentionally not uploaded: it contains a
       # disposable private key and artifact storage is not a release path.
       - name: Show demo evidence

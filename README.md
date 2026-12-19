@@ -63,13 +63,16 @@ crates/trusted-backend/   software / virtual-card / mock backends
 crates/trusted-ca/        PKCS#10 -> policy -> TBS -> certificate
 crates/trusted-firmware/  firmware-release manifest application
 crates/trusted-nostr/     NIP-01 event parser, policy, BIP340 signer app
+crates/trusted-client/    host TCP card/console client for the simulator
 crates/trusted-satochip/  optional Satochip Nostr APDU layer + backend adapter
+crates/signer-cli/        host CLI: nostr sign, digest sign, pubkey, status
 config/nostr-policy.json  example device-owned Nostr policy
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-sim/       host simulator + TCP card surface + PNG screens
 crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)
 scripts/trusted/          end-to-end demo and evidence generator
-docs/                     architecture, threat model, APDU contract, roadmap
+scripts/e2e-nostr.sh     CLI e2e: Nostr + digest, independently verified
+docs/                     architecture, threat model, APDU contract, CLI, roadmap
 docs/history/             the original prototype reports, kept verbatim
 provenance/patches/       the three original ccid-firmware-rs patches
 firmware/                 STM32F469 blink-only bring-up binary + notes
@@ -89,6 +92,12 @@ cargo run -p trusted-sim
 
 # in another shell, run the end-to-end demo against a fresh simulator
 python3 scripts/trusted/demo_cert_issue.py
+
+# host CLI: start the simulator, sign a Nostr event, verify it, and print JSON
+target/debug/signer-cli nostr sign --event event.json --set-pubkey --json
+
+# full CLI e2e (Nostr + digest), independently verified
+./scripts/e2e-nostr.sh
 ```
 
 The demo writes disposable keys and evidence to `build/evidence/`. The CA

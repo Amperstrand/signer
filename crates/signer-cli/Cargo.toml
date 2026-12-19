@@ -1,0 +1,24 @@
+[package]
+name = "signer-cli"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Host CLI for the trusted signer simulator: Nostr event signing and digest signing"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[[bin]]
+name = "signer-cli"
+path = "src/main.rs"
+
+[dependencies]
+trusted-client = { path = "../trusted-client" }
+trusted-nostr = { path = "../trusted-nostr" }
+serde_json = "1"
+secp256k1 = { version = "0.33", features = ["rand"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+clap = { version = "4", features = ["derive"] }
+
+[lints]
+workspace = true

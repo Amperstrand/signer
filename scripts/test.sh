@@ -19,3 +19,4 @@ cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf
 cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings
 cargo build --locked -p trusted-sim
 python3 scripts/trusted/demo_cert_issue.py
+./scripts/e2e-nostr.sh

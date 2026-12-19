@@ -146,6 +146,18 @@ and client sketch are in [satochip-nostr.md](satochip-nostr.md).
 - The Python `nostr` package was used to independently check the sample
   event ID in `event.rs`.
 
+## Host CLI
+
+`signer-cli nostr sign --event <unsigned.json> --set-pubkey --json` starts
+`trusted-sim`, prints the review fields, approves through the simulator
+console (the stand-in for the trusted UI), signs the event, verifies the
+BIP340 signature, and prints the signed event plus `event_id`, `pubkey`,
+`signature`, `verified`, and the review fields. `--policy` loads a
+device-owned `NostrPolicy` for the simulator.
+
+This is a host/simulator product path, not a hardware approval path: on a
+real device the approval would be the LCD/touch event, not the CLI.
+
 ## Tests
 
 - `trusted-nostr`: event parsing/ID, malformed input, policy matrix,

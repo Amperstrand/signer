@@ -650,6 +650,19 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
             sim.ui.prev_page();
             json_ev("ok", None, None)
         }
+        "ca-pubkey" => {
+            let pubkey = sim
+                .terminal
+                .backend()
+                .public_key(1)
+                .map(|pk| hex(&pk.point))
+                .unwrap_or_default();
+            json_ev(
+                "ca-pubkey",
+                None,
+                Some(alloc::format!("\"pubkey\":\"{pubkey}\"")),
+            )
+        }
         "nostr-pubkey" => {
             let pubkey = hex(&sim.nostr_pubkey);
             json_ev(

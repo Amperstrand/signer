@@ -1,0 +1,15 @@
+[package]
+name = "trusted-client"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Host client for the trusted terminal simulator's TCP card surface and console"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
