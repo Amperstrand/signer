@@ -60,6 +60,19 @@ target/debug/signer-cli nostr verify --event signed-event.json --json
 Checks the event ID against the unsigned fields and verifies the BIP340
 signature with the event pubkey. It does not contact a relay or a device.
 
+## CA issuance
+
+```bash
+target/debug/signer-cli ca issue --csr request.csr --out cert.der --json
+```
+
+The CSR must be DER PKCS#10. The CLI starts the simulator, submits the CSR,
+prints the review, approves through the console, writes the DER certificate,
+and returns the CA root PEM in the JSON (`ca_root`). Convert with
+`openssl x509 -inform DER -in cert.der -out cert.pem` and verify with
+`openssl verify -CAfile ca_root.pem cert.pem`. `./scripts/e2e-ca.sh` does
+this end to end.
+
 ## Digest / HSM
 
 ```bash

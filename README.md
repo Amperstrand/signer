@@ -101,8 +101,9 @@ python3 scripts/trusted/demo_cert_issue.py
 # host CLI: start the simulator, sign a Nostr event, verify it, and print JSON
 target/debug/signer-cli nostr sign --event event.json --set-pubkey --json
 
-# full CLI e2e (Nostr + digest), independently verified
+# full CLI e2e (Nostr + digest + CA issuance), independently verified
 ./scripts/e2e-nostr.sh
+./scripts/e2e-ca.sh
 ```
 
 The demo writes disposable keys and evidence to `build/evidence/`. The CA

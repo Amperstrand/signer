@@ -30,6 +30,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NostrCmd,
     },
+    /// Certificate-authority operations.
+    Ca {
+        #[command(subcommand)]
+        cmd: CaCmd,
+    },
     /// Sign a 32-byte digest with the HSM key.
     Digest {
         /// Hex-encoded 32-byte digest.
@@ -49,6 +54,23 @@ enum Cmd {
     },
     /// Start the simulator and print its status.
     Status {
+        #[arg(long, default_value = "target/debug/trusted-sim")]
+        sim_bin: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CaCmd {
+    /// Issue a certificate for a PKCS#10 CSR.
+    Issue {
+        /// Path to the DER CSR.
+        #[arg(long)]
+        csr: PathBuf,
+        /// Path to write the DER certificate.
+        #[arg(long)]
+        out: PathBuf,
         #[arg(long, default_value = "target/debug/trusted-sim")]
         sim_bin: PathBuf,
         #[arg(long)]
@@ -352,6 +374,92 @@ fn nostr_verify(event_path: PathBuf, json_out: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn ca_issue(
+    csr_path: PathBuf,
+    out_path: PathBuf,
+    sim_bin: PathBuf,
+    json_out: bool,
+) -> Result<(), String> {
+    let csr = fs::read(&csr_path).map_err(|e| format!("read {}: {e}", csr_path.display()))?;
+    let mut sim = start_sim(sim_bin, None)?;
+    let mut card = sim.card()?;
+    let (_, sw) = card.select().map_err(|e| e.to_string())?;
+    if sw != 0x9000 {
+        return Err(format!("select failed {sw:#06x}"));
+    }
+    let (_, sw) = card.verify(SIM_PIN).map_err(|e| e.to_string())?;
+    if sw != 0x9000 {
+        return Err(format!("PIN verify failed {sw:#06x}"));
+    }
+    let (_, sw) = card
+        .begin(0x01, 0x01, csr.len())
+        .map_err(|e| e.to_string())?;
+    if sw != 0x9000 {
+        return Err(format!("begin failed {sw:#06x}"));
+    }
+    for chunk in csr.chunks(255) {
+        let (_, sw) = card.chunk(chunk).map_err(|e| e.to_string())?;
+        if sw != 0x9000 {
+            return Err(format!("chunk failed {sw:#06x}"));
+        }
+    }
+    let (review, sw) = card.review(0).map_err(|e| e.to_string())?;
+    if sw != 0x9000 {
+        return Err(format!("review failed {sw:#06x}"));
+    }
+    let (pages, fingerprint, mut fields) = parse_review(&review)?;
+    for page in 1..pages {
+        let (review, sw) = card.review(page).map_err(|e| e.to_string())?;
+        if sw != 0x9000 {
+            return Err(format!("review page {} failed {sw:#06x}", page + 1));
+        }
+        let (_, _, more) = parse_review(&review)?;
+        fields.extend(more);
+    }
+    if !json_out {
+        println!(
+            "Review ({pages} page(s)), payload {}…",
+            hex_encode(&fingerprint[..8])
+        );
+        for (name, value) in &fields {
+            println!("  {name}: {value}");
+        }
+    }
+    let approved = sim.console("approve")?;
+    if approved.get("event").and_then(Value::as_str) != Some("approved") {
+        return Err(format!("approval failed: {approved}"));
+    }
+    let (_, sw) = card.commit().map_err(|e| e.to_string())?;
+    if sw != 0x9000 {
+        return Err(format!("commit failed {sw:#06x}"));
+    }
+    let cert = card
+        .fetch_result()
+        .map_err(|e| e.to_string())?
+        .ok_or("no certificate after commit")?;
+    fs::write(&out_path, &cert).map_err(|e| format!("write {}: {e}", out_path.display()))?;
+    let ca_root_path = sim.fixtures_dir.join("ca_root.pem");
+    let ca_root_pem = fs::read_to_string(&ca_root_path)
+        .map_err(|e| format!("read {}: {e}", ca_root_path.display()))?;
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "certificate_der": out_path,
+                "certificate_len": cert.len(),
+                "ca_root": ca_root_pem,
+                "review": fields.into_iter().map(|(name, value)| json!({"name": name, "value": value})).collect::<Vec<_>>(),
+            }))
+            .map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("wrote {} ({} bytes)", out_path.display(), cert.len());
+        println!("CA root: {}", ca_root_path.display());
+    }
+    sim.stop();
+    Ok(())
+}
+
 fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
     let digest = hex_decode(&hash_hex)?;
     if digest.len() != 32 {
@@ -510,6 +618,14 @@ fn main() -> ExitCode {
                 policy,
                 json,
             } => nostr_sign(event, set_pubkey, sim_bin, policy, json),
+        },
+        Cmd::Ca { cmd } => match cmd {
+            CaCmd::Issue {
+                csr,
+                out,
+                sim_bin,
+                json,
+            } => ca_issue(csr, out, sim_bin, json),
         },
         Cmd::Digest {
             hash,

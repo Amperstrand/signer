@@ -411,14 +411,19 @@ pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
         }
         // TT_REVIEW
         0x52 => {
-            sim.terminal.review().map_err(|e| -> u16 {
-                sim.last_error = Some(e.clone());
-                sim.ui = Screen::Failed {
-                    code: e.code().into(),
-                    detail: e.detail().into(),
-                };
-                review_err(&e)
-            })?;
+            // A review is interpreted once. Later pages are served from the
+            // stored review view; calling review() again would be a state
+            // error (Reviewing -> Reviewing) and must not lose the view.
+            if sim.terminal.session_state() != Some(trusted_core::authz::SessionState::Reviewing) {
+                sim.terminal.review().map_err(|e| -> u16 {
+                    sim.last_error = Some(e.clone());
+                    sim.ui = Screen::Failed {
+                        code: e.code().into(),
+                        detail: e.detail().into(),
+                    };
+                    review_err(&e)
+                })?;
+            }
             let review = sim.terminal.review_view().ok_or(0x6A80_u16)?;
             let fp = sim.terminal.payload_digest().unwrap_or([0; 32]);
             let page = p1 as usize;

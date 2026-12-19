@@ -30,6 +30,7 @@ This runs, in order:
 9. `cargo build -p trusted-sim`
 10. `python3 scripts/trusted/demo_cert_issue.py`
 11. `./scripts/e2e-nostr.sh`
+12. `./scripts/e2e-ca.sh`
 
 Optional (Renode installed): `./scripts/renode-smoke.sh` loads the blink
 image, runs it for a second, and checks the PC is in flash past the reset
@@ -105,10 +106,11 @@ directory is ignored by git because it contains a private key.
 - **No host approval**: the demo sends INS `0x54` and expects `6D00`; the
   simulator has no APPROVE handler.
 - **Result binding**: after `cleanup`, `TT_RESULT_LEN` returns `6985`.
-- **CLI end-to-end**: `./scripts/e2e-nostr.sh` runs `signer-cli nostr sign`
-  and `signer-cli digest`, then independently verifies the NIP-01 event ID,
-  BIP340 signature, review content, NIP-19 `npub`/`note`, the key list, and
-  P-256 digest signature.
+- **CLI end-to-end**: `./scripts/e2e-nostr.sh` runs `signer-cli nostr sign`,
+  `nostr verify`, `keys`, and `digest`, then independently verifies the
+  NIP-01 event ID, BIP340 signature, review content, NIP-19 `npub`/`note`,
+  the key list, and P-256 digest signature. `./scripts/e2e-ca.sh` issues a
+  certificate through `signer-cli ca issue` and verifies it with OpenSSL.
 - **Nostr signature**: the demo computes the NIP-01 event ID with Python
   `hashlib` and verifies the 64-byte BIP340 signature with the `secp256k1`
   package; `results.json` reports `nostr_signature_valid: true`.
