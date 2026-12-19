@@ -1,0 +1,20 @@
+[package]
+name = "trusted-ui"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Trusted review UI view model: screens, paging and selection logic (renderer-agnostic)"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+keywords = ["ui", "review", "wysiwyws", "no-std"]
+categories = ["embedded", "no-std"]
+
+[features]
+default = []
+
+[dependencies]
+trusted-core = { path = "../trusted-core" }
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+# Build output
+/target/
+/build/
+**/target/
+
+# Generated demo evidence (contains disposable private keys)
+/scripts/trusted/evidence/
+
+# Local incoming material (kept outside the project tree)
+/hsm/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Logs
+*.log

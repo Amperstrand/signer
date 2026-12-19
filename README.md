@@ -1,0 +1,113 @@
+# signer
+
+A trusted signer for the **STM32F469**: the device is trusted, the host is
+not. Content is interpreted on the device, the user approves it on the
+device's own display, and only then does the device sign. The first working
+application is a small certificate authority; the same session machinery
+also provides explicit digest signing for HSM-style operations.
+
+> **Status: host-verified prototype, not production hardware.** The Rust
+> core is `no_std` and cross-compiles for `thumbv7em-none-eabihf`, but the
+> current backend is a software backend used by the simulator. Physical
+> STM32F469, secure key storage, a real trusted display, Renode, and a
+> hardware-backed backend are not yet implemented. See
+> [docs/verification.md](docs/verification.md) for exactly what is proven.
+
+## What works today
+
+- **Trusted terminal core** (`trusted-core`): bounded content reception,
+  content interpreters, review views, an approval state machine, approval
+  binding to the exact request, audit records, and a trusted-clock seam.
+- **CA application** (`trusted-ca`): strict PKCS#10 parsing, proof-of-
+  possession, a narrow issuance policy, authoritative TBSCertificate
+  construction on the device, SHA-256 digest, backend ECDSA P-256 signing,
+  and DER certificate assembly. OpenSSL verifies the result in the demo.
+- **Explicit digest signing** (`DigestApplication`): the host submits a
+  32-byte digest, the device labels it **DIGEST ONLY**, the user approves,
+  and the device signs that digest. This is the honest shape of an HSM
+  `CKM_ECDSA` operation; it never claims content awareness.
+- **Backends** (`trusted-backend`): software, virtual-card, and mock
+  implementations behind one `SignBackend` contract. Private key material
+  never crosses the backend API.
+- **Simulator** (`trusted-sim`): headless 480×800 review screens, JSON
+  console as the local-approval channel, and a VPCD-shaped TCP APDU surface.
+- **Demo** (`scripts/trusted/demo_cert_issue.py`): generates a disposable
+  CA, issues a certificate through the terminal, verifies it with OpenSSL,
+  and exercises reject/cancel/duplicate/malformed/oversized/digest/lockout
+  paths.
+
+## Repository layout
+
+```
+crates/trusted-core/      no_std terminal, authz, audit, clock, app traits
+crates/trusted-backend/   software / virtual-card / mock backends
+crates/trusted-ca/        PKCS#10 -> policy -> TBS -> certificate
+crates/trusted-ui/        renderer-agnostic review view model
+crates/trusted-sim/       host simulator + TCP card surface + PNG screens
+crates/trusted-pkcs11/    documented PKCS#11 stub (not implemented)
+scripts/trusted/          end-to-end demo and evidence generator
+docs/                     architecture, threat model, APDU contract, roadmap
+docs/history/             the original prototype reports, kept verbatim
+provenance/patches/       the three original ccid-firmware-rs patches
+firmware/                 STM32F469 bring-up notes (no binary yet)
+```
+
+## Quick start
+
+```bash
+# host tests + lint + target check + demo
+./scripts/test.sh
+
+# just the simulator (card surface on 127.0.0.1:7432, console on stdin/stdout)
+cargo run -p trusted-sim
+
+# in another shell, run the end-to-end demo against a fresh simulator
+python3 scripts/trusted/demo_cert_issue.py
+```
+
+The demo writes disposable keys and evidence to `build/evidence/`. The CA
+and device keys it generates are **test-only**; nothing in that directory
+belongs in production.
+
+## Security model in one paragraph
+
+The host may send bytes, ask for a review, say **no** (reject/cancel), and
+fetch a result. It may **not** approve: approval is a local UI event. The
+device parses the content itself, applies policy, builds the bytes to be
+signed, computes the digest, binds the approval to the exact request, and
+only then asks the backend to sign. A digest-only operation is labeled as
+such and never silently becomes content-aware. See
+[docs/threat-model.md](docs/threat-model.md) for assets, adversary goals,
+controls, and explicit gaps.
+
+## Roadmap
+
+1. Hardware-backed key storage on the STM32F469 (RDP/PCROP, or a JavaCard
+   backend over ISO 7816), and a real LCD/touch approval path.
+2. Firmware integration: feature-gated APDU seam in a CCID/USB transport,
+   then Renode and bench validation.
+3. A firmware-release manifest interpreter (device verifies the manifest,
+   not just a host-supplied digest).
+4. Nostr event signing (NIP-01/BIP340 over secp256k1) and OpenPGP signing
+   as additional `Application` implementations; both need a second curve
+   and signature backend, not a change to the authorization model.
+5. Authenticated, hash-chained audit records in flash; secure messaging on
+   the APDU surface.
+
+See [docs/roadmap.md](docs/roadmap.md) for the sequence and the reasons.
+For the current security posture and reporting, see
+[SECURITY.md](SECURITY.md).
+
+## Provenance
+
+This tree is a clean extraction of the trusted-HSM prototype originally
+built as an optional application profile inside
+[`ccid-firmware-rs`](https://github.com/Amperstrand/ccid-firmware-rs) at
+commit `f42d94e`. The original reports and patch series are preserved under
+`docs/history/` and `provenance/patches/`; the review fixes are listed in
+[docs/provenance.md](docs/provenance.md).
+
+## License
+
+GPL-2.0-or-later. See [LICENSE](LICENSE). Third-party RustCrypto
+dependencies are Apache-2.0 OR MIT.

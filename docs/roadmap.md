@@ -1,0 +1,75 @@
+# Roadmap
+
+The project is a trusted signer, not just a CA. The milestones below keep
+the authorization model fixed and add interpreters, curves, and hardware.
+
+## 0. Host prototype — done
+
+- `no_std` core, CA application, digest application, software/virtual/mock
+  backends, simulator, OpenSSL-verified demo.
+- 37 Rust tests plus the end-to-end demo.
+- STM32F469 target check for the no_std crates.
+
+## 1. Hardware-backed key storage — next
+
+The current demo CA key is software and extractable. The first hardware
+milestone must make the private key non-extractable:
+
+- Option A: STM32F469 flash key behind RDP level 2 / PCROP, with a secure
+  bootloader and attestation of the application image.
+- Option B: JavaCard applet (IsoApplet is the leading P-256 candidate) over
+  ISO 7816, with the `SignBackend` implementation talking APDUs.
+- Option C: an external secure element with a documented, reviewed Rust
+  driver.
+
+Acceptance: key material never appears in host memory or logs; a host
+compromise cannot export the CA key; independent review of the storage
+path. Until then, do not describe the device as hardware-backed.
+
+## 2. Firmware integration
+
+- Add `firmware/stm32f469` with a board transport (USB CCID/Escape or
+  serial) that routes profile APDUs to `Terminal`.
+- Replace the JSON console with the LCD/touch review UI. The `trusted-ui`
+  view model is already renderer-agnostic; the BSP LCD/touch code is the
+  renderer.
+- Implement `TrustedClock` from the RTC and `SerialSource` from the
+  hardware RNG.
+- Validate under Renode, then on the bench with the same APDU demo.
+
+## 3. Firmware-release manifest interpreter
+
+A host-computed digest is not enough for release signing: the device should
+verify a signed manifest (magic, version, target, image length, SHA-256,
+maybe a counter) and display those fields. The manifest interpreter is a new
+`Application` with `Coverage::Semantic` or `FullContent`; the digest
+application remains available for generic HSM use.
+
+## 4. Nostr signer
+
+NIP-01 event signing needs BIP340 Schnorr over secp256k1 and SHA-256 event
+IDs. Add a `secp256k1`/Schnorr backend behind `SignBackend`, an `AppId`
+for Nostr, and an interpreter that displays the event kind, tags, content
+hash, and recipient. Approval remains local and bound to the exact event.
+
+## 5. OpenPGP signer
+
+OpenPGP signature packets and key formats are a larger parser surface. Start
+with Ed25519/Curve25519 or RSA, keep the parser strict and bounded, and
+display the signed digest, key fingerprint, and notation. This is a
+separate application; it must not reuse the CA parser.
+
+## 6. Hardening
+
+- Hash-chained, authenticated audit records in a reserved flash sector.
+- Secure messaging on the APDU surface (SCP02-style or ECDH+AES).
+- PIN entry on the device, never through the host.
+- Anti-rollback / monotonic counter for release signatures.
+- Independent security review before any production CA use.
+
+## 7. Ecosystem
+
+- PKCS#11 provider: expose `CKM_ECDSA` as digest approval and proxy profile
+  APDUs; never silently label digest-only as content-aware.
+- Companion CLI for CA issuance and digest signing.
+- Renode/bench lane in CI, gated by hardware availability.

@@ -1,0 +1,5 @@
+# Preserve historical patch files byte-for-byte; they are provenance, not
+# source to be reformatted.
+*.patch -whitespace
+*.der binary
+*.png binary

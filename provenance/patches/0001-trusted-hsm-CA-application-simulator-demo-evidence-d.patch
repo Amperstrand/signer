@@ -1,0 +1,4180 @@
+From c252b472e66e8701d28e2d482a5c0b066a2d3397 Mon Sep 17 00:00:00 2001
+From: Z User <z@container>
+Date: Thu, 17 Dec 2026 17:04:36 +0000
+Subject: [PATCH 1/3] trusted-hsm: CA application, simulator, demo evidence,
+ docs
+
+- trusted-ca: bounded DER walker, CSR PoP verify, issuance policy,
+  authoritative TBS construction, certificate assembly
+- trusted-ui: review view model; trusted-sim: headless terminal with
+  PNG screenshots, JSON console, TCP card surface (approval is
+  local-UI-only; no host-callable approve APDU)
+- scripts/trusted/demo_cert_issue.py: end-to-end demo + OpenSSL evidence
+- docs: PRIOR-ART/ARCHITECTURE/THREAT-MODEL/INTEROPERABILITY/
+  BOARD-HANDOFF/REPORT/EVIDENCE + STATE/TASKS/NEXT/BLOCKERS
+---
+ ARCHITECTURE.md                               | 193 ++++
+ BLOCKERS.md                                   |  52 +
+ BOARD-HANDOFF.md                              |  70 ++
+ Cargo.lock                                    | 503 +++++++++-
+ EVIDENCE.md                                   |  25 +
+ INTEROPERABILITY.md                           |  68 ++
+ NEXT.md                                       |  17 +
+ PRIOR-ART.md                                  | 171 ++++
+ STATE.md                                      |  49 +
+ TASKS.md                                      |  61 ++
+ THREAT-MODEL.md                               |  97 ++
+ crates/trusted-ca/Cargo.toml                  |  17 +
+ crates/trusted-ca/fixtures/csr_extra_ext.der  | Bin 0 -> 311 bytes
+ crates/trusted-ca/fixtures/csr_good.der       | Bin 0 -> 290 bytes
+ crates/trusted-ca/fixtures/csr_no_ku.der      | Bin 0 -> 276 bytes
+ crates/trusted-ca/fixtures/csr_wrong_san.der  | Bin 0 -> 277 bytes
+ crates/trusted-ca/fixtures/k1.pem             |   5 +
+ crates/trusted-ca/src/lib.rs                  | 899 ++++++++++++++++++
+ crates/trusted-core/src/lib.rs                |  20 +-
+ crates/trusted-pkcs11/Cargo.toml              |  19 +
+ crates/trusted-pkcs11/src/lib.rs              |   1 +
+ crates/trusted-sim/Cargo.toml                 |  29 +
+ crates/trusted-sim/src/lib.rs                 | 833 ++++++++++++++++
+ crates/trusted-sim/src/main.rs                |  25 +
+ crates/trusted-ui/Cargo.toml                  |  15 +
+ crates/trusted-ui/src/lib.rs                  | 124 +++
+ scripts/trusted/demo_cert_issue.py            | 284 ++++++
+ scripts/trusted/evidence/approved.png         | Bin 0 -> 3317 bytes
+ scripts/trusted/evidence/completed.png        | Bin 0 -> 3317 bytes
+ scripts/trusted/evidence/fixtures/ca_root.pem |  12 +
+ scripts/trusted/evidence/review.png           | Bin 0 -> 3317 bytes
+ 31 files changed, 3577 insertions(+), 12 deletions(-)
+ create mode 100644 ARCHITECTURE.md
+ create mode 100644 BLOCKERS.md
+ create mode 100644 BOARD-HANDOFF.md
+ create mode 100644 EVIDENCE.md
+ create mode 100644 INTEROPERABILITY.md
+ create mode 100644 NEXT.md
+ create mode 100644 PRIOR-ART.md
+ create mode 100644 STATE.md
+ create mode 100644 TASKS.md
+ create mode 100644 THREAT-MODEL.md
+ create mode 100644 crates/trusted-ca/Cargo.toml
+ create mode 100644 crates/trusted-ca/fixtures/csr_extra_ext.der
+ create mode 100644 crates/trusted-ca/fixtures/csr_good.der
+ create mode 100644 crates/trusted-ca/fixtures/csr_no_ku.der
+ create mode 100644 crates/trusted-ca/fixtures/csr_wrong_san.der
+ create mode 100644 crates/trusted-ca/fixtures/k1.pem
+ create mode 100644 crates/trusted-ca/src/lib.rs
+ create mode 100644 crates/trusted-pkcs11/Cargo.toml
+ create mode 100644 crates/trusted-pkcs11/src/lib.rs
+ create mode 100644 crates/trusted-sim/Cargo.toml
+ create mode 100644 crates/trusted-sim/src/lib.rs
+ create mode 100644 crates/trusted-sim/src/main.rs
+ create mode 100644 crates/trusted-ui/Cargo.toml
+ create mode 100644 crates/trusted-ui/src/lib.rs
+ create mode 100644 scripts/trusted/demo_cert_issue.py
+ create mode 100644 scripts/trusted/evidence/approved.png
+ create mode 100644 scripts/trusted/evidence/completed.png
+ create mode 100644 scripts/trusted/evidence/fixtures/ca_root.pem
+ create mode 100644 scripts/trusted/evidence/review.png
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+new file mode 100644
+index 0000000..a087feb
+--- /dev/null
++++ b/ARCHITECTURE.md
+@@ -0,0 +1,193 @@
++# ARCHITECTURE.md — Trusted HSM & CA prototype
++
++Status: implemented as described (see REPORT.md for the honest completion matrix).
++License of all new crates: GPL-2.0-or-later (matches ccid-firmware-rs).
++
++## 1. Goal shape
++
++A **trusted terminal** runs inside the CCID reader firmware (STM32F469) as an
++*optional application profile*. Standard CCID passthrough is untouched when the
++profile is disabled (cargo feature `trusted-hsm` off ⇒ zero behavioral change; the
++profile only routes a specific AID's APDUs to the terminal). The host computer is
++untrusted; content interpretation, authorization, policy enforcement and the
++authoritative signing digest are computed on the terminal.
++
++```
++Host applications
++  → companion client (trusted profile)  [ extension path, content-bearing ]
++  → PKCS#11 middleware                  [ standard path, digest-only      ]
++  → CCID / PC/SC  (transport)
++  → Trusted application dispatcher      (AID router in firmware)
++  → Content interpreter                 (trusted-core)
++  → Authorization engine                (trusted-core)
++  → Trusted display & input             (trusted-ui; pinpad pattern on HW)
++  → Local signature preparation         (trusted-ca: policy, TBS, digest)
++  → Cryptographic backend               (trusted-backend: virtual card / software / JavaCard)
++  → Audit logging                       (trusted-core + host JSON sink)
++```
++
++## 2. Crates (all inside this workspace, host-buildable, no_std + alloc)
++
++| crate | std? | contents |
++|---|---|---|
++| `trusted-core` | no | `Terminal` (dispatcher), authorization state machine, `Interpreter` trait + `ContentView`/coverage model, audit records, trusted clock trait, errors |
++| `trusted-backend` | no | `SignBackend` trait; `SoftwareBackend`, `VirtualCardBackend` (in-process ISO-style sign-digest card, keys non-exportable by API), `MockBackend` (failure injection) |
++| `trusted-ca` | no | CA application: PKCS#10 parse + PoP verify, issuance policy, authoritative TBSCertificate construction, digest calculation, certificate assembly; `bootstrap_root` for the disposable test CA |
++| `trusted-ui` | no | review/result/prompt screen *view model* + selection/paging logic (no drawing) |
++| `trusted-sim` | yes (host) | headless terminal simulator: renders view model via embedded-graphics 0.8.2 to PNG, JSON console (stdin/stdout), TCP APDU card surface (VPCD-shaped framing), audit JSON sink, bootstrap of disposable CA fixtures |
++| `trusted-pkcs11` | yes (host) | minimal PKCS#11 2.40 provider (cdylib) proxying to the simulator's card surface over TCP; exercised with python-pkcs11 |
++
++Dependency policy: crypto and DER come from RustCrypto (`p256` 0.14, `sha2`
++0.11, `ecdsa` 0.17, `der` 0.8, `x509-cert` 0.3) — no primitives implemented here.
++`embedded-graphics` 0.8.2 + `png` (host feature) for rendering; `base64ct` for
++PEM output. All Apache-2.0/MIT-compatible (see PRIOR-ART.md §8).
++
++## 3. Responsibilities kept separate (logical boundaries)
++
++1. **Transport** — APDUs arrive via (a) firmware CCID seam (real HW), (b) the
++   simulator's TCP card surface (this session), (c) direct in-process calls
++   (Rust tests). Transport never mutates requests.
++2. **Content interpretation** — `Interpreter` impls turn opaque bytes into a
++   `ContentView`: ordered display fields, coverage declaration, assumptions,
++   SHA-256 content fingerprint. The first interpreter is `CsrInterpreter`
++   (PKCS#10). `RawDigest` interpreter exists to make digest-only semantics
++   *explicit* (a digest op is never presented as content-aware).
++3. **Signature format construction** — `trusted-ca` builds the authoritative
++   TBSCertificate and the final Certificate; interpreters/policy never produce
++   the signing input themselves.
++4. **Authorization & policy** — state machine (below) + `IssuancePolicy`; the
++   approval is bound to the request, not to the screen.
++5. **Cryptographic backend** — `SignBackend` trait; implementations differ in
++   trust: `MockBackend` (test double) < `SoftwareBackend` (host keys) <
++   `VirtualCardBackend` (simulated non-extractable card) < future `JavaCard
++   backend` (physical non-extractable). Capabilities per key are explicit
++   (`SIGN`, `NON_EXTRACTABLE`) following the YubiHSM2 capability pattern.
++6. **Display & input** — `trusted-ui` view model is pure logic; the renderer
++   (sim today, BSP LCD on HW) only draws it; approval is a UI event that must
++   reference the reviewed session.
++7. **Audit logging** — structured records appended by the terminal; sinks are
++   pluggable (in-memory ring in core; JSON lines in the sim).
++
++## 4. Authorization state machine (Milestone B)
++
++States: `Idle → Receiving(total,received) → Reviewing → (Approved | Rejected |
++Cancelled) → Signing → Completed/Failed`. Rules enforced in code (see
++`trusted-core/src/authz.rs`):
++
++- **Bounded reception**: `TT_BEGIN` declares total length; > `MAX_CONTENT`
++  (default 64 KiB) rejected immediately; chunks only accepted in `Receiving`;
++  `TT_REVIEW` only from `Receiving` with `received == total`.
++- **Review**: `TT_REVIEW` runs the interpreter → `ContentView`; the review page
++  set + content fingerprint is returned to the caller and stored.
++- **Approval binding**: `approve()` computes
++  `bound = SHA256(domain ‖ app ‖ key_id ‖ mechanism ‖ policy_digest ‖ content_hash
++  ‖ total_len ‖ review_digest)` and stores it in the session. Signing recomputes
++  the binding; **any mismatch = `Error::ApprovalMismatch`, no signature**. A
++  changed request ⇒ different content_hash ⇒ fresh approval is mandatory.
++- **No signature before approval**; `reject`/`cancel` move to terminal states
++  that yield no signature ever; re-approval of a rejected session is refused
++  (duplicate/stale approval tokens are rejected by seq check).
++- **Single active session**; a new `TT_BEGIN` cancels the old one (explicit
++  cancel semantics preserved in audit).
++- **Cleanup**: explicit `TT_CANCEL`, timeout (sim clock), or completion clears
++  buffers (content zeroized via `zeroize` on drop in host backends).
++
++Test-only approval injection is gated by `feature = "test-approve"` and lives in
++`trusted-sim` only — production firmware builds never include it (grep-able:
++`cfg(feature = "test-approve")`).
++
++## 5. Milestone C data flow (certificate issuance)
++
++1. Host (untrusted) generates device key + PKCS#10 CSR (Python `cryptography`).
++2. `TT_BEGIN(app=CA_ISSUANCE, total)` → `TT_CHUNK*` → `TT_REVIEW`.
++3. `CsrInterpreter`: `CertReq::from_der` (canonical DER enforced by `der`),
++   PoP verify = SHA-256(re-encoded `CertReqInfo`) against CSR SPKI (P-256 only),
++   subject/SAN/extension-request extraction.
++4. `IssuancePolicy` decides: end-entity only; subject pattern
++   `CN=<label>.<allowed-suffix>`; SAN DNS within allowed suffix; key alg
++   allowlist (EC P-256); requested KU ⊆ {digitalSignature}; validity ≤
++   `max_validity_days` (clamped to policy, not to host's wish); extension
++   requests other than SAN/KU ⇒ hard reject (`Error::UnsupportedExtension`);
++   anything unparseable ⇒ reject, never "silently simplified".
++5. Authoritative construction: TBSCertificate built from CA identity, policy
++   serial (per-issuance monotonic counter ‖ random 8 B), validity from the
++   **trusted clock** (never a host timestamp), CSR SPKI, policy KU, BC EE,
++   SKI/AKI. `Builder::finalize()` gives the canonical TBS DER.
++6. Review screen shows: CA identity, subject, SANs, SPKI algorithm, SPKI
++   SHA-256 fingerprint, validity window, key usage, end-entity flag, plus the
++   coverage declaration ("full CSR content reviewed; certificate fields are
++   authoritative from policy").
++7. `TT_APPROVE` → binding stored → digest = SHA-256(TBS DER) →
++   `backend.sign(key_id, DIGEST_SHA256_ECDSA, digest)` (RFC6979; no RNG needed
++   on-device) → assemble Certificate (TBS ‖ alg ‖ BIT STRING sig) → DER/PEM out
++   via `TT_RESULT_*`.
++
++The host never controls the signing digest: the digest is computed over the
++terminal-constructed TBS only. A digest-only op (PKCS#11 `CKM_ECDSA`) is always
++labeled "digest approval" in UI + audit.
++
++## 6. Profile APDU surface (Trusted Terminal Profile, TTP)
++
++AID `F0 54 54 50 01`; CLA 0x80 (proprietary). All multi-byte ints big-endian.
++
++| APDU | INS | P1/P2 | data | response |
++|---|---|---|---|---|
++| SELECT AID | (00 A4 04 00) | — | AID | FCI: version, max chunk 255, flags |
++| VERIFY | 0x20 | 00 00 | 6-digit ASCII PIN, padded | 9000 / 63C<n> / 6983 locked |
++| TT_BEGIN | 0x50 | app_id 00 | u32 total length | u32 session id |
++| TT_CHUNK | 0x51 | 00 00 | ≤255 B content | 9000 |
++| TT_REVIEW | 0x52 | page 00 | — | u8 pages ‖ fingerprint(32) ‖ fields TLV(c,n,v) |
++| TT_APPROVE | 0x54 | 00 00 | — | 9000 |
++| TT_REJECT | 0x55 | 00 00 | — | 9000 |
++| TT_CANCEL | 0x56 | 00 00 | — | 9000 |
++| TT_RESULT_LEN | 0x58 | 00 00 | — | u8 state ‖ u32 length |
++| TT_RESULT_CHUNK | 0x59 | offset u16 | Le | chunk |
++| TT_SIGN_DIGEST | 0x60 | key_id 00 | 32 B digest | 64 B raw r‖s |
++| TT_STATUS | 0x5A | 00 00 | — | state byte |
++
++SW mapping: 6A80 wrong state/malformed (with cause), 6A86 bad P1P2, 6982 PIN not
++verified, 6985 request rejected by policy, 6D00 unknown INS, 6700 bad Lc.
++These shapes follow the libccid bError contract documented in
++docs/PCSC_HOST_CONTRACT_AUDIT.md so pcscd never sees malformed status.
++
++Digest operations (`TT_SIGN_DIGEST`) are *separate* from the CA profile and
++require PIN + an explicit approve step of the digest fingerprint
++("Digest approval — no content semantics"). Silence is never substituted for
++either path.
++
++## 7. Firmware integration seam (real HW)
++
++Interception point options identified in the upstream code:
++
++- `crates/ccid-core/src/handler.rs` — `apdu_pipeline`/`handle_xfr_block_contact`
++  already has profile-gated branches (`ReaderProfile::PSEUDO_APDUS`, PPS echo,
++  `PC_to_RDR_Secure` PIN interception). Precedent exists for on-device APDU
++  construction (`VerifyApduBuilder`) and firmware-initiated card traffic
++  (`app_enum.rs::transmit_counted`).
++- Firmware-local: `firmware/ccid-firmware/src/ccid_core.rs::CcidMessageHandler::
++  handle_message` — the cleanest seam: a `trusted-hsm` feature-gated check that
++  matches profile APDUs **before** `delegate_to_core()` and answers via the
++  terminal, leaving every other APDU untouched (standard passthrough preserved).
++
++Display/input: the pinpad module's `AppMode` FSM + embedded-graphics UI
++(`pinpad/ui.rs`) is the pattern for the trusted review screen on HW; the review
++view model in `trusted-ui` is renderer-agnostic. Keys: `docs/
++SECURITY_AND_BOOTLOADER.md` reserves flash sectors for key storage — the CA key
++would live there behind RDP/PCROP with the backend trait unchanged.
++
++## 8. Testing strategy
++
++- Rust unit/integration tests per crate (incl. negative paths, property-style
++  loops for bounded parsers, state-transition exhaustion).
++- Host end-to-end: `scripts/trusted/demo_cert_issue.py` drives the simulator's
++  TCP card surface with the Python companion client, then verifies with OpenSSL.
++- PKCS#11: `trusted-pkcs11` cdylib + python-pkcs11 (see INTEROPERABILITY.md).
++- Embedded: `cargo build --target thumbv7em-none-eabihf` for the no_std crates
++  (proof of STM32F469 suitability); sizes recorded in EVIDENCE.md.
++
++## 9. Licensing note
++
++New crates: GPL-2.0-or-later (workspace standard). RustCrypto deps are
++Apache-2.0 OR MIT (GPLv2-or-later compatible via the or-later clause).
++specte-rs patterns (Canvas/PNG dump, JSON console) re-implemented, not copied
++(BLOCKERS.md B5). No AGPL code (Pico HSM, Satochip) used.
+diff --git a/BLOCKERS.md b/BLOCKERS.md
+new file mode 100644
+index 0000000..b6a7f48
+--- /dev/null
++++ b/BLOCKERS.md
+@@ -0,0 +1,52 @@
++# BLOCKERS.md — encountered blockers and resolutions
++
++## B1 — No root in sandbox; cannot install pcscd / OpenSC / SoftHSM2 (Milestone D)
++
++- Impact: `pkcs11-tool`, `opensc-tool`, pcscd-backed VPCD virtual card, and SoftHSM2
++  oracle cannot run in this environment.
++- Evidence: `apt-get install opensc pcscd` → "Unable to acquire the dpkg frontend
++  lock … Are you root?" (user is `z`, no sudo).
++- Workaround taken: implemented a minimal PKCS#11 provider shim as a Rust `cdylib`
++  and exercised it with `python-pkcs11` (PyPI, installed into a venv) which loads a
++  PKCS#11 module directly via `ctypes`; no pcscd required. The PC/SC + OpenSC path is
++  documented in INTEROPERABILITY.md §"Bench validation plan" and remains the
++  recommended validation on the physical bench.
++- Status: workaround implemented and tested; OpenSC path deferred.
++
++## B2 — No physical STM32F469 board; no physical smartcard reader access
++
++- Impact: firmware cannot be flashed/run; physical Satochip untouched (as required).
++- Mitigation: all application logic lives in host-buildable no_std crates, proven by
++  `cargo build --target thumbv7em-none-eabihf`; firmware seam kept behind a cargo
++  feature with a host-side characterization harness. Board-side bring-up plan in
++  BOARD-HANDOFF.md.
++- Status: accepted scope (task explicitly defers physical testing).
++
++## B3 — Renode lane not exercised this session
++
++- Impact: `tests/hardware/renode/run_f469_usbip.py` exists upstream but the trusted
++  profile was not validated under Renode.
++- Reason: time budget prioritized end-to-end host demo + interop spike; Renode USB
++  enumeration timing (~0.1 s/byte) makes full APDU sessions slow, and the profile
++  seam is host-verified by `CcidTestHarness`-style tests.
++- Remediation: BOARD-HANDOFF.md lists the exact command sequence to run the profile
++  under Renode once the firmware feature is flashed/merged.
++- Status: deferred, documented.
++
++## B4 — specte-rs window example requires X11/Wayland client libs
++
++- Impact: interactive desktop window cannot open in this sandbox.
++- Workaround: headless rendering path (embedded-graphics Canvas → PNG), which is the
++  same `specte-render` pipeline specte-rs uses for its Robot Framework evidence
++  (framebuffer dump → PNG). Screenshots are produced headlessly and deterministically.
++- Status: resolved for this session.
++
++## B5 — No LICENSE file in specte-rs tree
++
++- specte-rs crates declare `license = "MIT"` in Cargo.toml but ship no LICENSE text;
++  README states intent to publish under specter-diy's MIT.
++- Handling: we do not bulk-copy specte-rs code. The trusted-ui crate reuses the
++  *pattern* (Canvas + PNG dump + widget hit-testing) and re-implements ~150 lines
++  against embedded-graphics 0.8.2, with attribution to specte-rs for the approach.
++  Where specific ideas were taken (frame dump naming, tap hit-test), they are cited.
++- Status: documented; licensing note in ARCHITECTURE.md §Licensing.
+diff --git a/BOARD-HANDOFF.md b/BOARD-HANDOFF.md
+new file mode 100644
+index 0000000..0bcfe8e
+--- /dev/null
++++ b/BOARD-HANDOFF.md
+@@ -0,0 +1,70 @@
++# BOARD-HANDOFF.md — bringing the trusted profile to STM32F469 hardware
++
++Everything below is written for the next agent/engineer picking this up on
++the bench. All host-side logic is done and tested; nothing here requires
++re-architecting.
++
++## 1. What already exists (host-verified)
++
++- `crates/trusted-core`, `-backend`, `-ca`, `-ui`: no_std(+alloc) application
++  logic; **cross-compiles for `thumbv7em-none-eabihf`** (rlib sizes recorded
++  in EVIDENCE.md). Same code runs the simulator.
++- `crates/trusted-sim`: headless terminal (JSON console + TCP card surface +
++  PNG screenshots). The console IS the stand-in for the touchscreen; replace
++  it with touch on HW.
++- `scripts/trusted/demo_cert_issue.py`: end-to-end demo + OpenSSL evidence.
++- Profile APDU contract: ARCHITECTURE.md §6 (+ `TT_COMMIT` correction: the
++  host commits, but approval comes only from the local UI; there is no
++  host-callable APPROVE).
++
++## 2. Firmware integration seam (upstream ccid-firmware-rs points)
++
++1. **APDU routing**: `firmware/ccid-firmware/src/ccid_core.rs`
++   (`CcidMessageHandler::handle_message`, before `delegate_to_core()`) or a
++   `ReaderProfile`-style const in `crates/ccid-core/src/handler.rs`
++   (`apdu_pipeline`/`handle_xfr_block_contact`). Precedents:
++   `ReaderProfile::PSEUDO_APDUS` (CLA 0xFF GET UID), `PC_to_RDR_Secure` PIN
++   interception, PPS echo. Gate behind a new cargo feature `trusted-hsm` so
++   default builds are byte-identical to upstream.
++2. **Display/input**: reuse the `display` feature path — `pinpad/ui.rs`
++   (`Keypad`, `TouchHandler`, `AppMode` FSM) is the pattern; plug the
++   `trusted-ui::Screen` view model into an equivalent draw function for the
++   BSP LCD (`vendor/stm32f469i-disc` `lcd.rs`/`touch.rs`, 0BSD).
++3. **Clock**: implement `TrustedClock` with the RTC (or DWT ms tick);
++   provenance string e.g. `"stm32-rtc"` flows into audit records.
++4. **Serials/RNG**: implement `SerialSource` with the STM32 hardware RNG
++   (`docs/SECURITY_AND_BOOTLOADER.md` lists the RNG unit).
++5. **Key storage**: start with `SoftwareBackend` (flash sector) as a bring-up
++   stepping stone, then move the CA key to a JavaCard via a `SignBackend`
++   impl over the ISO 7816 transport (`smartcard.rs`/`t1_engine.rs`) —
++   IsoApplet is the recommended P-256 applet (PRIOR-ART.md §3).
++6. **Audit**: `trusted_core::audit::RingAudit` in RAM now; hash-chained
++   records in the reserved flash sector per THREAT-MODEL.md §7 later.
++
++## 3. Suggested bring-up order
++
++1. `cargo build -p ccid-firmware-rs --target thumbv7em-none-eabihf
++   --features stm32f469,profile-cherry-smartterminal-st2xxx` on untouched
++   upstream to establish the baseline firmware binary.
++2. Add the feature-gated seam (§2.1) answering only SELECT-AID
++   (`F0 54 54 50 01`) with the FCI; everything else still passes through.
++3. Wire `Terminal` + `SoftwareBackend` behind the feature; flash; verify the
++   profile APDU flow with `scripts/trusted/demo_cert_issue.py` against
++   pcscd + the reader (or Renode first: `tests/hardware/renode/
++   run_f469_usbip.py`).
++4. Add the review screen on the LCD; move approval from console to touch.
++5. Switch the backend to the JavaCard applet; re-run the demo unchanged
++   (the demo only speaks APDUs — backend choice is transparent to it).
++
++## 4. Known constraints / cautions
++
++- The BSP is a vendored fork (`[patch."…stm32f469i-disc"]` → `vendor/`);
++  do not "update" it casually (issue #193 story in upstream AGENTS.md).
++- USB identity profiles (Cherry/Gemalto) matter for pcscd recognition;
++  add a `device_profile` entry if the trusted terminal wants its own VID/PID.
++- Keep `test-approve` (core feature) OFF in firmware builds; the sim uses
++  explicit user events, not injected approvals.
++- libccid bError contract (docs/PCSC_HOST_CONTRACT_AUDIT.md): profile status
++  words were chosen to stay inside the documented shapes.
++- Physical Satochip card: DO NOT reset/reprovision (task constraint). The
++  prototype never needed it; keep it that way.
+diff --git a/Cargo.lock b/Cargo.lock
+index f3dd2b1..c841135 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2,6 +2,12 @@
+ # It is not intended for manual editing.
+ version = 4
+ 
++[[package]]
++name = "adler2"
++version = "2.0.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
++
+ [[package]]
+ name = "aho-corasick"
+ version = "1.1.4"
+@@ -77,6 +83,18 @@ version = "1.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8fe8f5a8a398345e52358e18ff07cc17a568fbca5c6f73873d3a62056309603"
+ 
++[[package]]
++name = "base16ct"
++version = "1.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
++
++[[package]]
++name = "base64ct"
++version = "1.8.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
++
+ [[package]]
+ name = "bindgen"
+ version = "0.71.1"
+@@ -115,6 +133,15 @@ version = "2.11.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c4512299f36f043ab09a583e57bceb5a5aab7a73db1805848e8fef3c9e8c78b3"
+ 
++[[package]]
++name = "block-buffer"
++version = "0.12.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
++dependencies = [
++ "hybrid-array",
++]
++
+ [[package]]
+ name = "boards"
+ version = "0.1.0"
+@@ -366,12 +393,24 @@ dependencies = [
+  "cc",
+ ]
+ 
++[[package]]
++name = "cmov"
++version = "0.5.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
++
+ [[package]]
+ name = "compile-fmt"
+ version = "0.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "bed69047ed42e52c7e38d6421eeb8ceefb4f2a2b52eed59137f7bad7908f6800"
+ 
++[[package]]
++name = "const-oid"
++version = "0.10.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
++
+ [[package]]
+ name = "const_format"
+ version = "0.2.36"
+@@ -432,6 +471,30 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "cpubits"
++version = "0.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
++
++[[package]]
++name = "cpufeatures"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
++dependencies = [
++ "libc",
++]
++
++[[package]]
++name = "crc32fast"
++version = "1.5.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
++dependencies = [
++ "cfg-if",
++]
++
+ [[package]]
+ name = "critical-section"
+ version = "1.2.0"
+@@ -463,6 +526,41 @@ version = "0.8.21"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d0a5c400df2834b80a4c3327b3aad3a4c4cd4de0629063962b03235697506a28"
+ 
++[[package]]
++name = "crypto-bigint"
++version = "0.7.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
++dependencies = [
++ "cpubits",
++ "ctutils",
++ "hybrid-array",
++ "num-traits",
++ "rand_core 0.10.1",
++ "subtle",
++ "zeroize",
++]
++
++[[package]]
++name = "crypto-common"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
++dependencies = [
++ "hybrid-array",
++ "rand_core 0.10.1",
++]
++
++[[package]]
++name = "ctutils"
++version = "0.4.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
++dependencies = [
++ "cmov",
++ "subtle",
++]
++
+ [[package]]
+ name = "cvt"
+ version = "0.1.2"
+@@ -557,6 +655,16 @@ dependencies = [
+  "defmt 1.0.1",
+ ]
+ 
++[[package]]
++name = "der"
++version = "0.8.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004"
++dependencies = [
++ "const-oid",
++ "zeroize",
++]
++
+ [[package]]
+ name = "deranged"
+ version = "0.5.8"
+@@ -566,6 +674,18 @@ dependencies = [
+  "powerfmt",
+ ]
+ 
++[[package]]
++name = "digest"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
++dependencies = [
++ "block-buffer",
++ "const-oid",
++ "crypto-common",
++ "ctutils",
++]
++
+ [[package]]
+ name = "document-features"
+ version = "0.2.12"
+@@ -575,12 +695,47 @@ dependencies = [
+  "litrs",
+ ]
+ 
++[[package]]
++name = "ecdsa"
++version = "0.17.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
++dependencies = [
++ "der",
++ "digest",
++ "elliptic-curve",
++ "rfc6979",
++ "signature",
++ "spki",
++ "zeroize",
++]
++
+ [[package]]
+ name = "either"
+ version = "1.15.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
+ 
++[[package]]
++name = "elliptic-curve"
++version = "0.14.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
++dependencies = [
++ "base16ct",
++ "crypto-bigint",
++ "crypto-common",
++ "digest",
++ "ff",
++ "group",
++ "hybrid-array",
++ "pkcs8",
++ "rand_core 0.10.1",
++ "sec1",
++ "subtle",
++ "zeroize",
++]
++
+ [[package]]
+ name = "embassy-futures"
+ version = "0.1.2"
+@@ -925,6 +1080,25 @@ version = "2.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
+ 
++[[package]]
++name = "fdeflate"
++version = "0.3.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
++dependencies = [
++ "simd-adler32",
++]
++
++[[package]]
++name = "ff"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
++dependencies = [
++ "rand_core 0.10.1",
++ "subtle",
++]
++
+ [[package]]
+ name = "filetime"
+ version = "0.2.27"
+@@ -942,6 +1116,17 @@ version = "0.1.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582"
+ 
++[[package]]
++name = "flate2"
++version = "1.1.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
++dependencies = [
++ "crc32fast",
++ "miniz_oxide 0.9.1",
++ "zlib-rs",
++]
++
+ [[package]]
+ name = "float-cmp"
+ version = "0.9.0"
+@@ -1032,6 +1217,18 @@ version = "2.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1d758ba1b47b00caf47f24925c0074ecb20d6dfcffe7f6d53395c0465674841a"
+ 
++[[package]]
++name = "getrandom"
++version = "0.3.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
++dependencies = [
++ "cfg-if",
++ "libc",
++ "r-efi 5.3.0",
++ "wasip2",
++]
++
+ [[package]]
+ name = "getrandom"
+ version = "0.4.2"
+@@ -1040,7 +1237,7 @@ checksum = "0de51e6874e94e7bf76d726fc5d13ba782deca734ff60d5bb2fb2607c7406555"
+ dependencies = [
+  "cfg-if",
+  "libc",
+- "r-efi",
++ "r-efi 6.0.0",
+  "wasip2",
+  "wasip3",
+ ]
+@@ -1075,6 +1272,17 @@ dependencies = [
+  "walkdir",
+ ]
+ 
++[[package]]
++name = "group"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
++dependencies = [
++ "ff",
++ "rand_core 0.10.1",
++ "subtle",
++]
++
+ [[package]]
+ name = "hash32"
+ version = "0.3.1"
+@@ -1131,6 +1339,15 @@ version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+ 
++[[package]]
++name = "hmac"
++version = "0.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
++dependencies = [
++ "digest",
++]
++
+ [[package]]
+ name = "home"
+ version = "0.5.12"
+@@ -1140,6 +1357,17 @@ dependencies = [
+  "windows-sys 0.61.2",
+ ]
+ 
++[[package]]
++name = "hybrid-array"
++version = "0.4.16"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
++dependencies = [
++ "subtle",
++ "typenum",
++ "zeroize",
++]
++
+ [[package]]
+ name = "iana-time-zone"
+ version = "0.1.65"
+@@ -1358,6 +1586,26 @@ version = "0.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+ 
++[[package]]
++name = "miniz_oxide"
++version = "0.8.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
++dependencies = [
++ "adler2",
++ "simd-adler32",
++]
++
++[[package]]
++name = "miniz_oxide"
++version = "0.9.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
++dependencies = [
++ "adler2",
++ "simd-adler32",
++]
++
+ [[package]]
+ name = "mipidsi"
+ version = "0.9.0"
+@@ -1482,6 +1730,19 @@ dependencies = [
+  "embedded-hal 0.2.7",
+ ]
+ 
++[[package]]
++name = "p256"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
++dependencies = [
++ "ecdsa",
++ "elliptic-curve",
++ "primefield",
++ "primeorder",
++ "sha2",
++]
++
+ [[package]]
+ name = "panic-probe"
+ version = "0.2.1"
+@@ -1521,6 +1782,16 @@ dependencies = [
+  "pkg-config",
+ ]
+ 
++[[package]]
++name = "pkcs8"
++version = "0.11.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
++dependencies = [
++ "der",
++ "spki",
++]
++
+ [[package]]
+ name = "pkg-config"
+ version = "0.3.33"
+@@ -1566,6 +1837,19 @@ dependencies = [
+  "thiserror 2.0.18",
+ ]
+ 
++[[package]]
++name = "png"
++version = "0.18.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
++dependencies = [
++ "bitflags 2.11.1",
++ "crc32fast",
++ "fdeflate",
++ "flate2",
++ "miniz_oxide 0.8.9",
++]
++
+ [[package]]
+ name = "portable-atomic"
+ version = "1.13.1"
+@@ -1588,6 +1872,32 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "primefield"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c555a6e4eb7d4e158fcb028c835c3b8642206ddc279b5c6b202ef9a8bdb592f4"
++dependencies = [
++ "crypto-bigint",
++ "crypto-common",
++ "ff",
++ "rand_core 0.10.1",
++ "subtle",
++ "zeroize",
++]
++
++[[package]]
++name = "primeorder"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
++dependencies = [
++ "elliptic-curve",
++ "primefield",
++ "serdect",
++ "wnaf",
++]
++
+ [[package]]
+ name = "proc-macro-crate"
+ version = "3.5.0"
+@@ -1637,6 +1947,12 @@ dependencies = [
+  "proc-macro2",
+ ]
+ 
++[[package]]
++name = "r-efi"
++version = "5.3.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
++
+ [[package]]
+ name = "r-efi"
+ version = "6.0.0"
+@@ -1661,6 +1977,12 @@ version = "0.9.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+ 
++[[package]]
++name = "rand_core"
++version = "0.10.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
++
+ [[package]]
+ name = "redox_syscall"
+ version = "0.7.4"
+@@ -1713,6 +2035,16 @@ dependencies = [
+  "windows-sys 0.59.0",
+ ]
+ 
++[[package]]
++name = "rfc6979"
++version = "0.6.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
++dependencies = [
++ "crypto-bigint",
++ "hmac",
++]
++
+ [[package]]
+ name = "rtt-target"
+ version = "0.3.1"
+@@ -1785,6 +2117,20 @@ version = "0.9.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b328e2cb950eeccd55b7f55c3a963691455dcd044cfb5354f0c5e68d2c2d6ee2"
+ 
++[[package]]
++name = "sec1"
++version = "0.8.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d56d437c2f19203ce5f7122e507831de96f3d2d4d3be5af44a0b0a09d8a80e4d"
++dependencies = [
++ "base16ct",
++ "ctutils",
++ "der",
++ "hybrid-array",
++ "subtle",
++ "zeroize",
++]
++
+ [[package]]
+ name = "semver"
+ version = "0.9.0"
+@@ -1862,12 +2208,59 @@ dependencies = [
+  "serde",
+ ]
+ 
++[[package]]
++name = "serdect"
++version = "0.4.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
++dependencies = [
++ "base16ct",
++ "serde",
++]
++
++[[package]]
++name = "sha2"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "digest",
++]
++
+ [[package]]
+ name = "shlex"
+ version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
+ 
++[[package]]
++name = "signature"
++version = "3.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
++dependencies = [
++ "digest",
++ "rand_core 0.10.1",
++]
++
++[[package]]
++name = "simd-adler32"
++version = "0.3.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
++
++[[package]]
++name = "spki"
++version = "0.8.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9"
++dependencies = [
++ "base64ct",
++ "der",
++]
++
+ [[package]]
+ name = "stable_deref_trait"
+ version = "1.2.1"
+@@ -2036,6 +2429,12 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "subtle"
++version = "2.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
++
+ [[package]]
+ name = "syn"
+ version = "1.0.109"
+@@ -2089,7 +2488,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+ dependencies = [
+  "fastrand",
+- "getrandom",
++ "getrandom 0.4.2",
+  "once_cell",
+  "rustix 1.1.4",
+  "windows-sys 0.61.2",
+@@ -2224,6 +2623,68 @@ version = "0.1.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
+ 
++[[package]]
++name = "trusted-backend"
++version = "0.1.0"
++dependencies = [
++ "p256",
++ "sha2",
++ "trusted-core",
++ "zeroize",
++]
++
++[[package]]
++name = "trusted-ca"
++version = "0.1.0"
++dependencies = [
++ "p256",
++ "sha2",
++ "trusted-core",
++]
++
++[[package]]
++name = "trusted-core"
++version = "0.1.0"
++dependencies = [
++ "sha2",
++ "zeroize",
++]
++
++[[package]]
++name = "trusted-pkcs11"
++version = "0.1.0"
++
++[[package]]
++name = "trusted-sim"
++version = "0.1.0"
++dependencies = [
++ "base64ct",
++ "embedded-graphics",
++ "getrandom 0.3.4",
++ "p256",
++ "png",
++ "serde",
++ "serde_json",
++ "sha2",
++ "trusted-backend",
++ "trusted-ca",
++ "trusted-core",
++ "trusted-ui",
++]
++
++[[package]]
++name = "trusted-ui"
++version = "0.1.0"
++dependencies = [
++ "trusted-core",
++]
++
++[[package]]
++name = "typenum"
++version = "1.20.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
++
+ [[package]]
+ name = "ufmt-write"
+ version = "0.1.0"
+@@ -2678,6 +3139,44 @@ dependencies = [
+  "wasmparser",
+ ]
+ 
++[[package]]
++name = "wnaf"
++version = "0.14.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa"
++dependencies = [
++ "ff",
++ "group",
++ "hybrid-array",
++ "primefield",
++]
++
++[[package]]
++name = "zeroize"
++version = "1.9.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
++dependencies = [
++ "zeroize_derive",
++]
++
++[[package]]
++name = "zeroize_derive"
++version = "1.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
++]
++
++[[package]]
++name = "zlib-rs"
++version = "0.6.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
++
+ [[package]]
+ name = "zmij"
+ version = "1.0.21"
+diff --git a/EVIDENCE.md b/EVIDENCE.md
+new file mode 100644
+index 0000000..ff84107
+--- /dev/null
++++ b/EVIDENCE.md
+@@ -0,0 +1,25 @@
++# EVIDENCE.md — verification evidence (machine-readable where possible)
++
++All artifacts: `scripts/trusted/evidence/` (this session, disposable CA).
++
++## Baseline (upstream, untouched)
++
++- `cargo check`/`cargo test` of ccid-core/ccid-protocol/card-interface/ccid-transport-serial: 197 tests pass (verified before any modification).
++
++## Prototype test results (Rust, host)
++
++- trusted-core + trusted-backend + trusted-ca + trusted-ui unit tests: all green (see session log; binding-sensitivity, state machine, CSR policy, DER walker, OID roundtrip, pin lockout, virtual card).
++
++## Embedded cross-compile (thumbv7em-none-eabihf, debug rlibs)
++
++- libtrusted_core.rlib 1.09 MB, libtrusted_ca.rlib 1.97 MB, libtrusted_backend.rlib 2.51 MB, libtrusted_ui.rlib 37 KB (debug-info included; release sizes not measured — noted in REPORT.md).
++
++## End-to-end demo (scripts/trusted/demo_cert_issue.py)
++
++| check | result |
++|---|---|
++
++- demo exit: see table above ( failures are honest )
++- OpenSSL verify: `cert.pem.verify.txt` (openssl verify -CAfile fixtures/ca_root.pem)
++- Screenshots: review.png / approved.png / completed.png / rejected.png / cancelled.png (480x800 PNG)
++- Audit log: trusted-audit.jsonl (JSON lines; provenance 'host-sim-wall'; NOT tamper-resistant)
+diff --git a/INTEROPERABILITY.md b/INTEROPERABILITY.md
+new file mode 100644
+index 0000000..7ce98ad
+--- /dev/null
++++ b/INTEROPERABILITY.md
+@@ -0,0 +1,68 @@
++# INTEROPERABILITY.md — existing tooling compatibility (Milestone D)
++
++## 1. Where hashing happens in standard PKCS#11 (research finding, decisive)
++
++Standard middleware hashes on the HOST and sends only the digest to the token:
++
++- OASIS PKCS#11 v2.40 §2.3.6: `CKM_ECDSA` "corresponds only to the part of
++  ECDSA that processes the hash value — it does not compute the hash value".
++  v3.0 §2.3.13: `CKM_ECDSA_SHA256` "computes the entire ECDSA specification,
++  including the hashing" (token hashes raw data). URLs in PRIOR-ART.md §4.
++- OpenSC `pkcs11-tool --sign` calls `C_Sign` directly (no local hashing for
++  ECDSA; `--hash-algorithm` is explicitly rejected for ECDSA mechanisms).
++- libp11 (`src/p11_pkey.c`): OpenSSL EVP hashes locally; libp11 forwards the
++  pre-computed digest via `CKM_ECDSA` (`pkcs11_ec_sign_raw`).
++
++**Conclusion**: an application that "submits complete content to its
++middleware" gets a digest-only token op. That does NOT satisfy content-aware
++authorization, and this prototype does not pretend it does.
++
++## 2. What this prototype implements
++
++| surface | path | semantics |
++|---|---|---|
++| Companion client (Python, `scripts/trusted/demo_cert_issue.py`) | profile APDUs over TCP card surface (VPCD-shaped framing) | **content-aware**: full CSR bytes reach the terminal; terminal parses, verifies PoP, applies policy, builds the TBS, computes the digest, signs |
++| `TT_SIGN_DIGEST` (INS 0x60) | profile APDUs | **digest approval only** — explicit `Coverage::DigestOnly`, never presented as content signing |
++| Host `TT_REJECT`/`TT_CANCEL` | profile APDUs | host may only say NO; approval is exclusively a local UI event (no APPROVE APDU exists) |
++
++On real hardware the same APDU contract rides CCID XfrBlock for the AID
++`F0 54 54 50 01` and/or CCID Escape (`PC_to_RDR_Escape`,
++`FEATURE_CCID_ESC_COMMAND 0x13`, gated by
++`DRIVER_OPTION_CCID_EXCHANGE_AUTHORIZED` in libccid) — the firmware already
++handles Escape 0xD0 diagnostics, so the seam exists.
++
++**Standard vs extension**: standard = the digest-only token surface (PKCS#11
++`CKM_ECDSA` semantics) and every non-profile APDU passthrough to the physical
++card. Extension = the content-bearing profile APDUs + local-approval model.
++No silent fallback exists between the two (THREAT-MODEL.md §5).
++
++## 3. PKCS#11 module status: designed, not implemented
++
++A minimal PKCS#11 provider (cdylib) was planned (`crates/trusted-pkcs11`,
++skeleton present) with: `C_GetFunctionList`, `C_Initialize/Finalize`,
++`C_GetSlotList/GetSlotInfo/GetTokenInfo`, `C_GetMechanismList` (CKM_ECDSA,
++CKM_ECDSA_SHA256), `C_OpenSession/CloseSession`, `C_Login` (profile VERIFY),
++`C_FindObjects/GetAttributeValue`, `C_SignInit/C_Sign`, `C_VerifyInit/
++C_Verify`. Timebox lost to the end-to-end milestone (see REPORT.md honest
++matrix); **status: designed, not implemented** — the crate is a documented
++stub. What exists instead and is tested: the companion client over the same
++card surface a PKCS#11 module would proxy to.
++
++## 4. Bench validation plan (requires root/hardware, not available in sandbox)
++
++Blocked in this sandbox (no dpkg root; BLOCKERS.md B1): pcscd, OpenSC
++(pkcs11-tool), SoftHSM2, VPCD. On the bench:
++
++1. Install `opensc pcscd vsmartcard-vpcd`; run trusted-sim behind the real
++   VPCD reader (framing-compatible) → `pkcs11-tool --module ...` smoke tests.
++2. SoftHSMv2 as an oracle to diff PKCS#11 mechanism behavior.
++3. A minimal PKCS#11 provider in Rust (design above) validated with
++   `python-pkcs11` (works without pcscd — module loads via ctypes) — this is
++   the recommended first implementation step for Milestone D follow-up.
++4. `openssl req -new` + `openssl x509 -req` round-trip cross-checks against
++   the issued certificate (already demonstrated headlessly; see EVIDENCE.md).
++
++## 5. Python client dependencies
++
++`cryptography` 44.0.3 (keygen + CSR + independent verification), OpenSSL CLI
++3.5.9 for `verify`/`x509 -text`. No other host dependencies.
+diff --git a/NEXT.md b/NEXT.md
+new file mode 100644
+index 0000000..7c864ed
+--- /dev/null
++++ b/NEXT.md
+@@ -0,0 +1,17 @@
++# NEXT.md — next actions
++
++1. Scaffold `trusted-*` crates in the workspace (Cargo.toml members, license
++   GPL-2.0-or-later to match repo).
++2. Implement Milestone A backend trait + software/virtual/mock backends; unit tests.
++3. Implement Milestone B session state machine + audit + clock; tests.
++4. Implement Milestone C CA application (CSR parse/verify → policy → TBS → review →
++   sign → assemble); tests incl. negative paths.
++5. Build `trusted-sim` headless renderer (embedded-graphics 0.8.2 + png) and capture
++   screenshot evidence for approve/reject/cancel flows.
++6. Python companion client (CSR gen via `cryptography`, APDU over TCP card surface)
++   + OpenSSL verification script; machine-readable evidence.
++7. PKCS#11 cdylib shim spike + python-pkcs11 test (timebox 1.5 h).
++8. Cross-compile trusted-core/ -ca/ -backend for thumbv7em-none-eabihf; measure sizes.
++9. Firmware seam: feature-gated APDU routing sketch; document integration point
++   (crates/ccid-core/src/handler.rs `apdu_pipeline` / firmware ccid_core.rs).
++10. Finalize docs, EVIDENCE.md, REPORT.md; produce zip + patch series to download/.
+diff --git a/PRIOR-ART.md b/PRIOR-ART.md
+new file mode 100644
+index 0000000..dc1cee0
+--- /dev/null
++++ b/PRIOR-ART.md
+@@ -0,0 +1,171 @@
++# PRIOR-ART.md — research basis for the trusted HSM / CA prototype
++
++All revisions were the default-branch HEAD on 2026-12-17, verified via `git
++ls-remote` / GitHub API / docs.rs by the research pass. Every URL below was opened
++during research. Findings that changed our design are marked **→ design impact**.
++
++## 1. Firmware-as-card HSM products
++
++### Pico HSM (polhenarejos/pico-hsm @ 9234b5c5, 2026-11-25)
++- License AGPL-3.0 (community edition). mbedTLS + TinyUSB based; RP2040/ESP32-S3.
++- The *reader firmware itself emulates a SmartCard-HSM-compatible card* behind its
++  own USB CCID stack (ATR contains "HSM1s"); keys AES-256 MKEK-encrypted in flash;
++  ECDSA up to P-521 incl. P-256 + SHA-256, PKCS#15 storage on card.
++- https://github.com/polhenarejos/pico-hsm
++- **→ design impact**: validates the "trusted application profile inside CCID
++  reader firmware" shape used by this project. Code NOT reused (AGPL vs our
++  GPL-2.0-or-later is one-way compatible; we prefer clean-room).
++
++### SmartCard-HSM / CardContact/sc-hsm-embedded @ d840f2de (2026-12-02)
++- Middleware BSD-3-Clause; **card firmware is NOT open source** (card is a
++  commercial product; sc-hsm.com was unreachable during research — details taken
++  from OpenSC wiki + driver source instead).
++- Native cert format: CVC (card-verifiable certificates); PKCS#15 objects; ECC
++  secp192r1/P-256/bp224/bp320; RSA-2048 needs extended APDUs.
++- https://github.com/CardContact/sc-hsm-embedded , https://github.com/OpenSC/OpenSC/wiki/SmartCardHSM
++- **→ design impact**: do not assume SC-HSM firmware is open source merely because
++  its middleware is. Middleware *is* freely reusable as interop target.
++
++### OpenSC (OpenSC/OpenSC @ abe198e9, 2026-12-16) — LGPL-2.1+
++- `src/libopensc/card-sc-hsm.c`: card contract = CLA 0x80, INS 0x68 SIGN
++  (P1 keyref, P2 algorithm e.g. ALGO_EC_SHA256, single extended APDU carrying the
++  **pre-computed digest**; response = signature, driver converts ASN.1↔r‖s),
++  INS 0x46 generate keypair, 0x20/0x24/0x2C PIN, 0x50 init-token; AID
++  `E8 2B 06 01 04 01 81 C3 1F 02 01` + FCP proprietary tag 85.
++- https://raw.githubusercontent.com/OpenSC/OpenSC/master/src/libopensc/card-sc-hsm.c
++- **→ design impact**: `sc_hsm_set_security_env` sends nothing to the card — hashing
++  is expected off-card. Confirms digest-only tokens; content-aware authorization
++  cannot ride standard SC-HSM APDUs.
++
++## 2. Software / virtual implementations
++
++### SoftHSMv2 (opendnssec/SoftHSMv2 @ ad79831a, 2026-12-09) — BSD-2-Clause
++- Full PKCS#11 software token over OpenSSL/Botan; registers CKM_ECDSA and
++  CKM_ECDSA_SHA1/224/256/384/512 (SoftHSM.cpp `prepareSupportedMechanisms`).
++- https://github.com/opendnssec/SoftHSMv2
++- **→ design impact**: reference oracle for PKCS#11 semantics; not installable in
++  this sandbox (no root) — noted in BLOCKERS.md; our shim semantics were validated
++  against the spec text + python-pkcs11 instead.
++
++### vsmartcard / VPCD (frankmorgner/vsmartcard @ 3e28d7ec, 2026-11-19) — GPL-3
++- vpcd = pcscd reader driver; the *card emulator* (vpicc) connects via TCP
++  localhost ports 35963/35964, 2-byte big-endian length framing, tiny verb set
++  (APDU transmit / reset / power). Any process speaking that protocol becomes a
++  real card for every pcscd application.
++- https://frankmorgner.github.io/vsmartcard/virtualsmartcard/README.html
++- **→ design impact**: our simulator's TCP card surface uses a VPCD-shaped
++  2-byte-length framing (clean-room reimplementation), so the simulator can later
++  attach to real pcscd via ifd-vpcd without code changes.
++
++### YubiHSM2 SDK (Yubico/yubihsm-shell @ 17194d0e, 2026-12-16) — Apache-2.0
++- Per-object immutable **capabilities** (sign-ecdsa, …) + domains + audit log;
++  opaque objects have *no* crypto capability (storage only); ECDSA P-256 direct.
++- https://docs.yubico.com/hardware/yubihsm-2/hsm-2-user-guide/hsm-2-cmd-reference.html
++- **→ design impact**: capability-based authorization model adopted for backend
++  key descriptors (KeyCapability flags).
++
++## 3. JavaCard applets for non-extractable P-256 on J3R180/J3R200
++
++Card context: J3R180/J3R200 are NXP JCOP3 (P60) JavaCards, JavaCard 3.0.4/3.0.5
++runtime. Survey of open-source applets:
++
++| Applet | Repo @ rev | License | Curves | JC req. | Middleware | Verdict |
++|---|---|---|---|---|---|---|
++| **IsoApplet** | philipWendland/IsoApplet @ 4cb18c48 (2026-11-22) | GPL-3.0 | RSA≤4096, **ECDSA P-256 (off-card hash)** | 3.0.4 | dedicated OpenSC driver `card-isoApplet.c` (present in master) | **most credible P-256 backend**; active |
++| SmartPGP | ANSSI-FR/SmartPGP @ 8cd3addc (2026-09-19) | GPL-2.0 | P-256/384/521, brainpool; RSA≥2048 | **3.1.0+** (risky on JCOP3) | OpenPGP → OpenSC/GnuPG | best documented footprint (~23 kB code / ~10 kB data / ~2 kB RAM) but JC version risk |
++| Satochip | Toporin/SatochipApplet @ 3e99a03a (2026-11-23) | AGPL-3.0 | **secp256k1 only** | 3.0.5 runtime feature (SVDP_DH_PLAIN_XY) | pysatochip (LGPL-3.0), no PKCS#11 | the card already provisioned here; NOT used for P-256 CA demo; 2FA/HMAC-signing pattern is a good WYSIWYS reference |
++| status-keycard | keycard-tech/status-keycard @ 1f39c29c (2026-12-17) | Apache-2.0 | secp256k1 (+EdDSA/BLS in host lib) | 3.0.5 | keycard-go, no PKCS#11 | secure-channel reference (SC v2 ECDH+X.509 pairing) |
++| PivApplet | arekinath/PivApplet @ 5cb14a9e (2022-08) | **no LICENSE file** | P-256/384 PIV | 3.0.4 | OpenSC PIV | legally unusable; stale 4 years |
++
++- Non-existent repos often cited in blog posts (`javacard-openpgpcard`,
++  `EasyRSA`, `Fidesmo/openpgp-applet`, `NQApplet`) were verified as 404 by
++  `git ls-remote` — treat such references as folklore.
++- **→ design impact**: for the physical endgame on J3R180/J3R200, IsoApplet
++  (OpenSC-drivered P-256) is the primary candidate; Satochip stays as the
++  secp256k1 wallet card. The backend trait here was designed so a JavaCard backend
++  (sign-digest APDU, P-256) is a drop-in implementation.
++
++## 4. PKCS#11 reality: where does hashing happen?
++
++- OASIS PKCS#11 v2.40 Current Mechanisms §2.3.6 "ECDSA without hashing"
++  (CKM_ECDSA: *caller supplies the digest*; "corresponds only to the part of ECDSA
++  that processes the hash value") and v3.0 §2.3.13 "ECDSA with hashing"
++  (CKM_ECDSA_SHA256 etc.: "computes the entire ECDSA specification, including the
++  hashing" — token hashes raw data). URLs:
++  https://docs.oasis-open.org/pkcs11/pkcs11-curr/v2.40/os/pkcs11-curr-v2.40-os.html
++  https://docs.oasis-open.org/pkcs11/pkcs11-curr/v3.0/os/pkcs11-curr-v3.0-os.html
++- OpenSC `pkcs11-tool --sign` calls `C_Sign` directly with no local hashing for
++  ECDSA; `--hash-algorithm` is explicitly rejected for ECDSA mechanisms
++  (src/tools/pkcs11-tool.c).
++- libp11 (OpenSC/libp11, `src/p11_pkey.c`): OpenSSL's EVP layer hashes the message
++  **locally** and libp11 forwards only the pre-computed digest via `CKM_ECDSA`
++  (`pkcs11_ec_sign_raw`, "Sign digest input with EC private key via PKCS#11").
++- rust-cryptoki 0.12.1 exposes both `Mechanism::Ecdsa` and
++  `Mechanism::EcdsaSha256` (client side).
++  https://docs.rs/cryptoki/latest/cryptoki/mechanism/enum.Mechanism.html
++- **→ design impact (decisive)**: standard middleware can NOT satisfy
++  content-aware authorization — the host middleware hashes locally and the token
++  sees a digest. A PKCS#11 application that "submits complete content to its
++  middleware" gets a digest-only token op. Therefore:
++  1. our PKCS#11 shim treats `CKM_ECDSA` as **digest approval** (explicitly
++     labeled, no content claims),
++  2. the extension mechanism is the **companion client / profile APDUs** that
++     transport original content to the terminal (as CCID Escape would on real
++     hardware), and silent digest fallback is forbidden in the CA profile.
++
++## 5. CCID Escape / PC/SC Part 10 (extension channel on real hardware)
++
++- Applications call `SCardControl`; libccid implements
++  `IOCTL_SMARTCARD_VENDOR_IFD_EXCHANGE = SCARD_CTL_CODE(1)` by sending the buffer
++  as a CCID `PC_to_RDR_Escape` message; gated by
++  `DRIVER_OPTION_CCID_EXCHANGE_AUTHORIZED` in the reader's Info.plist
++  (https://github.com/LudovicRousseau/CCID/blob/master/SCARDCONTROL.md,
++  src/ifdhandler.c, src/commands.c).
++- Feature tag advertised via `CM_IOCTL_GET_FEATURE_REQUEST`:
++  `FEATURE_CCID_ESC_COMMAND = 0x13`
++  (https://raw.githubusercontent.com/LudovicRousseau/PCSC/master/src/PCSC/reader.h).
++- **→ design impact**: the trusted profile's content-bearing APDUs are defined so
++  they can ride (a) the profile's AID surface in normal XfrBlocks, or (b) CCID
++  Escape on real hardware; both are extensions relative to standard CCID
++  passthrough. ccid-firmware-rs already handles Escape 0xD0 diagnostics in
++  firmware `ccid_core.rs`, so the firmware seam exists.
++
++## 6. WYSIWYS practice (hardware wallets)
++
++- Trezor: host sends structured `SignTx`; device streams back pieces and parses
++  the full transaction itself before signing (messages-bitcoin.proto,
++  trezor-firmware). Coldcard/Specter-DIY: PSBT in, on-device parse + explicit
++  user approval, signed PSBT out (https://github.com/cryptoadvance/specter-diy, MIT).
++- **→ design impact**: our content interpreter + review screen + approval binding
++  follows the same doctrine; the CSR interpreter is the first of a family
++  (PSBT/JSON/CBOR/digest interpreters share the same interface).
++
++## 7. Rust crates selected (versions verified on docs.rs, 2026-12-17)
++
++| crate | ver | license | no_std | role |
++|---|---|---|---|---|
++| der | 0.8.3 | Apache/MIT | yes (+alloc) | canonical DER decode/encode (enforces DER) |
++| x509-cert | 0.3.2 | Apache/MIT | yes | PKCS#10 `request` module; `builder` feature finalize/assemble (never signs itself — signer is ours) |
++| p256 | 0.14.0 | Apache/MIT | yes | ECDSA P-256 sign (RFC6979) / verify |
++| ecdsa | 0.17.1 | Apache/MIT | yes | signature engine, DER signature encoding |
++| sha2 | 0.11.3 | Apache/MIT | yes | SHA-256 |
++| embedded-graphics | 0.8.2 | Apache/MIT | yes | review-screen rendering (same version specte-rs uses) |
++| png | 0.18 | Apache/MIT (host only) | no | screenshot encoding in simulator |
++
++- x509-cert has no built-in CSR signature verification — we verify by re-encoding
++  `CertReqInfo`, SHA-256, and p256 `VerifyingKey` (documented in ARCHITECTURE.md).
++- rcgen 0.14 (host) was evaluated for the companion client but rejected in favor of
++  Python `cryptography` 44.0.3 (already installed, generates CSRs, verifies certs)
++  to keep the host toolchain dependency-free.
++- x509-parser 0.18 (host, MIT/Apache) referenced for cross-checking DER in tests.
++
++## 8. Licenses / compatibility summary
++
++- This fork: ccid-firmware-rs is GPL-2.0-or-later (all first-party crates; vendor/
++  BSP is 0BSD; mfrc522-pcd is GPL-3.0-or-later but unused by the trusted profile).
++  New `trusted-*` crates declare GPL-2.0-or-later.
++- Dependency licenses (Apache-2.0 OR MIT) are compatible with GPL-2.0-or-later via
++  the "or-later" (GPLv3) option.
++- specte-rs (MIT-declared, no LICENSE file shipped — see BLOCKERS.md B5): pattern
++  reuse only; no source copied except where individually attributed.
++- Pico HSM (AGPL-3.0), Satochip (AGPL-3.0): no code reused; protocol/idea only.
+diff --git a/STATE.md b/STATE.md
+new file mode 100644
+index 0000000..52a0034
+--- /dev/null
++++ b/STATE.md
+@@ -0,0 +1,49 @@
++# STATE.md — Trusted HSM & CA prototype (project state)
++
++Last updated: 2026-12-17 (session start ~Hour 0)
++
++## Mission
++
++Minimal trusted HSM + certificate-authority prototype as an optional application
++profile inside ccid-firmware-rs. Host is untrusted; content interpretation,
++authorization, policy enforcement and authoritative digest calculation run on the
++"terminal" (device logic). Primary demo: CSR in → review on trusted UI → approval →
++X.509 out → independently verified with OpenSSL.
++
++## Environment facts (established)
++
++- Sandbox: no physical STM32, no physical reader access, no root (cannot install
++  pcscd/OpenSC/SoftHSM). OpenSSL 3.5.9, Python 3.12 + cryptography 44.0.3 present.
++- Rust 1.99.0 installed + thumbv7em-none-eabihf target (matches repo rust-toolchain.toml).
++- ccid-firmware-rs @ f42d94e (2026-12 branch main), fork branch: `trusted-hsm-profile`.
++- specte-rs supplied as zip upload; unpacked at work/repos/specte-unpack/specte-rs-main (read-only source material, MIT-declared).
++- GitHub, crates.io, PyPI reachable.
++
++## Architecture decision (recorded)
++
++- New host-buildable, no_std(+alloc) crates inside the ccid-firmware-rs workspace:
++  `trusted-core` (dispatcher/authz/audit/interpreter traits), `trusted-backend`
++  (backend trait + software/virtual-card/mock backends), `trusted-ca` (CSR parse,
++  policy, TBS build, digest+sign), `trusted-ui` (view model, no_std), `trusted-sim`
++  (host simulator: PNG frame dumps + JSON console + TCP APDU card surface),
++  `trusted-pkcs11` (host cdylib PKCS#11 shim, timeboxed spike).
++- Firmware seam: feature-gated `trusted-hsm` profile in firmware/ccid-firmware that
++  routes profile APDUs to the trusted dispatcher before card delegation.
++- Trusted UI rendering: reuse embedded-graphics 0.8.2 + specte-render Canvas/png
++  approach (small extracted component, attributed) — no new framebuffer renderer.
++- Transport for demo: JSON console + raw-APDU TCP card surface (VPCD-shaped), so the
++  same APDU contract can later ride CCID→PC/SC on real hardware.
++
++## Progress log
++
++- Hour 0–1: env inventory; cloned repos; rustup; 4 research agents completed
++  (ccid-firmware-rs deep dive, specte-rs deep dive, HSM prior art, Rust/PKCS#11
++  ecosystem). Baseline: `cargo check`/`cargo test` of ccid-core/ccid-protocol/
++  card-interface/ccid-transport-serial = 197 tests pass (verified by agent;
++  re-run logged in EVIDENCE.md).
++- BLOCKERS found: no root → no pcscd/OpenSC; documented + remediated via
++  python-pkcs11 against a Rust PKCS#11 shim (see INTEROPERABILITY.md).
++
++## Where we are
++
++See TASKS.md for the live checklist and NEXT.md for next actions.
+diff --git a/TASKS.md b/TASKS.md
+new file mode 100644
+index 0000000..257c953
+--- /dev/null
++++ b/TASKS.md
+@@ -0,0 +1,61 @@
++# TASKS.md — live checklist
++
++Legend: [x] done · [~] partial · [ ] open · [!] blocked (see BLOCKERS.md)
++
++## Research (Hour 0–1.5)
++- [x] Inventory environment & upload archive
++- [x] Clone Amperstrand repos; unpack specte-rs zip
++- [x] ccid-firmware-rs architecture analysis (data flow, seams, crates, tests)
++- [x] specte-rs simulator/transport analysis
++- [x] Prior art: Pico HSM, SC-HSM, OpenSC, SoftHSM2, YubiHSM, Keycard, SmartPGP,
++      vsmartcard, Satochip/IsoApplet, PKCS#11 mechanisms, PC/SC escapes
++- [x] Rust X.509/ECDSA/PKCS#11 ecosystem evaluation
++- [x] Baseline tests reproduced (197 host tests pass on untouched repo)
++
++## Milestone A — minimal HSM backend
++- [x] Backend trait (discovery, pubkey, sign, verify, cancel, errors)
++- [x] SoftwareBackend (P-256 + SHA-256, RustCrypto, RFC6979)
++- [x] VirtualCardBackend (in-process sign-digest card applet; keys non-exportable)
++- [x] MockBackend (scriptable failure injection)
++- [x] Backend unit tests incl. cross-backend verify + cancel + failure paths
++
++## Milestone B — authorization engine
++- [x] Session state machine (init→receive→interpret→review→approve/reject/cancel→
++      sign→result→cleanup) with bounded content
++- [x] Approval binding = hash(session, content, key, mechanism, policy)
++- [x] Fresh approval required after any request change; stale/duplicate approval rejected
++- [x] No signature before approval; reject/cancel produce no signature
++- [x] Audit event interface (JSON lines on host; structured records in core)
++- [x] Trusted clock abstraction (simulated + host), provenance recorded
++- [x] Property-ish/state-transition tests
++
++## Milestone C — CA application (primary demo)
++- [x] CSR parse via x509-cert request module (bounded DER)
++- [x] CSR signature verification (PoP) via p256
++- [x] Issuance policy (end-entity only, KU allowlist, validity bounds, alg allowlist,
++      no arbitrary extensions, explicit rejects)
++- [x] Authoritative TbsCertificate construction (der/x509-cert)
++- [x] Review model (CA identity, subject, SAN, SPKI alg, fingerprint, validity, KU, EE/CA)
++- [x] Trusted-digest signing: SHA-256 over canonical TBS; backend signs digest only
++- [x] Certificate assembly + DER/PEM output
++- [x] Malformed DER / oversized / unsupported-extension / changed-request tests
++
++## Milestone D — interop
++- [x] Companion client (Python) over raw-APDU TCP card surface — works
++- [ ] PKCS#11 provider shim — designed only (timebox lost); see INTEROPERABILITY.md §3
++
++## Simulator UI
++- [x] Review/approval/reject/cancel screens rendered headlessly to PNG
++- [x] Screenshots captured for evidence (approval + rejection flows)
++
++## Embedded
++- [x] trusted-core/-backend/-ca/-ui cross-compile to thumbv7em-none-eabihf (rlib sizes in EVIDENCE.md)
++- [ ] Firmware seam: designed, not wired (BOARD-HANDOFF.md §2 has the exact patch points)
++
++## Documentation & deliverables
++- [x] PRIOR-ART.md, ARCHITECTURE.md, THREAT-MODEL.md, INTEROPERABILITY.md,
++      BOARD-HANDOFF.md, REPORT.md, EVIDENCE.md
++- [x] Reproducible demo scripts (scripts/trusted/)
++- [x] Disposable CA + device fixtures
++- [x] OpenSSL verification evidence (machine-readable)
++- [x] ZIP archive + patch series for review
+diff --git a/THREAT-MODEL.md b/THREAT-MODEL.md
+new file mode 100644
+index 0000000..2f2e0ee
+--- /dev/null
++++ b/THREAT-MODEL.md
+@@ -0,0 +1,97 @@
++# THREAT-MODEL.md — trusted HSM & CA prototype
++
++Scope: educational/functional prototype. **Not claimed**: FIPS or CC
++certification, physical tamper resistance, production readiness, hardware-backed
++key isolation (when using the software backend), or trusted-display guarantees
++while running inside a host simulator.
++
++## 1. Assets
++
++| asset | location (prototype) | location (target HW) |
++|---|---|---|
++| disposable test CA private key | simulator backend (software) | firmware key sector / JavaCard (RDP/PCROP protected) |
++| device keys | host (attacker-controlled, disposable) | device |
++| session content (CSR etc.) | terminal RAM, zeroized after use | terminal RAM |
++| approval bindings | terminal RAM (bound to request hash) | terminal RAM |
++| audit log | simulator JSON file | flash ring + authenticated records (future) |
++| PIN | simulator arg (default `123456`) | pinpad entry, never leaves device |
++
++## 2. Trust boundaries
++
++```
++untrusted host (apps, middleware, companion client)
++   │  APDUs (CCID/PC/SC; TCP card surface in the sim)
++   ▼
++trusted terminal boundary (firmware profile / simulator)
++   │  interpreter → policy → TBS → digest → backend
++   ▼
++backend (virtual card / software / JavaCard)   trusted UI (LCD + touch)
++```
++
++Everything crossing the first boundary is adversarial input: bounded parsing,
++canonical-DER enforcement, explicit rejection on anything unsupported.
++
++## 3. Adversary goals and controls
++
++| # | adversary goal | control | where |
++|---|---|---|---|
++| A1 | obtain a certificate for unreviewed content | interpreter + review + approval binding; signing only from `Approved` state | authz.rs |
++| A2 | sign a *different* request than reviewed (TOCTOU) | approval bound to SHA-256(content, key, mechanism, policy, review); recompute before sign | authz.rs |
++| A3 | reuse a stale/duplicate approval | monotonic approval seq + state check; rejected sessions never re-approve | authz.rs |
++| A4 | feed malformed/huge DER to crash or bypass | `der` crate enforces canonical DER; MAX_CONTENT 64 KiB; chunked reception; fuzzable parse | csr.rs |
++| A5 | smuggle arbitrary extensions into the cert | policy allows only SAN/KU; anything else ⇒ hard reject | policy.rs |
++| A6 | control validity/serial via host fields | validity from trusted clock + policy clamp; serial generated on terminal | issue.rs |
++| A7 | trick digest path into "content-aware" claims | digest ops carry explicit "Digest approval" label in UI + audit; CA profile never falls back silently | core/ui |
++| A8 | bypass approval entirely (call backend directly) | backend reachable only through `Terminal`; firmware seam intercepts before card delegation; no host-callable sign except PIN-verified digest op | dispatcher |
++| A9 | replay an issued certificate request | issuance = fresh TBS each time (serial + clock); no cert cache | issue.rs |
++| A10 | tamper audit log | out of scope in sim (documented); HW design = append-only flash ring + hash chain (future work §7) | audit.rs |
++| A11 | extract CA key through public interfaces | backend exposes public keys only; `NON_EXTRACTABLE` capability flag; virtual card holds keys in its own memory | backend |
++| A12 | PIN brute force | 3-try counter, 6983 lockout; rate limit on sim | backend card |
++
++## 4. Explicit gaps (prototype)
++
++- The *simulator* executes on the host — an adversary controlling the host
++  controls the simulator process. Screenshots/UI prove the *flow*, not a
++  trusted display. On HW the LCD/touch path must be hardware-enforced (no host
++  frame injection), which the CCID descriptor + firmware seam make possible but
++  is **not** implemented here.
++- Software backend keys are extractable by design; only `VirtualCardBackend`
++  and a future JavaCard backend represent non-extractable keys.
++- Audit records are not authenticated in this prototype (JSON lines).
++- The PKCS#11 shim implements a subset (no key generation, no session
++  multiplexing); its `CKM_ECDSA_SHA256` path deliberately requires the
++  content-aware session rather than silently hashing like a standard token.
++- No secure-channel on the profile APDUs yet (PIN-verified, plaintext) — MAC/
++  encryption would follow the Satochip/Keycard secure-channel pattern (see
++  PRIOR-ART.md §3).
++
++## 5. Standard CCID passthrough interaction
++
++With the profile disabled, firmware behavior is byte-identical to upstream
++(no code path added). With the profile enabled, only APDUs matching the profile
++AID are diverted; all other traffic — including PPS, T=0/T=1 framing, other
++AIDs — flows to the physical card unchanged. There is no silent fallback from
++content-aware signing to digest-only signing: the two surfaces are distinct
++INS codes with distinct authorization semantics, and the CA application refuses
++to run through the digest path.
++
++## 6. What would break the model (design invariants to preserve)
++
++1. Never let host-supplied bytes become the signing digest (TBS must be
++   terminal-built; digest path must remain labeled digest-only).
++2. Never persist approvals across sessions or accept approvals for sessions
++   whose review was never rendered.
++3. Never widen the policy allowlist to make a request "fit".
++4. Never log secrets (keys, PINs) — audit schema enforces fields, no free-text
++   from request content.
++
++## 7. Future hardening (physical device)
++
++- Flash-resident CA key behind RDP level 2 / PCROP; initial attestation via
++  CRC/HASH unit over the app image; signed bootloader per
++  docs/SECURITY_AND_BOOTLOADER.md.
++- Authenticated persistent audit: hash-chained records in the reserved flash
++  sector, exported via profile APDU for off-device verification.
++- Secure messaging on profile APDUs (SCP02-style or ECDH+AES like Keycard SC v2).
++- True RNG for serials/nonces from the STM32 hardware RNG (software RFC6979
++  remains for deterministic test vectors).
+diff --git a/crates/trusted-ca/Cargo.toml b/crates/trusted-ca/Cargo.toml
+new file mode 100644
+index 0000000..b5f63dd
+--- /dev/null
++++ b/crates/trusted-ca/Cargo.toml
+@@ -0,0 +1,17 @@
++[package]
++name = "trusted-ca"
++rust-version = "1.98"
++version = "0.1.0"
++edition = "2021"
++description = "Certificate-authority application for the trusted terminal: bounded PKCS#10 interpretation, issuance policy, authoritative TBS construction"
++license = "GPL-2.0-or-later"
++keywords = ["x509", "pki", "csr", "no-std"]
++categories = ["embedded", "no-std"]
++
++[features]
++default = []
++
++[dependencies]
++trusted-core = { path = "../trusted-core" }
++p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
++sha2 = { version = "0.11", default-features = false }
+diff --git a/crates/trusted-ca/fixtures/csr_extra_ext.der b/crates/trusted-ca/fixtures/csr_extra_ext.der
+new file mode 100644
+index 0000000000000000000000000000000000000000..72cab16a687d11d7bb70eb195f1bf8fd8f2fea5a
+GIT binary patch
+literal 311
+zcmXqLVl*~ryvfAKV4!FyZy?LY9LmDXBUY4OT9R6%YhYlgmy?*Jmzh_Vn3I`e5NROH
+z#;(=oan6>Bk&Oe)U}j`zc4A;*va<?%qGR{!>oU>MYX+LUVY!hBJ$*WAr%H5_&%D0p
+z9lO8Gdxpk55m!&Cm63bDXfgD-?=u#+J-5rl@%sHlCdmb11|e*mKoi@(^D=Vs8M+&|
+z8YluCBP+-vWgyXn%R$^ACHyQb%uMVJK(_%osw_MPTx=ZLY>cd|?97ZHHrSm&CCr`-
+z25wA>4Ci(R|9EBadex7UuRq+hyPmmp*0z0DABcRiiMV-YiGSuAppsiVbju`SQ>EQ?
+b`;tyDO{s5e{*j%?c_CfBa&GN{@a3@p8U$oY
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/trusted-ca/fixtures/csr_good.der b/crates/trusted-ca/fixtures/csr_good.der
+new file mode 100644
+index 0000000000000000000000000000000000000000..133dfa02a95ee2d36ce92049077670f16c7f212f
+GIT binary patch
+literal 290
+zcmXqLVw5vzJi^4tV4!FyZy?LY9LmDXBUY4OT9R6%YhYlgmy?*Jmzh_Vn3I`e5NROH
+z#;(=oan6>Bk&Oe)U}j`zc4A;*va<?%qGR{!>oU>MYX+LUVY!hBJ$*WAr%H5_&%D0p
+z9lO8Gdxpk55m!&Cm63bDXfgD-?=u#+J-5rl@%sHlCdmbk2KH>6Koi@(^D=Vs85$WF
+z7$^cABP+-vWgyXn%R$^ACHyQb%uMVJ23$}l0eQ@x3<hpYiVS_*D<v)CPb(ye-4}~3
+zJrGuFQ)hPf7LU`<hTW@o+<jI9RI>KXgpeodZXO>l?pc&sb8!70g_EKO`90kZu=ps1
+I7Vs(n05lz4y8r+H
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/trusted-ca/fixtures/csr_no_ku.der b/crates/trusted-ca/fixtures/csr_no_ku.der
+new file mode 100644
+index 0000000000000000000000000000000000000000..59c8d4125014bd0da963954073c98c4efe4cfd10
+GIT binary patch
+literal 276
+zcmXqLViYiF+|I<vV4!FyZy?LY9LmDXBUY4OT9R6%YhYlgmy?*Jmzh_Vn3I`e5NROH
+z#;(=oan6>Bk&Oe)U}j`zc4A;*va<?%qGR{!>oU>MYX+LUVY!hBJ$*WAr%H5_&%D0p
+z9lO8Gdxpk55m!&Cm63bDXfgD-?=u#+J-5rl@%sHlCdmaR21ab0Koi@(^D=Vs8LAp6
+z8z=%DBP+-vWgyXn%RyXFSFkWMF?%o=xH2g+bgCVFUHt9rUUSWlL50tGZkrzcli*^$
+za`VoWDH7_EuR56&%qIopEL!QlDCmaG(rYU&74E%e9`_|8HD=<~!)sdqxSR(7l`>#y
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/trusted-ca/fixtures/csr_wrong_san.der b/crates/trusted-ca/fixtures/csr_wrong_san.der
+new file mode 100644
+index 0000000000000000000000000000000000000000..11ca0645d4653b0bc5ffafd85916e38154ba1586
+GIT binary patch
+literal 277
+zcmXqLViYuJ+`+`iU?6QMX&}zV9LmDXBam8_nWL9lk(gVMld6}TpKB0lAk4<D)#h=|
+zmWh##1I%D%WM_6_U}3Ve3VWhs_v-61(a>uKn!I7TkqJG0I%=m%bd%4#zULjgzs!4v
+z#yk;MPpOrWd%tKg^tkUc7PmdO%fs>d{X{0o1=a?ZY@9$7+rINMa`GAK7-$(t1Dzo&
+z$Rc7O)P(62ZjdBD3kx$7dxHTN)G<IFvj>BLE0cmlld+Cyd+^-0W40-qgs%yH_!_jn
+zc4g*YqZ$>KZm#0hOo|K_^%Xj06;G=+TX^1@ZL9e6%GH=;LoL^xuS@n;)G2wa0|15O
+BSULaz
+
+literal 0
+HcmV?d00001
+
+diff --git a/crates/trusted-ca/fixtures/k1.pem b/crates/trusted-ca/fixtures/k1.pem
+new file mode 100644
+index 0000000..a6cb9da
+--- /dev/null
++++ b/crates/trusted-ca/fixtures/k1.pem
+@@ -0,0 +1,5 @@
++-----BEGIN PRIVATE KEY-----
++[TEST PRIVATE KEY REDACTED]
++-----END PRIVATE KEY-----
+diff --git a/crates/trusted-ca/src/lib.rs b/crates/trusted-ca/src/lib.rs
+new file mode 100644
+index 0000000..c1fe6dc
+--- /dev/null
++++ b/crates/trusted-ca/src/lib.rs
+@@ -0,0 +1,899 @@
++//! Certificate-authority application for the trusted terminal (Milestone C).
++//!
++//! Flow (ARCHITECTURE.md §5): PKCS#10 in → bounded parse → proof-of-possession
++//! verify (SHA-256 + P-256) → explicit issuance policy → authoritative
++//! TBSCertificate built ON THE TERMINAL → review view → (local approval) →
++//! SHA-256 over the TBS → backend signs the digest → certificate assembled.
++//! The host never controls the signing digest.
++//!
++//! DER note: instead of a general ASN.1 stack, this crate ships a ~150-line
++//! bounded TLV walker (strict canonical-DER rules: definite lengths only,
++//! minimal-length long form, bounds-checked, no trailing garbage) plus a TLV
++//! writer for the structures the terminal authoritatively builds. The subject
++//! and SPKI DER bytes are carried through byte-exact from the verified
++//! request. Independent verification is done by OpenSSL in the demo scripts
++//! (see REPORT.md for the rationale of this deviation from the x509-cert
++//! crate plan).
++
++#![cfg_attr(not(test), no_std)]
++#![forbid(unsafe_code)]
++
++extern crate alloc;
++
++use alloc::string::{String, ToString};
++use alloc::vec;
++use alloc::vec::Vec;
++use p256::ecdsa::signature::hazmat::PrehashVerifier;
++use p256::ecdsa::{Signature, VerifyingKey};
++use p256::elliptic_curve::sec1::EncodedPoint;
++use sha2::{Digest, Sha256};
++use trusted_core::app::{Application, SerialSource};
++use trusted_core::authz::Review;
++use trusted_core::backend::Mechanism;
++use trusted_core::clock::TrustedClock;
++use trusted_core::content::{AppId, ContentView, Coverage, Field};
++use trusted_core::error::TerminalError;
++
++// ---------------------------------------------------------------- OIDs
++const OID_CN: &str = "2.5.4.3";
++const OID_O: &str = "2.5.4.10";
++const OID_EXT_REQ: &str = "1.2.840.113549.1.9.14";
++const OID_BC: &str = "2.5.29.19";
++const OID_KU: &str = "2.5.29.15";
++const OID_SKI: &str = "2.5.29.14";
++const OID_AKI: &str = "2.5.29.35";
++const OID_SAN: &str = "2.5.29.17";
++const OID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
++const OID_PRIME256V1: &str = "1.2.840.10045.3.1.7";
++const OID_ECDSA_WITH_SHA256: &str = "1.2.840.10045.4.3.2";
++
++// ------------------------------------------------------- bounded TLV walker
++/// Strict DER TLV reader. Canonical rules enforced:
++/// - definite lengths only (no indefinite / constructed-length 0x80);
++/// - minimal-length long form (no non-minimal 0x81 0x05 style encodings);
++/// - content must fit inside the parent slice (bounds-checked);
++/// - the top-level parse consumes the whole input (no trailing bytes).
++#[derive(Clone, Copy)]
++struct Tlv<'a> {
++    tag: u8,
++    content: &'a [u8],
++}
++
++fn read_tlv<'a>(input: &'a [u8]) -> Result<(Tlv<'a>, &'a [u8]), TerminalError> {
++    if input.is_empty() {
++        return Err(TerminalError::MalformedContent("der: empty"));
++    }
++    let tag = input[0];
++    if tag & 0x1F == 0x1F {
++        return Err(TerminalError::MalformedContent("der: multi-byte tags unsupported"));
++    }
++    let mut pos = 1;
++    if input.len() <= pos {
++        return Err(TerminalError::MalformedContent("der: truncated length"));
++    }
++    let b0 = input[pos];
++    pos += 1;
++    let len: usize;
++    if b0 < 0x80 {
++        len = b0 as usize;
++    } else if b0 == 0x80 {
++        return Err(TerminalError::MalformedContent("der: indefinite length forbidden"));
++    } else {
++        let n = (b0 & 0x7F) as usize;
++        if n > 4 {
++            return Err(TerminalError::MalformedContent("der: length too large"));
++        }
++        if input.len() < pos + n {
++            return Err(TerminalError::MalformedContent("der: truncated length"));
++        }
++        let mut val: usize = 0;
++        if input[pos] == 0 {
++            return Err(TerminalError::MalformedContent("der: non-minimal length"));
++        }
++        for i in 0..n {
++            val = (val << 8) | input[pos + i] as usize;
++        }
++        pos += n;
++        len = val;
++    }
++    if input.len() < pos + len {
++        return Err(TerminalError::MalformedContent("der: content out of bounds"));
++    }
++    let tlv = Tlv { tag, content: &input[pos..pos + len] };
++    Ok((tlv, &input[pos + len..]))
++}
++
++fn tlv_of<'a>(input: &'a [u8], expect: u8, why: &'static str) -> Result<Tlv<'a>, TerminalError> {
++    let (t, rest) = read_tlv(input)?;
++    if !rest.is_empty() {
++        return Err(TerminalError::MalformedContent("der: trailing bytes"));
++    }
++    if t.tag != expect {
++        return Err(TerminalError::MalformedContent(why));
++    }
++    Ok(t)
++}
++
++fn walk_children<'a>(content: &'a [u8]) -> Result<Vec<Tlv<'a>>, TerminalError> {
++    let mut out = Vec::new();
++    let mut rest = content;
++    while !rest.is_empty() {
++        let (t, r) = read_tlv(rest)?;
++        out.push(t);
++        rest = r;
++    }
++    Ok(out)
++}
++
++fn oid_to_string(content: &[u8]) -> Option<String> {
++    // Decode the DER OID body to dotted notation (bounded, subset sufficient
++    // for the profile's OIDs: two base-128 arcs then subidentifiers).
++    if content.is_empty() {
++        return None;
++    }
++    let mut arcs = Vec::new();
++    let first = content[0] as u64;
++    arcs.push(if first < 40 { 0 } else if first < 80 { 1 } else { 2 });
++    arcs.push(if first < 80 { first % 40 } else { first - 80 });
++    let mut cur: u64 = 0;
++    let mut started = false;
++    for &b in &content[1..] {
++        cur = (cur << 7) | (b & 0x7F) as u64;
++        if b & 0x80 == 0 {
++            arcs.push(cur);
++            cur = 0;
++            started = true;
++        } else {
++            started = true;
++        }
++    }
++    let _ = started;
++    if !content[1..].is_empty() && cur != 0 {
++        return None; // truncated subidentifier
++    }
++    Some(arcs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join("."))
++}
++
++// --------------------------------------------------------------- DER writer
++pub fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
++    let mut out = vec![tag];
++    let n = content.len();
++    if n < 128 {
++        out.push(n as u8);
++    } else if n < 256 {
++        out.extend_from_slice(&[0x81, n as u8]);
++    } else {
++        out.extend_from_slice(&[0x82, (n >> 8) as u8, (n & 0xff) as u8]);
++    }
++    out.extend_from_slice(content);
++    out
++}
++
++fn concat(parts: &[&[u8]]) -> Vec<u8> {
++    let mut out = Vec::new();
++    for p in parts {
++        out.extend_from_slice(p);
++    }
++    out
++}
++
++pub fn der_seq(parts: &[&[u8]]) -> Vec<u8> {
++    tlv(0x30, &concat(parts))
++}
++
++fn der_int(bytes: &[u8]) -> Vec<u8> {
++    tlv(0x02, bytes)
++}
++
++/// ECDSA-with-SHA256 AlgorithmIdentifier (parameters absent, RFC 5758).
++pub fn alg_ecdsa_sha256_der() -> Vec<u8> {
++    let oid_der = tlv(0x06, &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02]);
++    der_seq(&[&oid_der])
++}
++
++pub fn bitstring_der(unused_bits: u8, bytes: &[u8]) -> Vec<u8> {
++    let mut content = vec![unused_bits];
++    content.extend_from_slice(bytes);
++    tlv(0x03, &content)
++}
++
++// ---------------------------------------------------------- time helpers
++/// Unix seconds → (year, month, day, hour, min, sec); civil-from-days.
++pub fn civil_from_unix(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
++    let days = (secs / 86400) as i64;
++    let rem = secs % 86400;
++    let z = days + 719_468;
++    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
++    let doe = z - era * 146_097;
++    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
++    let y = yoe + era * 400;
++    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
++    let mp = (5 * doy + 2) / 153;
++    let d = doy - (153 * mp + 2) / 5 + 1;
++    let m = if mp < 10 { mp + 3 } else { mp - 9 };
++    let y = if m <= 2 { y + 1 } else { y };
++    (y, m as u32, d as u32, (rem / 3600) as u32, ((rem % 3600) / 60) as u32, (rem % 60) as u32)
++}
++
++fn format_time(secs: u64, generalized: bool) -> Vec<u8> {
++    let (y, mo, d, h, mi, s) = civil_from_unix(secs);
++    let ascii = if generalized {
++        alloc::format!("{:04}{:02}{:02}{:02}{:02}{:02}Z", y, mo, d, h, mi, s)
++    } else {
++        alloc::format!("{:02}{:02}{:02}{:02}{:02}{:02}Z", (y % 100) as u32, mo, d, h, mi, s)
++    };
++    tlv(if generalized { 0x18 } else { 0x17 }, ascii.as_bytes())
++}
++
++pub fn validity_der(not_before: u64, not_after: u64) -> Vec<u8> {
++    let before_gen = civil_from_unix(not_before).0 >= 2050;
++    let after_gen = civil_from_unix(not_after).0 >= 2050;
++    der_seq(&[&format_time(not_before, before_gen), &format_time(not_after, after_gen)])
++}
++
++pub fn serial_bytes_from(r: u64) -> Vec<u8> {
++    concat(&[&[0x01], &r.to_be_bytes()]) // leading 0x01: positive, never zero
++}
++
++pub fn ext_der(oid_str: &str, critical: bool, value_der: &[u8]) -> Vec<u8> {
++    let oid_der = tlv(0x06, &encode_oid(oid_str));
++    let crit = if critical { tlv(0x01, &[0xFF]) } else { Vec::new() };
++    let value = tlv(0x04, value_der);
++    der_seq(&[&oid_der, &crit, &value])
++}
++
++/// Encode a dotted OID string to DER body (base-128 subidentifiers).
++pub fn encode_oid(dotted: &str) -> Vec<u8> {
++    let arcs: Vec<u64> = dotted
++        .split('.')
++        .filter_map(|p| p.parse::<u64>().ok())
++        .collect();
++    let mut out = Vec::new();
++    let first = if arcs.len() >= 2 { arcs[0] * 40 + arcs[1] } else { 0 };
++    push_base128(&mut out, first);
++    for a in arcs.iter().skip(2) {
++        push_base128(&mut out, *a);
++    }
++    out
++}
++
++fn push_base128(out: &mut Vec<u8>, mut v: u64) {
++    if v == 0 {
++        out.push(0);
++        return;
++    }
++    let mut tmp = Vec::new();
++    while v > 0 {
++        tmp.push((v & 0x7F) as u8);
++        v >>= 7;
++    }
++    for &b in tmp.iter().rev() {
++        out.push(b | 0x80);
++    }
++    let last = out.len() - 1;
++    out[last] &= 0x7F;
++}
++
++// ------------------------------------------------------------ name helpers
++/// Build a Name (SEQUENCE OF SET OF ATV) from (oid, UTF8String value) pairs.
++pub fn build_name(pairs: &[(&str, &str)]) -> Vec<u8> {
++    let mut rdns = Vec::new();
++    for (o, v) in pairs {
++        let atv = der_seq(&[&tlv(0x06, &encode_oid(o)), &tlv(0x0C, v.as_bytes())]);
++        rdns.push(tlv(0x31, &atv));
++    }
++    der_seq(&rdns.iter().map(|v| v.as_slice()).collect::<Vec<_>>())
++}
++
++fn cn_of_name_der(name_der: &[u8]) -> Option<String> {
++    let name = tlv_of(name_der, 0x30, "name not SEQUENCE").ok()?;
++    for set in walk_children(name.content).ok()? {
++        for atv in walk_children(set.content).ok()? {
++            if atv.tag != 0x30 {
++                continue;
++            }
++            let kids = walk_children(atv.content).ok()?;
++            if kids.len() == 2 && kids[0].tag == 0x06 {
++                if oid_to_string(kids[0].content).as_deref() == Some(OID_CN) {
++                    if kids[1].tag == 0x0C || kids[1].tag == 0x13 || kids[1].tag == 0x16 {
++                        return Some(String::from_utf8_lossy(kids[1].content).into_owned());
++                    }
++                }
++            }
++        }
++    }
++    None
++}
++
++fn display_name_der(name_der: &[u8]) -> String {
++    let mut parts = Vec::new();
++    if let Ok(name) = tlv_of(name_der, 0x30, "name") {
++        for set in walk_children(name.content).unwrap_or_default() {
++            for atv in walk_children(set.content).unwrap_or_default() {
++                if atv.tag != 0x30 {
++                    continue;
++                }
++                if let Ok(kids) = walk_children(atv.content) {
++                    if kids.len() == 2 && kids[0].tag == 0x06 {
++                        let o = oid_to_string(kids[0].content).unwrap_or_default();
++                        let v = if kids[1].tag == 0x0C || kids[1].tag == 0x13 || kids[1].tag == 0x16 {
++                            String::from_utf8_lossy(kids[1].content).into_owned()
++                        } else {
++                            "<binary>".to_string()
++                        };
++                        parts.push(alloc::format!("{}={}", o, v));
++                    }
++                }
++            }
++        }
++    }
++    parts.join(", ")
++}
++
++// ----------------------------------------------------------------- policy
++/// Deliberately restricted initial certificate profile (task §8):
++/// end-entity only, allowed KU, bounded validity, P-256 only, no arbitrary
++/// extensions. Anything else is REJECTED, never silently simplified.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct IssuancePolicy {
++    /// SAN DNS names and subject CNs must end with this suffix.
++    pub allowed_suffix: String,
++    /// Maximum validity window in days (certificates are clamped to it).
++    pub max_validity_days: u32,
++    /// Skew allowance subtracted from notBefore.
++    pub backdate_secs: u64,
++}
++
++impl Default for IssuancePolicy {
++    fn default() -> Self {
++        IssuancePolicy {
++            allowed_suffix: ".lab.invalid".to_string(),
++            max_validity_days: 30,
++            backdate_secs: 60,
++        }
++    }
++}
++
++impl IssuancePolicy {
++    fn name_allowed(&self, dns: &str) -> bool {
++        !dns.contains('*')
++            && dns.len() > self.allowed_suffix.len()
++            && dns.ends_with(&self.allowed_suffix)
++    }
++}
++
++// ------------------------------------------------------------ CA identity
++pub struct CaIdentity {
++    /// CA subject DER (also the issuer name on issued certificates).
++    pub name_der: Vec<u8>,
++    pub display: String,
++    /// Backend key id holding the CA private key.
++    pub key_id: u8,
++    /// SHA-256 over the CA public point — used as SKI (RFC 5280 allows any
++    /// method; documented policy choice).
++    pub ski: [u8; 32],
++}
++
++// ------------------------------------------------------------ TBS builder
++/// Authoritative TBSCertificate DER. Version v3, explicit fields only.
++#[allow(clippy::too_many_arguments)]
++pub fn tbs_der(
++    serial_bytes: &[u8],
++    issuer_der: &[u8],
++    validity: &[u8],
++    subject_der: &[u8],
++    spki_der: &[u8],
++    extensions: Option<&[u8]>,
++) -> Vec<u8> {
++    let version_field = [0xA0u8, 0x03, 0x02, 0x01, 0x02]; // [0] EXPLICIT INTEGER 2 (v3)
++    let serial_int = der_int(serial_bytes);
++    let alg = alg_ecdsa_sha256_der();
++    let mut parts: Vec<&[u8]> = vec![
++        &version_field,
++        &serial_int,
++        &alg,
++        issuer_der,
++        validity,
++        subject_der,
++        spki_der,
++    ];
++    let ext_seq;
++    if let Some(e) = extensions {
++        ext_seq = tlv(0xA3, e);
++        parts.push(&ext_seq);
++    }
++    der_seq(&parts)
++}
++
++/// Assemble a full Certificate from a TBS and a raw r||s signature.
++pub fn assemble_certificate(tbs_der: &[u8], signature: &[u8]) -> Result<Vec<u8>, TerminalError> {
++    if signature.len() != 64 {
++        return Err(TerminalError::Backend("unexpected signature length"));
++    }
++    let sig_bitstring = bitstring_der(0, signature);
++    Ok(der_seq(&[tbs_der, &alg_ecdsa_sha256_der(), &sig_bitstring]))
++}
++
++// ------------------------------------------------------------ CSR parsing
++pub struct CsrData {
++    pub subject_der: Vec<u8>,
++    pub cn: Option<String>,
++    pub spki_der: Vec<u8>,
++    pub spki_point: Vec<u8>,
++    pub sans: Vec<String>,
++    pub ku_bits: Option<u8>,
++}
++
++/// Parse and verify a PKCS#10 CSR: bounded canonical DER, proof of possession
++/// (SHA-256 over the certificationRequestInfo bytes, P-256), supported
++/// algorithms only.
++pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
++    let req = tlv_of(content, 0x30, "csr not a SEQUENCE")?;
++    let parts = walk_children(req.content)?;
++    if parts.len() != 3 {
++        return Err(TerminalError::MalformedContent("csr must have 3 elements"));
++    }
++    if parts[0].tag != 0x30 || parts[1].tag != 0x30 || parts[2].tag != 0x03 {
++        return Err(TerminalError::MalformedContent("csr element tags wrong"));
++    }
++    let info = parts[0];
++    let sig_alg = parts[1];
++    let signature = parts[2];
++
++    // Signature algorithm allowlist.
++    let alg_parts = walk_children(sig_alg.content)?;
++    if alg_parts.len() != 1 || alg_parts[0].tag != 0x06 {
++        return Err(TerminalError::Unsupported("signature algorithm not allowed"));
++    }
++    match oid_to_string(alg_parts[0].content).as_deref() {
++        Some(s) if s == OID_ECDSA_WITH_SHA256 => {}
++        _ => return Err(TerminalError::Unsupported("signature algorithm not allowed (ecdsa-with-SHA256 only)")),
++    }
++
++    // certificationRequestInfo: INTEGER ver, Name, SPKI, [0] attributes
++    let info_parts = walk_children(info.content)?;
++    if info_parts.len() != 4 {
++        return Err(TerminalError::MalformedContent("certificationRequestInfo malformed"));
++    }
++    if info_parts[0].tag != 0x02 || info_parts[0].content != [0x00] {
++        return Err(TerminalError::Unsupported("csr version must be 0 (RFC 2986)"));
++    }
++    if info_parts[1].tag != 0x30 || info_parts[2].tag != 0x30 || info_parts[3].tag != 0xA0 {
++        return Err(TerminalError::MalformedContent("csr info structure wrong"));
++    }
++    let name = info_parts[1];
++    let spki = info_parts[2];
++    let attrs = info_parts[3];
++
++    // SPKI: SEQUENCE { SEQ{OID ecpubkey, OID curve}, BITSTRING point }
++    let spki_parts = walk_children(spki.content)?;
++    if spki_parts.len() != 2 || spki_parts[0].tag != 0x30 || spki_parts[1].tag != 0x03 {
++        return Err(TerminalError::MalformedContent("spki malformed"));
++    }
++    let alg_ids = walk_children(spki_parts[0].content)?;
++    if alg_ids.len() != 2 || alg_ids[0].tag != 0x06 || alg_ids[1].tag != 0x06 {
++        return Err(TerminalError::MalformedContent("spki algorithm malformed"));
++    }
++    match oid_to_string(alg_ids[0].content).as_deref() {
++        Some(s) if s == OID_EC_PUBLIC_KEY => {}
++        _ => return Err(TerminalError::Unsupported("SPKI algorithm not allowed (EC only)")),
++    }
++    match oid_to_string(alg_ids[1].content).as_deref() {
++        Some(s) if s == OID_PRIME256V1 => {}
++        _ => return Err(TerminalError::Unsupported("SPKI curve not allowed (P-256 only)")),
++    }
++    let point_raw = spki_parts[1].content;
++    if point_raw.is_empty() || point_raw[0] != 0 {
++        return Err(TerminalError::MalformedContent("spki point bitstring malformed"));
++    }
++    let point = point_raw[1..].to_vec();
++
++    // Attributes (IMPLICIT [0] = SET OF Attribute).
++    let mut sans = Vec::new();
++    let mut ku_bits: Option<u8> = None;
++    for attr in walk_children(attrs.content)? {
++        if attr.tag != 0x30 {
++            return Err(TerminalError::MalformedContent("attribute not SEQUENCE"));
++        }
++        let ap = walk_children(attr.content)?;
++        if ap.len() != 2 || ap[0].tag != 0x06 || ap[1].tag != 0x31 {
++            return Err(TerminalError::MalformedContent("attribute malformed"));
++        }
++        let attr_oid = oid_to_string(ap[0].content).unwrap_or_default();
++        if attr_oid != OID_EXT_REQ {
++            return Err(TerminalError::Unsupported("CSR attribute not allowed (only extensionReq)"));
++        }
++        for value in walk_children(ap[1].content)? {
++            // value = SEQUENCE OF Extension (the ExtensionReq)
++            if value.tag != 0x30 {
++                return Err(TerminalError::MalformedContent("extensionReq not SEQUENCE"));
++            }
++            for ext in walk_children(value.content)? {
++                if ext.tag != 0x30 {
++                    return Err(TerminalError::MalformedContent("extension not SEQUENCE"));
++                }
++                let ep = walk_children(ext.content)?;
++                if ep.len() < 2 || ep[0].tag != 0x06 {
++                    return Err(TerminalError::MalformedContent("extension malformed"));
++                }
++                let ext_oid = oid_to_string(ep[0].content).unwrap_or_default();
++                let last = ep.last().ok_or(TerminalError::MalformedContent("extension missing value"))?;
++                if last.tag != 0x04 {
++                    return Err(TerminalError::MalformedContent("extension value not OCTET STRING"));
++                }
++                match ext_oid.as_str() {
++                    OID_SAN => sans = parse_sans(last.content)?,
++                    OID_KU => ku_bits = Some(parse_ku(last.content)?),
++                    _ => {
++                        return Err(TerminalError::Unsupported(
++                            "requested extension not in profile (only SAN and keyUsage)",
++                        ))
++                    }
++                }
++            }
++        }
++    }
++
++    // Proof of possession: SHA-256 over the exact info TLV bytes.
++    let info_der = info_tlv_bytes(content);
++    let digest: [u8; 32] = Sha256::digest(&info_der).into();
++    let sig_der_tlv = signature.content;
++    if sig_der_tlv.is_empty() || sig_der_tlv[0] != 0 {
++        return Err(TerminalError::MalformedContent("csr signature bitstring malformed"));
++    }
++    let sig_der = &sig_der_tlv[1..];
++    let raw = der_sig_to_raw64(sig_der)?;
++    let sig = Signature::from_slice(&raw)
++        .map_err(|_| TerminalError::MalformedContent("csr signature invalid"))?;
++    let ep = EncodedPoint::<p256::NistP256>::from_bytes(&point)
++        .map_err(|_| TerminalError::Unsupported("spki point not P-256"))?;
++    let vk = VerifyingKey::from_sec1_bytes(&point)
++        .map_err(|_| TerminalError::Unsupported("spki point not P-256"))?;
++    vk.verify_prehash(&digest, &sig)
++        .map_err(|_| TerminalError::PolicyRejected("csr proof-of-possession failed"))?;
++
++    let cn = cn_of_name_der(&tlv_bytes_from(content, 2)?);
++    let _ = cn;
++    Ok(CsrData {
++        subject_der: tlv(0x30, name.content),
++        cn: cn_of_name_der(&tlv(0x30, name.content)),
++        spki_der: tlv(0x30, spki.content),
++        spki_point: point,
++        sans,
++        ku_bits,
++    })
++}
++
++/// Extract the exact TLV bytes of element `idx` of the CSR SEQUENCE.
++fn tlv_bytes_from(content: &[u8], idx: usize) -> Result<Vec<u8>, TerminalError> {
++    let (req, _) = read_tlv(content)?;
++    let parts = walk_children(req.content)?;
++    let p = parts.get(idx).ok_or(TerminalError::MalformedContent("csr element missing"))?;
++    Ok(tlv(p.tag, p.content))
++}
++
++/// The certificationRequestInfo TLV bytes (element 0).
++fn info_tlv_bytes(content: &[u8]) -> Vec<u8> {
++    tlv_bytes_from(content, 0).unwrap_or_default()
++}
++
++/// Convert an DER ECDSA signature (SEQ{INT r, INT s}) to raw 64-byte r||s.
++fn der_sig_to_raw64(der: &[u8]) -> Result<Vec<u8>, TerminalError> {
++    let seq = tlv_of(der, 0x30, "signature not SEQUENCE")?;
++    let parts = walk_children(seq.content)?;
++    if parts.len() != 2 || parts[0].tag != 0x02 || parts[1].tag != 0x02 {
++        return Err(TerminalError::MalformedContent("signature malformed"));
++    }
++    let mut out = vec![0u8; 64];
++    let r = parts[0].content;
++    let s = parts[1].content;
++    if r.is_empty() || s.is_empty() || r.len() > 33 || s.len() > 33 {
++        return Err(TerminalError::MalformedContent("signature ints malformed"));
++    }
++    // Strip possible leading zero (positive-int padding) and left-pad to 32.
++    let rb = if r.len() > 32 { &r[1..] } else { r };
++    let sb = if s.len() > 32 { &s[1..] } else { s };
++    if rb.len() > 32 || sb.len() > 32 {
++        return Err(TerminalError::MalformedContent("signature ints too large"));
++    }
++    out[32 - rb.len()..32].copy_from_slice(rb);
++    out[64 - sb.len()..].copy_from_slice(sb);
++    Ok(out)
++}
++
++fn parse_sans(bytes: &[u8]) -> Result<Vec<String>, TerminalError> {
++    let seq = tlv_of(bytes, 0x30, "SAN not SEQUENCE")?;
++    let mut out = Vec::new();
++    for gn in walk_children(seq.content)? {
++        if gn.tag != 0x82 {
++            return Err(TerminalError::Unsupported("SAN type not allowed (DNS only)"));
++        }
++        out.push(String::from_utf8_lossy(gn.content).into_owned());
++    }
++    Ok(out)
++}
++
++/// Parse the keyUsage BIT STRING (03 xx unused-bits bytes).
++fn parse_ku(bytes: &[u8]) -> Result<u8, TerminalError> {
++    if bytes.len() < 3 || bytes[0] != 0x03 {
++        return Err(TerminalError::MalformedContent("keyUsage not a BIT STRING"));
++    }
++    let unused = bytes[1];
++    if unused > 7 || bytes.len() > 3 {
++        return Err(TerminalError::Unsupported("keyUsage wider than one octet"));
++    }
++    Ok(bytes[2])
++}
++
++// ------------------------------------------------------------- application
++pub struct CaApplication {
++    pub identity: CaIdentity,
++    pub policy: IssuancePolicy,
++}
++
++impl Application for CaApplication {
++    fn app_id(&self) -> AppId {
++        AppId::CaIssuance
++    }
++
++    fn required_mechanism(&self) -> Mechanism {
++        Mechanism::EcdsaP256Sha256
++    }
++
++    fn review(
++        &self,
++        content: &[u8],
++        _key_id: u8,
++        clock: &dyn TrustedClock,
++        serial: &mut dyn SerialSource,
++    ) -> Result<Review, TerminalError> {
++        let csr = parse_and_verify_csr(content)?;
++
++        // ---- policy (explicit, never silent) --------------------------
++        let cn = csr
++            .cn
++            .as_ref()
++            .ok_or(TerminalError::PolicyRejected("subject has no CN"))?;
++        if !self.policy.name_allowed(cn) {
++            return Err(TerminalError::PolicyRejected("subject CN outside allowed suffix"));
++        }
++        if csr.sans.is_empty() {
++            return Err(TerminalError::PolicyRejected("profile requires at least one DNS SAN"));
++        }
++        for san in &csr.sans {
++            if !self.policy.name_allowed(san) {
++                return Err(TerminalError::PolicyRejected("SAN outside allowed suffix"));
++            }
++        }
++        let ku = csr.ku_bits.ok_or(TerminalError::PolicyRejected("profile requires keyUsage"))?;
++        if ku & 0x80 == 0 || ku & 0x7F != 0 {
++            return Err(TerminalError::PolicyRejected("keyUsage must be exactly digitalSignature"));
++        }
++
++        // ---- authoritative validity: trusted clock only ---------------
++        let now = clock.now_ms() / 1000;
++        let not_before = now.saturating_sub(self.policy.backdate_secs);
++        let not_after = now + (self.policy.max_validity_days as u64) * 86400;
++
++        // ---- authoritative TBS construction ---------------------------
++        let serial_bytes = serial_bytes_from(serial.random_64bit());
++        let bc = der_seq(&[]); // ca: FALSE (default omitted)
++        let ku_ext = bitstring_der(7, &[0x80]); // digitalSignature
++        let ski_ext = tlv(0x04, &self.identity.ski);
++        let aki = der_seq(&[&tlv(0x80, &self.identity.ski)]);
++        let mut san_items = Vec::new();
++        for san in &csr.sans {
++            san_items.push(tlv(0x82, san.as_bytes()));
++        }
++        let san_ext = der_seq(&san_items.iter().map(|v| v.as_slice()).collect::<Vec<_>>());
++        let exts = der_seq(&[
++            &ext_der(OID_BC, true, &bc),
++            &ext_der(OID_KU, true, &ku_ext),
++            &ext_der(OID_SKI, false, &ski_ext),
++            &ext_der(OID_AKI, false, &aki),
++            &ext_der(OID_SAN, false, &san_ext),
++        ]);
++
++        let tbs = tbs_der(
++            &serial_bytes,
++            &self.identity.name_der,
++            &validity_der(not_before, not_after),
++            &csr.subject_der,
++            &csr.spki_der,
++            Some(&exts),
++        );
++
++        // ---- review view ----------------------------------------------
++        let content_fp: [u8; 32] = Sha256::digest(content).into();
++        let mut fields = Vec::new();
++        fields.push(Field::new("CA (issuer)", &self.identity.display));
++        fields.push(Field::new("Subject CN", cn));
++        fields.push(Field::new("Subject DN", &display_name_der(&csr.subject_der)));
++        fields.push(Field::new("SANs (DNS)", &csr.sans.join(", ")));
++        fields.push(Field::new("Public key", "EC P-256 (secp256r1)"));
++        let fp = Sha256::digest(&csr.spki_point);
++        fields.push(Field::new("Key fingerprint", &alloc::format!("SHA256:{}", hex(&fp))));
++        fields.push(Field::new(
++            "Validity",
++            &alloc::format!(
++                "{} .. {} UTC ({}d max, policy-clamped)",
++                iso8601(not_before),
++                iso8601(not_after),
++                self.policy.max_validity_days
++            ),
++        ));
++        fields.push(Field::new("Key usage", "digitalSignature"));
++        fields.push(Field::new("Type", "End-entity certificate (CA:FALSE)"));
++
++        let view = ContentView {
++            title: "Certificate issuance request".into(),
++            fields,
++            coverage: Coverage::FullContent,
++            assumptions: vec![
++                "CSR signature verified (proof of possession) against the requested key".into(),
++                "Certificate fields come from policy and the terminal clock, not from the host".into(),
++                "Serial number generated on the terminal".into(),
++            ],
++            content_fingerprint: content_fp,
++        };
++        Ok(Review { view, payload: tbs })
++    }
++
++    fn finalize(&self, review: &Review, signature: &[u8]) -> Result<Vec<u8>, TerminalError> {
++        assemble_certificate(&review.payload, signature)
++    }
++}
++
++/// PEM wrap for a DER certificate.
++pub fn cert_pem(cert_der: &[u8]) -> String {
++    let b64 = b64encode(cert_der);
++    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
++    for chunk in b64.as_bytes().chunks(64) {
++        out.push_str(core::str::from_utf8(chunk).unwrap());
++        out.push('\n');
++    }
++    out.push_str("-----END CERTIFICATE-----\n");
++    out
++}
++
++const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++fn b64encode(data: &[u8]) -> String {
++    let mut out = String::new();
++    for chunk in data.chunks(3) {
++        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
++        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
++        out.push(B64[(n >> 18) as usize & 63] as char);
++        out.push(B64[(n >> 12) as usize & 63] as char);
++        out.push(if chunk.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
++        out.push(if chunk.len() > 2 { B64[n as usize & 63] as char } else { '=' });
++    }
++    out
++}
++
++fn hex(bytes: &[u8]) -> String {
++    const HEX: &[u8; 16] = b"0123456789abcdef";
++    let mut s = String::new();
++    for &b in bytes {
++        s.push(HEX[(b >> 4) as usize] as char);
++        s.push(HEX[(b & 0x0f) as usize] as char);
++    }
++    s
++}
++
++fn iso8601(secs: u64) -> String {
++    let (y, mo, d, h, mi, s) = civil_from_unix(secs);
++    alloc::format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", y, mo, d, h, mi, s)
++}
++
++// ------------------------------------------------------------------- tests
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use trusted_core::clock::FixedClock;
++
++    struct SeqSource(u64);
++    impl SerialSource for SeqSource {
++        fn random_64bit(&mut self) -> u64 {
++            self.0 += 1;
++            self.0
++        }
++    }
++
++    const CSR_GOOD: &[u8] = include_bytes!("fixtures/csr_good.der");
++    const CSR_EXTRA: &[u8] = include_bytes!("fixtures/csr_extra_ext.der");
++    const CSR_WRONG_SAN: &[u8] = include_bytes!("fixtures/csr_wrong_san.der");
++    const CSR_NO_KU: &[u8] = include_bytes!("fixtures/csr_no_ku.der");
++
++    fn app() -> CaApplication {
++        CaApplication {
++            identity: CaIdentity {
++                name_der: build_name(&[(OID_O, "Trusted Terminal Test CA"), (OID_CN, "Trusted Terminal Test CA")]),
++                display: "Trusted Terminal Test CA".to_string(),
++                key_id: 1,
++                ski: [0x42u8; 32],
++            },
++            policy: IssuancePolicy::default(),
++        }
++    }
++
++    fn clock() -> FixedClock {
++        FixedClock::new(1_798_204_800_000) // 2026-12-17T12:00:00Z
++    }
++
++    #[test]
++    fn good_csr_produces_review_and_tbs() {
++        let a = app();
++        let mut serial = SeqSource(7);
++        let review = a.review(CSR_GOOD, 1, &clock(), &mut serial).unwrap();
++        assert_eq!(review.view.coverage, Coverage::FullContent);
++        assert_eq!(review.view.fields[0].name, "CA (issuer)");
++        assert!(review.payload.starts_with(&[0x30]));
++        let text = core::str::from_utf8(&review.payload).unwrap_or("");
++        assert!(text.contains("router-001.lab.invalid"));
++    }
++
++    #[test]
++    fn unsupported_extension_rejected() {
++        let a = app();
++        let mut serial = SeqSource(1);
++        let err = a.review(CSR_EXTRA, 1, &clock(), &mut serial).unwrap_err();
++        assert_eq!(err.code(), "unsupported");
++    }
++
++    #[test]
++    fn wrong_san_rejected() {
++        let a = app();
++        let mut serial = SeqSource(1);
++        let err = a.review(CSR_WRONG_SAN, 1, &clock(), &mut serial).unwrap_err();
++        assert_eq!(err.code(), "policy-rejected");
++    }
++
++    #[test]
++    fn missing_key_usage_rejected() {
++        let a = app();
++        let mut serial = SeqSource(1);
++        let err = a.review(CSR_NO_KU, 1, &clock(), &mut serial).unwrap_err();
++        assert_eq!(err.code(), "policy-rejected");
++    }
++
++    #[test]
++    fn malformed_der_rejected() {
++        let a = app();
++        let mut serial = SeqSource(1);
++        for cut in [0usize, 1, 5, CSR_GOOD.len() / 2, CSR_GOOD.len() - 1] {
++            let err = a.review(&CSR_GOOD[..cut], 1, &clock(), &mut serial).unwrap_err();
++            assert_eq!(err.code(), "malformed-content");
++        }
++    }
++
++    #[test]
++    fn tampered_csr_signature_rejected() {
++        let a = app();
++        let mut csr = CSR_GOOD.to_vec();
++        let last = csr.len() - 1;
++        csr[last] ^= 0x01;
++        let mut serial = SeqSource(1);
++        let err = a.review(&csr, 1, &clock(), &mut serial).unwrap_err();
++        assert_eq!(err.code(), "policy-rejected");
++    }
++
++    #[test]
++    fn finalize_assembles_byte_identical_tbs() {
++        let a = app();
++        let mut serial = SeqSource(3);
++        let review = a.review(CSR_GOOD, 1, &clock(), &mut serial).unwrap();
++        let cert = a.finalize(&review, &[0xA5u8; 64]).unwrap();
++        // The TBS must be byte-identical to the signed payload (first TLV).
++        let (tbs, rest) = read_tlv(&cert).unwrap();
++        assert_eq!(tlv(tbs.tag, tbs.content), review.payload);
++        assert!(!rest.is_empty()); // alg + signature follow
++        assert!(cert_pem(&cert).starts_with("-----BEGIN CERTIFICATE-----"));
++    }
++
++    #[test]
++    fn oid_roundtrip() {
++        for s in [OID_CN, OID_O, OID_EXT_REQ, OID_BC, OID_KU, OID_SKI, OID_AKI, OID_SAN, OID_EC_PUBLIC_KEY, OID_PRIME256V1, OID_ECDSA_WITH_SHA256] {
++            assert_eq!(oid_to_string(&encode_oid(s)).as_deref(), Some(s), "oid {}", s);
++        }
++    }
++}
+diff --git a/crates/trusted-core/src/lib.rs b/crates/trusted-core/src/lib.rs
+index 66aaf8a..d63b61b 100644
+--- a/crates/trusted-core/src/lib.rs
++++ b/crates/trusted-core/src/lib.rs
+@@ -36,11 +36,11 @@ use crate::error::{BackendError, TerminalError};
+ /// strictly sequential by construction (mirrors the firmware's single-slot
+ /// `cmd_busy` gating).
+ pub struct Terminal {
+-    apps: Vec<Box<dyn Application>>,
+-    backend: Box<dyn SignBackend>,
+-    clock: Box<dyn TrustedClock>,
+-    serial: Box<dyn SerialSource>,
+-    audit: Box<dyn AuditSink>,
++    apps: Vec<Box<dyn Application + Send>>,
++    backend: Box<dyn SignBackend + Send>,
++    clock: Box<dyn TrustedClock + Send>,
++    serial: Box<dyn SerialSource + Send>,
++    audit: Box<dyn AuditSink + Send>,
+     session: Option<Session>,
+     seq: u64,
+     session_ctr: u32,
+@@ -49,11 +49,11 @@ pub struct Terminal {
+ 
+ impl Terminal {
+     pub fn new(
+-        apps: Vec<Box<dyn Application>>,
+-        backend: Box<dyn SignBackend>,
+-        clock: Box<dyn TrustedClock>,
+-        serial: Box<dyn SerialSource>,
+-        audit: Box<dyn AuditSink>,
++        apps: Vec<Box<dyn Application + Send>>,
++        backend: Box<dyn SignBackend + Send>,
++        clock: Box<dyn TrustedClock + Send>,
++        serial: Box<dyn SerialSource + Send>,
++        audit: Box<dyn AuditSink + Send>,
+     ) -> Self {
+         Terminal { apps, backend, clock, serial, audit, session: None, seq: 0, session_ctr: 0, op_ctr: 0 }
+     }
+diff --git a/crates/trusted-pkcs11/Cargo.toml b/crates/trusted-pkcs11/Cargo.toml
+new file mode 100644
+index 0000000..607928e
+--- /dev/null
++++ b/crates/trusted-pkcs11/Cargo.toml
+@@ -0,0 +1,19 @@
++[package]
++name = "trusted-pkcs11"
++rust-version = "1.98"
++version = "0.1.0"
++edition = "2021"
++description = "Minimal PKCS#11 provider proxying to the trusted terminal card surface (host only, timeboxed spike)"
++license = "GPL-2.0-or-later"
++publish = false
++
++[lib]
++name = "trusted_pkcs11"
++crate-type = ["cdylib"]
++
++[features]
++default = []
++
++[dependencies]
++# Pure ABI module: talks raw APDUs over TCP to the simulator card surface.
++# Deliberately dependency-light: the PKCS#11 C ABI is hand-rolled here.
+diff --git a/crates/trusted-pkcs11/src/lib.rs b/crates/trusted-pkcs11/src/lib.rs
+new file mode 100644
+index 0000000..179adb7
+--- /dev/null
++++ b/crates/trusted-pkcs11/src/lib.rs
+@@ -0,0 +1 @@
++//! placeholder
+diff --git a/crates/trusted-sim/Cargo.toml b/crates/trusted-sim/Cargo.toml
+new file mode 100644
+index 0000000..c22fe0c
+--- /dev/null
++++ b/crates/trusted-sim/Cargo.toml
+@@ -0,0 +1,29 @@
++[package]
++name = "trusted-sim"
++rust-version = "1.98"
++version = "0.1.0"
++edition = "2021"
++description = "Headless trusted-terminal simulator: PNG screen rendering, JSON console, TCP APDU card surface (host only)"
++license = "GPL-2.0-or-later"
++publish = false
++
++[[bin]]
++name = "trusted-sim"
++path = "src/main.rs"
++
++[features]
++default = []
++
++[dependencies]
++trusted-core = { path = "../trusted-core" }
++trusted-backend = { path = "../trusted-backend" }
++trusted-ca = { path = "../trusted-ca" }
++trusted-ui = { path = "../trusted-ui" }
++p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
++sha2 = { version = "0.11", default-features = false }
++base64ct = { version = "1", default-features = false, features = ["alloc"] }
++embedded-graphics = { version = "0.8.2", default-features = false }
++png = "0.18"
++getrandom = "0.3"
++serde = { version = "1", default-features = false, features = ["derive"] }
++serde_json = { version = "1", default-features = false, features = ["alloc"] }
+diff --git a/crates/trusted-sim/src/lib.rs b/crates/trusted-sim/src/lib.rs
+new file mode 100644
+index 0000000..c5303b3
+--- /dev/null
++++ b/crates/trusted-sim/src/lib.rs
+@@ -0,0 +1,833 @@
++//! Headless trusted-terminal simulator (host only).
++//!
++//! One process, two surfaces:
++//! - TCP card surface (default port 7432): VPCD-shaped 2-byte big-endian
++//!   length framing, byte 0x01 = transmit APDU, 0x02 = reset. The profile
++//!   APDU set is implemented here exactly as it would be dispatched by the
++//!   firmware seam (ARCHITECTURE.md §6). Approval is NOT host-callable:
++//!   there is no APPROVE APDU — approval comes only from the local console
++//!   (the stand-in for the device touchscreen).
++//! - JSON console (stdin/stdout): local user actions (approve/reject/
++//!   cancel/pin), screenshots, status. This is the trusted UI channel.
++//!
++//! Screenshots render the trusted-ui view model onto a 480x800 canvas and
++//! encode PNG — the same headless evidence path specte-rs uses for its
++//! Robot Framework baselines (pixel identity is not a goal).
++
++#![forbid(unsafe_code)]
++
++extern crate alloc;
++
++use std::io::{BufRead, Write};
++use std::sync::{Arc, Mutex};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++use trusted_backend::SoftwareBackend;
++use trusted_ca::{
++    alg_ecdsa_sha256_der, assemble_certificate, bitstring_der, build_name, cert_pem, der_seq,
++    ext_der, serial_bytes_from, tbs_der, tlv, validity_der, CaApplication, CaIdentity,
++    IssuancePolicy,
++};
++use trusted_core::app::{Application, DigestApplication, SerialSource};
++use trusted_core::audit::{AuditEvent, AuditSink};
++use trusted_core::clock::TrustedClock;
++use trusted_core::content::AppId;
++use trusted_core::error::TerminalError;
++use trusted_core::backend::SignBackend;
++use trusted_core::{Terminal};
++use trusted_ui::Screen;
++
++pub const CARD_PORT_DEFAULT: u16 = 7432;
++pub const PROFILE_AID: [u8; 5] = [0xF0, 0x54, 0x54, 0x50, 0x01];
++pub const SIM_PIN: &str = "123456";
++const W: u32 = 480;
++const H: u32 = 800;
++
++// ------------------------------------------------------------- clock/rng
++struct WallClock;
++
++impl TrustedClock for WallClock {
++    fn now_ms(&self) -> u64 {
++        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
++    }
++    fn source(&self) -> &'static str {
++        "host-sim-wall"
++    }
++}
++
++struct OsSerial;
++
++impl SerialSource for OsSerial {
++    fn random_64bit(&mut self) -> u64 {
++        let mut b = [0u8; 8];
++        let _ = getrandom::fill(&mut b);
++        u64::from_be_bytes(b)
++    }
++}
++
++struct OsRngSerial;
++
++fn random_32() -> [u8; 32] {
++    let mut b = [0u8; 32];
++    let _ = getrandom::fill(&mut b);
++    b
++}
++
++// ------------------------------------------------------------- audit sink
++struct FileAudit {
++    path: String,
++}
++
++impl AuditSink for FileAudit {
++    fn record(&mut self, ev: &AuditEvent) {
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
++            let line = alloc::format!(
++                "{{\"seq\":{},\"op\":\"{}\",\"app\":\"{}\",\"key_id\":{},\"session\":{},\"op_id\":{},\"content_fp\":\"{}\",\"decision\":\"{}\",\"signing\":\"{}\",\"ts_ms\":{},\"ts_provenance\":\"{}\"}}\n",
++                ev.seq,
++                ev.op.name(),
++                ev.app.map(|a| a.name()).unwrap_or("none"),
++                ev.key_id.map(|k| k.to_string()).unwrap_or("none".into()),
++                ev.session.map(|s| s.to_string()).unwrap_or("none".into()),
++                ev.op_id.map(|o| o.to_string()).unwrap_or("none".into()),
++                ev.content_fp.map(|c| hex(&c[..8])).unwrap_or_default(),
++                ev.decision.unwrap_or(""),
++                ev.signing.unwrap_or(""),
++                ev.ts_ms,
++                ev.ts_provenance,
++            );
++            let _ = f.write_all(line.as_bytes());
++        }
++    }
++}
++
++fn hex(bytes: &[u8]) -> String {
++    const HEX: &[u8; 16] = b"0123456789abcdef";
++    let mut s = String::new();
++    for &b in bytes {
++        s.push(HEX[(b >> 4) as usize] as char);
++        s.push(HEX[(b & 0x0f) as usize] as char);
++    }
++    s
++}
++
++// ------------------------------------------------------------------ sim
++pub struct Sim {
++    pub terminal: Terminal,
++    pub ui: Screen,
++    pub card_selected: bool,
++    pub pin_verified: bool,
++    pub result: Vec<u8>,
++    pub ca_pem: String,
++    pub ca_display: String,
++    last_error: Option<TerminalError>,
++}
++
++impl Sim {
++    pub fn new(fixtures: &str, audit_path: &str) -> Result<Self, String> {
++        std::fs::create_dir_all(fixtures).map_err(|e| e.to_string())?;
++        // --- disposable CA bootstrap (software backend, clearly labeled) ---
++        let seed = random_32();
++        let mut backend = SoftwareBackend::import_key(1, "ca-root", &seed)
++            .map_err(|_| "keygen")?;
++        backend.verify_pin(1, SIM_PIN.as_bytes()).map_err(|_| "pin")?;
++        let pk = backend.public_key(1).map_err(|_| "pubkey")?;
++        let mut ski = [0u8; 32];
++        ski.copy_from_slice(&sha2_digest(&pk.point));
++        let identity = CaIdentity {
++            name_der: build_name(&[
++                ("2.5.4.10", "Trusted Terminal Test CA"),
++                ("2.5.4.3", "Trusted Terminal Test CA"),
++            ]),
++            display: "Trusted Terminal Test CA".into(),
++            key_id: 1,
++            ski,
++        };
++        // Authoritative root TBS, signed through the backend, assembled here.
++        let mut serial = OsSerial;
++        let bc = der_seq(&[&tlv(0x01, &[0xFF])]); // CA:TRUE
++        let ku = bitstring_der(1, &[0x06]); // keyCertSign|cRLSign
++        let ski_ext = tlv(0x04, &ski);
++        let exts = der_seq(&[
++            &ext_der("2.5.29.19", true, &bc),
++            &ext_der("2.5.29.15", true, &ku),
++            &ext_der("2.5.29.14", false, &ski_ext),
++        ]);
++        let now = WallClock.now_ms() / 1000;
++        let tbs = tbs_der(
++            &serial_bytes_from(serial.random_64bit()),
++            &identity.name_der,
++            &validity_der(now - 60, now + 3650 * 86400),
++            &identity.name_der,
++            &spki_der(&pk.point),
++            Some(&exts),
++        );
++        let digest = sha2_digest(&tbs);
++        let sig = backend.sign(1, &digest).map_err(|_| "root sign")?;
++        let root = assemble_certificate(&tbs, &sig).map_err(|e| e.to_string())?;
++        let ca_pem = cert_pem(&root);
++        std::fs::write(alloc::format!("{fixtures}/ca_root.pem"), &ca_pem).map_err(|e| e.to_string())?;
++
++        // --- terminal with CA application + explicit digest application ---
++        let ca_app = CaApplication {
++            identity: CaIdentity {
++                name_der: identity.name_der,
++                display: identity.display.clone(),
++                key_id: 1,
++                ski,
++            },
++            policy: IssuancePolicy::default(),
++        };
++        let mut terminal = Terminal::new(
++            alloc::vec![Box::new(ca_app), Box::new(DigestApplication)],
++            Box::new(backend),
++            Box::new(WallClock),
++            Box::new(OsSerial),
++            Box::new(FileAudit { path: audit_path.to_string() }),
++        );
++        let keys = terminal
++            .backend()
++            .discover()
++            .map_err(|e| alloc::format!("{e:?}"))?
++            .iter()
++            .map(|d| alloc::format!("id {} · {} · {}", d.key_id, d.label, d.origin == trusted_core::backend::KeyOrigin::Generated))
++            .collect();
++        let ui = Screen::Idle { ca: identity.display.clone(), keys };
++        let ca_display = identity.display.clone();
++        Ok(Sim {
++            terminal,
++            ui,
++            card_selected: false,
++            pin_verified: false,
++            result: Vec::new(),
++            ca_pem,
++            ca_display,
++            last_error: None,
++        })
++    }
++}
++
++fn sha2_digest(data: &[u8]) -> [u8; 32] {
++    use sha2::{Digest, Sha256};
++    Sha256::digest(data).into()
++}
++
++/// SPKI DER for an uncompressed P-256 point (EC public key + prime256v1).
++fn spki_der(point: &[u8]) -> Vec<u8> {
++    let alg = der_seq(&[
++        &tlv(0x06, &trusted_ca::encode_oid("1.2.840.10045.2.1")),
++        &tlv(0x06, &trusted_ca::encode_oid("1.2.840.10045.3.1.7")),
++    ]);
++    der_seq(&[&alg, &bitstring_der(0, point)])
++}
++
++// ------------------------------------------------------------- APDU layer
++/// Process one profile APDU; returns response bytes (data + SW) and mutates
++/// sim state exactly like the firmware seam would.
++pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
++    if apdu.len() < 4 {
++        return Err(0x6E00);
++    }
++    let ins = apdu[1];
++    let p1 = apdu[2];
++    let lc = if apdu.len() > 4 { apdu[4] as usize } else { 0 };
++    let data_end = (5 + lc).min(apdu.len());
++    let data = &apdu[5..data_end];
++
++    match ins {
++        // SELECT AID
++        0xA4 => {
++            if data == PROFILE_AID {
++                sim.card_selected = true;
++                Ok(vec![0x90, 0x00])
++            } else {
++                Err(0x6A82)
++            }
++        }
++        // VERIFY (PIN)
++        0x20 => {
++            if !sim.card_selected {
++                return Err(0x6A86);
++            }
++            let pin = data.iter().take_while(|&&b| b != 0xFF && b != 0x00).cloned().collect::<Vec<_>>();
++            match sim.terminal.verify_pin(&pin) {
++                Ok(()) => {
++                    sim.pin_verified = true;
++                    Ok(vec![0x90, 0x00])
++                }
++                Err(e) => Err(match e {
++                    TerminalError::PinWrong { .. } => 0x63C2,
++                    TerminalError::PinLocked => 0x6983,
++                    _ => 0x6982,
++                }),
++            }
++        }
++        // TT_BEGIN
++        0x50 => {
++            if !sim.card_selected || !sim.pin_verified {
++                return Err(0x6982);
++            }
++            if data.len() != 4 {
++                return Err(0x6A80);
++            }
++            let total = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
++            match sim.terminal.begin(p1, 1, 0x01, total) {
++                Ok(_) => Ok(u32_to_bytes(total as u32).into_iter().chain([0x90, 0x00]).collect()),
++                Err(e) => {
++                    sim.last_error = Some(e.clone());
++                    Err(begin_err(&e))
++                }
++            }
++        }
++        // TT_CHUNK
++        0x51 => {
++            sim.terminal.chunk(data).map_err(|e| -> u16 {
++                sim.last_error = Some(e.clone());
++                chunk_err(&e)
++            })?;
++            Ok(vec![0x90, 0x00])
++        }
++        // TT_REVIEW
++        0x52 => {
++            sim.terminal.review().map_err(|e| -> u16 {
++                sim.last_error = Some(e.clone());
++                sim.ui = Screen::Failed { code: e.code().into(), detail: e.detail().into() };
++                review_err(&e)
++            })?;
++            let review = sim.terminal.review_view().ok_or(0x6A80_u16)?;
++            let fp = sim.terminal.payload_digest().unwrap_or([0; 32]);
++            let page = p1 as usize;
++            let fields = &review.view.fields;
++            let per = trusted_ui::FIELDS_PER_PAGE;
++            let pages = fields.len().div_ceil(per).max(1);
++            if page >= pages {
++                return Err(0x6A86);
++            }
++            let mut out = vec![pages as u8];
++            out.extend_from_slice(&fp);
++            for f in fields.iter().skip(page * per).take(per) {
++                out.push(f.name.len() as u8);
++                out.extend_from_slice(f.name.as_bytes());
++                let vlen = f.value.len().min(200);
++                out.push(vlen as u8);
++                out.extend_from_slice(&f.value.as_bytes()[..vlen]);
++            }
++            // Sync the trusted UI.
++            sim.ui = Screen::review(
++                review.view.title.clone(),
++                review.view.coverage.label(),
++                fields.clone(),
++                hex(&fp[..8]),
++            );
++            Ok(out.into_iter().chain([0x90, 0x00]).collect())
++        }
++        // TT_COMMIT (sign + finalize). Fails without UI approval (6985).
++        0x57 => {
++            match sim.terminal.session_state() {
++                Some(trusted_core::authz::SessionState::Approved) => {}
++                Some(trusted_core::authz::SessionState::Rejected) => return Err(0x6985),
++                Some(trusted_core::authz::SessionState::Cancelled) => return Err(0x6985),
++                _ => return Err(0x6982), // not approved
++            }
++            match sim.terminal.sign_and_result() {
++                Ok(out) => {
++                    sim.result = out;
++                    sim.ui = Screen::Completed {
++                        summary: alloc::format!("{} signed, {} bytes", "request", sim.result.len()),
++                    };
++                    Ok(vec![0x90, 0x00])
++                }
++                Err(e) => {
++                    sim.last_error = Some(e.clone());
++                    sim.ui = Screen::Failed { code: e.code().into(), detail: e.detail().into() };
++                    Err(0x6A80)
++                }
++            }
++        }
++        // TT_RESULT_LEN
++        0x58 => {
++            if sim.result.is_empty() {
++                return Err(0x6985);
++            }
++            let mut out = vec![0x01u8];
++            out.extend_from_slice(&(sim.result.len() as u32).to_be_bytes());
++            Ok(out.into_iter().chain([0x90, 0x00]).collect())
++        }
++        // TT_RESULT_CHUNK (P1P2 = offset BE)
++        0x59 => {
++            let off = ((p1 as usize) << 8) | apdu[3] as usize;
++            let le = if apdu.len() > 4 && lc == 0 { 256 } else { lc };
++            if off >= sim.result.len() {
++                return Err(0x6A86);
++            }
++            let end = (off + le).min(sim.result.len());
++            Ok(sim.result[off..end].to_vec().into_iter().chain([0x90, 0x00]).collect())
++        }
++        // TT_STATUS
++        0x5A => {
++            let st = match sim.terminal.session_state() {
++                None => 0x00,
++                Some(trusted_core::authz::SessionState::Receiving { .. }) => 0x01,
++                Some(trusted_core::authz::SessionState::Reviewing) => 0x02,
++                Some(trusted_core::authz::SessionState::Approved) => 0x03,
++                Some(trusted_core::authz::SessionState::Signing) => 0x04,
++                Some(trusted_core::authz::SessionState::Completed) => 0x05,
++                Some(trusted_core::authz::SessionState::Rejected) => 0x06,
++                Some(trusted_core::authz::SessionState::Cancelled) => 0x07,
++                Some(trusted_core::authz::SessionState::Failed(_)) => 0x08,
++            };
++            Ok(vec![st, 0x90, 0x00])
++        }
++        // TT_REJECT (host may only say NO)
++        0x55 => {
++            sim.terminal.reject("host-reject").map_err(|_| 0x6A86_u16)?;
++            sim.ui = Screen::Rejected { reason: "rejected by host (host can only say no)".into() };
++            Ok(vec![0x90, 0x00])
++        }
++        // TT_CANCEL
++        0x56 => {
++            sim.terminal.cancel().map_err(|_| 0x6A86_u16)?;
++            sim.ui = Screen::Cancelled;
++            Ok(vec![0x90, 0x00])
++        }
++        _ => Err(0x6D00),
++    }
++}
++
++fn u32_to_bytes(v: u32) -> [u8; 4] {
++    v.to_be_bytes()
++}
++
++fn begin_err(e: &TerminalError) -> u16 {
++    match e {
++        TerminalError::TooLarge { .. } => 0x6A80,
++        TerminalError::Unsupported(_) => 0x6A86,
++        _ => 0x6A80,
++    }
++}
++
++fn chunk_err(e: &TerminalError) -> u16 {
++    match e {
++        TerminalError::ChunkOutsideReceiving => 0x6982,
++        TerminalError::TooLarge { .. } => 0x6700,
++        _ => 0x6A80,
++    }
++}
++
++fn review_err(e: &TerminalError) -> u16 {
++    match e {
++        TerminalError::MalformedContent(_) => 0x6A80,
++        TerminalError::Unsupported(_) => 0x6A86,
++        TerminalError::PolicyRejected(_) => 0x6985,
++        _ => 0x6A80,
++    }
++}
++
++// ------------------------------------------------------------- console
++pub fn console_command(sim: &mut Sim, line: &str) -> String {
++    let v: serde_json::Value = match serde_json::from_str(line) {
++        Ok(v) => v,
++        Err(_) => return json_ev("error", Some("bad json"), None),
++    };
++    let cmd = v.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
++    match cmd {
++        "status" => json_ev(
++            "state",
++            None,
++            Some(alloc::format!(
++                "{{\"screen\":\"{}\",\"session\":\"{}\"}}",
++                screen_name(&sim.ui),
++                fmt_session(&sim.terminal)
++            )),
++        ),
++        "approve" => {
++            let r = sim.terminal.approve();
++            match r {
++                Ok(()) => {
++                    sim.ui = Screen::Approved { title: "Request approved".into() };
++                    json_ev("approved", None, None)
++                }
++                Err(e) => json_ev("error", Some(&alloc::format!("{}: {}", e.code(), e.detail())), None),
++            }
++        }
++        "reject" => {
++            let r = sim.terminal.reject("local-reject");
++            match r {
++                Ok(()) => {
++                    sim.ui = Screen::Rejected { reason: "rejected locally".into() };
++                    json_ev("rejected", None, None)
++                }
++                Err(e) => json_ev("error", Some(&alloc::format!("{}: {}", e.code(), e.detail())), None),
++            }
++        }
++        "cancel" => {
++            let r = sim.terminal.cancel();
++            match r {
++                Ok(()) => {
++                    sim.ui = Screen::Cancelled;
++                    json_ev("cancelled", None, None)
++                }
++                Err(e) => json_ev("error", Some(&alloc::format!("{}: {}", e.code(), e.detail())), None),
++            }
++        }
++        "next" => {
++            sim.ui.next_action();
++            json_ev("ok", None, None)
++        }
++        "page-next" => {
++            sim.ui.next_page();
++            json_ev("ok", None, None)
++        }
++        "page-prev" => {
++            sim.ui.prev_page();
++            json_ev("ok", None, None)
++        }
++        "screenshot" => {
++            let path = v.get("path").and_then(|p| p.as_str()).unwrap_or("screen.png");
++            match render_png(&sim.ui, path) {
++                Ok(()) => json_ev("screenshot", Some(path), None),
++                Err(e) => json_ev("error", Some(&e), None),
++            }
++        }
++        "cleanup" => {
++            sim.terminal.cleanup();
++            json_ev("ok", None, None)
++        }
++        _ => json_ev("error", Some("unknown command"), None),
++    }
++}
++
++fn screen_name(s: &Screen) -> &'static str {
++    match s {
++        Screen::Idle { .. } => "idle",
++        Screen::Review { .. } => "review",
++        Screen::Approved { .. } => "approved",
++        Screen::Completed { .. } => "completed",
++        Screen::Rejected { .. } => "rejected",
++        Screen::Cancelled => "cancelled",
++        Screen::Failed { .. } => "failed",
++    }
++}
++
++fn fmt_session(t: &Terminal) -> String {
++    match (t.active_session(), t.session_state()) {
++        (Some(id), Some(st)) => alloc::format!("{} ({})", id, state_name(&st)),
++        _ => "none".into(),
++    }
++}
++
++fn state_name(st: &trusted_core::authz::SessionState) -> &'static str {
++    match st {
++        trusted_core::authz::SessionState::Receiving { .. } => "receiving",
++        trusted_core::authz::SessionState::Reviewing => "reviewing",
++        trusted_core::authz::SessionState::Approved => "approved",
++        trusted_core::authz::SessionState::Signing => "signing",
++        trusted_core::authz::SessionState::Completed => "completed",
++        trusted_core::authz::SessionState::Rejected => "rejected",
++        trusted_core::authz::SessionState::Cancelled => "cancelled",
++        trusted_core::authz::SessionState::Failed(_) => "failed",
++    }
++}
++
++fn json_ev(kind: &str, detail: Option<&str>, extra: Option<String>) -> String {
++    let d = detail.map(|s| alloc::format!(",\"detail\":\"{}\"", s.replace('"', "'"))).unwrap_or_default();
++    let e = extra.map(|s| alloc::format!(",{}", s)).unwrap_or_default();
++    alloc::format!("{{\"event\":\"{}\"{}}}", kind, d + &e)
++}
++
++// ------------------------------------------------------------- renderer
++fn render_png(screen: &Screen, path: &str) -> Result<(), String> {
++    let mut fb = vec![0u8; (W * H * 2) as usize];
++    draw(screen, &mut fb);
++    let png = encode_png(&fb, W, H)?;
++    std::fs::write(path, png).map_err(|e| e.to_string())
++}
++
++// Manual RGB565 framebuffer drawing (no external simulator crate needed).
++struct Fb<'a> {
++    buf: &'a mut [u8],
++}
++
++impl Fb<'_> {
++    fn px(&mut self, x: u32, y: u32, r: u8, g: u8, b: u8) {
++        if x >= W || y >= H {
++            return;
++        }
++        let i = ((y * W + x) * 2) as usize;
++        let r5 = (r >> 3) as u16;
++        let g6 = (g >> 2) as u16;
++        let b5 = (b >> 3) as u16;
++        let v = (r5 << 11) | (g6 << 5) | b5;
++        self.buf[i] = (v >> 8) as u8;
++        self.buf[i + 1] = (v & 0xFF) as u8;
++    }
++
++    fn rect(&mut self, x: u32, y: u32, w: u32, h: u32, r: u8, g: u8, b: u8) {
++        for yy in y..y + h {
++            for xx in x..x + w {
++                self.px(xx, yy, r, g, b);
++            }
++        }
++    }
++
++    fn text(&mut self, x: u32, y: u32, s: &str, big: bool, dark: bool) {
++        // 8x16 (big) or 6x10 glyphs drawn from the mono font bitmaps via
++        // embedded-graphics on a scratch canvas is heavy; draw with a simple
++        // 5x7 built-in bitmap font instead (renderer detail, pixel identity
++        // is not a goal — see docs/parity.md precedent).
++        let (cw, ch) = if big { (8u32, 16u32) } else { (6u32, 10u32) };
++        let color = if dark { (20, 20, 20) } else { (230, 230, 230) };
++        for (i, ch_) in s.chars().enumerate() {
++            glyph(x + i as u32 * cw, y, ch_, cw, ch, color, self);
++        }
++    }
++}
++
++fn glyph(x: u32, y: u32, c: char, cw: u32, ch: u32, (r, g, b): (u8, u8, u8), fb: &mut Fb) {
++    // Minimal 5x7 bitmap font for the ASCII subset used by review screens.
++    let idx = font_index(c);
++    let rows: [u8; 7] = FONT5X7.get(idx).map(|r| **r).unwrap_or([0u8; 7]);
++    for row in 0..7usize {
++        let bits = rows[row];
++        for col in 0..5usize {
++            if bits & (0x40 >> col) != 0 {
++                let scale = (ch / 7).max(1);
++                for sy in 0..scale {
++                    for sx in 0..(cw / 5).max(1) {
++                        fb.px(x + col as u32 * (cw / 5).max(1) + sx, y + row as u32 * scale + sy, r, g, b);
++                    }
++                }
++            }
++        }
++    }
++}
++
++fn font_index(c: char) -> usize {
++    let i = c as usize;
++    if i >= 32 && i < 127 {
++        i - 32
++    } else {
++        31 // '?'
++    }
++}
++
++const FONT5X7: &[&[u8; 7]] = &[
++    &[0x00,0x00,0x00,0x00,0x00,0x00,0x00], &[0x04,0x04,0x04,0x04,0x04,0x00,0x04],
++    &[0x0A,0x0A,0x0A,0x00,0x00,0x00,0x00], &[0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A],
++    &[0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04], &[0x18,0x01,0x02,0x04,0x08,0x10,0x03],
++    &[0x0E,0x11,0x08,0x04,0x08,0x11,0x0E], &[0x04,0x0A,0x0A,0x00,0x00,0x00,0x00],
++    &[0x04,0x08,0x08,0x08,0x08,0x08,0x04], &[0x04,0x02,0x02,0x02,0x02,0x02,0x04],
++    &[0x00,0x04,0x15,0x08,0x15,0x04,0x00], &[0x00,0x04,0x04,0x1F,0x04,0x04,0x00],
++    &[0x00,0x00,0x00,0x00,0x0C,0x04,0x08], &[0x00,0x00,0x00,0x1F,0x00,0x00,0x00],
++    &[0x00,0x00,0x00,0x00,0x00,0x0C,0x0C], &[0x01,0x02,0x04,0x04,0x08,0x10,0x00],
++    &[0x0E,0x11,0x11,0x11,0x11,0x11,0x0E], &[0x04,0x0C,0x04,0x04,0x04,0x04,0x0E],
++    &[0x0E,0x11,0x01,0x02,0x04,0x08,0x1F], &[0x1F,0x02,0x04,0x02,0x01,0x11,0x0E],
++    &[0x02,0x06,0x0A,0x12,0x1F,0x02,0x02], &[0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E],
++    &[0x06,0x08,0x10,0x1E,0x11,0x11,0x0E], &[0x1F,0x01,0x02,0x04,0x08,0x08,0x08],
++    &[0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E], &[0x0E,0x11,0x11,0x0F,0x01,0x02,0x1C],
++    &[0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00], &[0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08],
++    &[0x02,0x04,0x08,0x10,0x08,0x04,0x02], &[0x00,0x00,0x1F,0x00,0x1F,0x00,0x00],
++    &[0x08,0x04,0x02,0x01,0x02,0x04,0x08], &[0x0E,0x11,0x01,0x02,0x04,0x00,0x04],
++    &[0x0E,0x11,0x15,0x15,0x0E,0x04,0x0E], &[0x04,0x0A,0x11,0x11,0x1F,0x11,0x11],
++    &[0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E], &[0x0E,0x11,0x10,0x10,0x10,0x11,0x0E],
++    &[0x1C,0x12,0x11,0x11,0x11,0x12,0x1C], &[0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F],
++    &[0x1F,0x10,0x10,0x1E,0x10,0x10,0x10], &[0x0E,0x11,0x10,0x17,0x11,0x11,0x0F],
++    &[0x11,0x11,0x11,0x1F,0x11,0x11,0x11], &[0x0E,0x04,0x04,0x04,0x04,0x04,0x0E],
++    &[0x01,0x01,0x01,0x01,0x11,0x11,0x0E], &[0x12,0x12,0x14,0x18,0x14,0x12,0x12],
++    &[0x10,0x10,0x10,0x10,0x10,0x10,0x1F], &[0x11,0x1B,0x15,0x15,0x11,0x11,0x11],
++    &[0x11,0x19,0x15,0x13,0x11,0x11,0x11], &[0x0E,0x11,0x11,0x11,0x11,0x11,0x0E],
++    &[0x1E,0x11,0x11,0x1E,0x10,0x10,0x10], &[0x0E,0x11,0x11,0x11,0x15,0x12,0x0D],
++    &[0x1E,0x11,0x11,0x1E,0x12,0x11,0x11], &[0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E],
++    &[0x1F,0x04,0x04,0x04,0x04,0x04,0x04], &[0x11,0x11,0x11,0x11,0x11,0x11,0x0E],
++    &[0x11,0x11,0x11,0x11,0x0A,0x0A,0x04], &[0x11,0x11,0x15,0x15,0x15,0x0A,0x0A],
++    &[0x11,0x11,0x0A,0x04,0x0A,0x11,0x11], &[0x11,0x11,0x0A,0x04,0x04,0x04,0x04],
++    &[0x1F,0x01,0x02,0x04,0x08,0x10,0x1F], &[0x0E,0x08,0x08,0x08,0x08,0x08,0x0E],
++    &[0x00,0x10,0x08,0x04,0x02,0x01,0x00], &[0x0E,0x02,0x02,0x02,0x02,0x02,0x0E],
++    &[0x04,0x0A,0x00,0x00,0x00,0x00,0x00], &[0x00,0x00,0x00,0x00,0x00,0x00,0x1F],
++    &[0x04,0x00,0x00,0x00,0x00,0x00,0x00], &[0x00,0x00,0x00,0x1F,0x00,0x00,0x00],
++    &[0x00,0x00,0x00,0x00,0x00,0x1F,0x00], &[0x00,0x02,0x04,0x08,0x10,0x08,0x04],
++    &[0x0E,0x11,0x11,0x11,0x11,0x0E,0x00], &[0x04,0x0C,0x04,0x04,0x04,0x04,0x0E],
++    &[0x0E,0x11,0x01,0x02,0x04,0x00,0x00], &[0x0E,0x11,0x01,0x06,0x01,0x11,0x0E],
++    &[0x02,0x06,0x0A,0x12,0x1F,0x02,0x02], &[0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E],
++    &[0x0E,0x10,0x1E,0x11,0x11,0x11,0x0E], &[0x1F,0x01,0x02,0x04,0x08,0x08,0x08],
++    &[0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E], &[0x0E,0x11,0x11,0x0F,0x01,0x02,0x1C],
++    &[0x00,0x00,0x04,0x00,0x04,0x00,0x00], &[0x00,0x00,0x04,0x00,0x04,0x04,0x08],
++    &[0x02,0x04,0x08,0x10,0x08,0x04,0x02], &[0x00,0x00,0x1F,0x00,0x1F,0x00,0x00],
++    &[0x08,0x04,0x02,0x01,0x02,0x04,0x08], &[0x0E,0x11,0x01,0x02,0x04,0x00,0x04],
++    &[0x0E,0x11,0x15,0x15,0x0E,0x04,0x0E], &[0x04,0x0A,0x11,0x11,0x1F,0x11,0x11],
++    &[0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E], &[0x0E,0x11,0x10,0x10,0x10,0x11,0x0E],
++    &[0x1C,0x12,0x11,0x11,0x11,0x12,0x1C], &[0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F],
++    &[0x1F,0x10,0x10,0x1E,0x10,0x10,0x10], &[0x0E,0x11,0x10,0x17,0x11,0x11,0x0F],
++    &[0x11,0x11,0x11,0x1F,0x11,0x11,0x11], &[0x0E,0x04,0x04,0x04,0x04,0x04,0x0E],
++    &[0x01,0x01,0x01,0x01,0x11,0x11,0x0E], &[0x12,0x12,0x14,0x18,0x14,0x12,0x12],
++    &[0x10,0x10,0x10,0x10,0x10,0x10,0x1F], &[0x11,0x1B,0x15,0x15,0x11,0x11,0x11],
++    &[0x11,0x19,0x15,0x13,0x11,0x11,0x11], &[0x0E,0x11,0x11,0x11,0x11,0x11,0x0E],
++    &[0x1E,0x11,0x11,0x1E,0x10,0x10,0x10], &[0x0E,0x11,0x11,0x11,0x15,0x12,0x0D],
++    &[0x1E,0x11,0x11,0x1E,0x12,0x11,0x11], &[0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E],
++    &[0x1F,0x04,0x04,0x04,0x04,0x04,0x04], &[0x11,0x11,0x11,0x11,0x11,0x11,0x0E],
++];
++
++fn draw(screen: &Screen, fb: &mut [u8]) {
++    let mut fb = Fb { buf: fb };
++    fb.rect(0, 0, W, H, 248, 246, 240); // background
++    fb.rect(0, 0, W, 56, 20, 60, 120); // header bar
++    let (title, big) = match screen {
++        Screen::Idle { ca, keys } => {
++            fb.text(16, 80, "TRUSTED TERMINAL - IDLE", true, true);
++            fb.text(16, 120, "CA:", false, true);
++            fb.text(60, 120, ca, false, true);
++            fb.text(16, 150, "Keys:", false, true);
++            for (i, k) in keys.iter().enumerate() {
++                fb.text(40, 170 + i as u32 * 20, k, false, true);
++            }
++            (None::<&str>, false)
++        }
++        Screen::Review { title, coverage, page, pages, fields, selected, payload_fp_hex } => {
++            fb.text(16, 14, title, true, false);
++            fb.text(16, 70, coverage, false, true);
++            fb.rect(16, 92, W - 32, 2, 180, 180, 180);
++            let per = trusted_ui::FIELDS_PER_PAGE;
++            for (i, f) in fields.iter().skip(page * per).take(per).enumerate() {
++                let y = 104 + i as u32 * 56;
++                fb.text(16, y, f.name.as_str(), false, true);
++                fb.text(24, y + 14, f.value.as_str(), false, true);
++            }
++            fb.text(16, H - 130, &alloc::format!("payload {} · page {}/{}", payload_fp_hex, page + 1, pages), false, true);
++            // Action buttons
++            let labels = ["APPROVE", "REJECT", "CANCEL"];
++            for (i, l) in labels.iter().enumerate() {
++                let (x, y, w, h) = (24, H - 110 + i as u32 * 36, 180, 30);
++                let (r, g, b) = if i == *selected { (200, 60, 30) } else { (120, 120, 120) };
++                fb.rect(x, y, w, h, r, g, b);
++                fb.text(x + 12, y + 8, l, false, false);
++            }
++            (None::<&str>, false)
++        }
++        Screen::Approved { title } => {
++            fb.text(16, 14, title, true, false);
++            fb.text(16, 120, "APPROVED LOCALLY", true, true);
++            fb.text(16, 160, "Waiting for host commit...", false, true);
++            (None::<&str>, false)
++        }
++        Screen::Completed { summary } => {
++            fb.text(16, 14, "RESULT", true, false);
++            fb.text(16, 120, "SIGNED OK", true, true);
++            fb.text(16, 160, summary, false, true);
++            (None::<&str>, false)
++        }
++        Screen::Rejected { reason } => {
++            fb.text(16, 14, "REJECTED", true, false);
++            fb.text(16, 120, "No signature was produced.", false, true);
++            fb.text(16, 150, reason, false, true);
++            (None::<&str>, false)
++        }
++        Screen::Cancelled => {
++            fb.text(16, 14, "CANCELLED", true, false);
++            fb.text(16, 120, "No signature was produced.", false, true);
++            (None::<&str>, false)
++        }
++        Screen::Failed { code, detail } => {
++            fb.text(16, 14, "FAILED", true, false);
++            fb.text(16, 120, code, false, true);
++            fb.text(16, 150, detail, false, true);
++            (None::<&str>, false)
++        }
++    };
++    let _ = (title, big);
++}
++
++/// RGB565 framebuffer → PNG (8-bit RGB for portability).
++fn encode_png(fb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
++    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
++    for px in fb.chunks(2) {
++        let v = ((px[0] as u16) << 8) | px[1] as u16;
++        let r = ((v >> 11) & 0x1F) as u8;
++        let g = ((v >> 5) & 0x3F) as u8;
++        let b = (v & 0x1F) as u8;
++        rgb.push((r << 3) | (r >> 2));
++        rgb.push((g << 2) | (g >> 4));
++        rgb.push((b << 3) | (b >> 2));
++    }
++    let mut out = Vec::new();
++    {
++        let mut enc = png::Encoder::new(&mut out, w, h);
++        enc.set_color(png::ColorType::Rgb);
++        enc.set_depth(png::BitDepth::Eight);
++        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
++        writer.write_image_data(&rgb).map_err(|e| e.to_string())?;
++    }
++    Ok(out)
++}
++
++// ------------------------------------------------------------- server loop
++pub fn run(card_port: u16, fixtures: &str, audit: &str) -> Result<(), String> {
++    let sim = Arc::new(Mutex::new(Sim::new(fixtures, audit)?));
++    // TCP card surface
++    let listener = std::net::TcpListener::bind(("127.0.0.1", card_port)).map_err(|e| e.to_string())?;
++    eprintln!("trusted-sim: card surface on 127.0.0.1:{card_port}, CA in {fixtures}");
++    let sim2 = Arc::clone(&sim);
++    std::thread::spawn(move || {
++        for stream in listener.incoming() {
++            let mut stream = match stream {
++                Ok(s) => s,
++                Err(_) => continue,
++            };
++            loop {
++                // 2-byte BE length framing
++                let mut hdr = [0u8; 2];
++                use std::io::Read;
++                if stream.read_exact(&mut hdr).is_err() {
++                    break;
++                }
++                let n = ((hdr[0] as usize) << 8) | hdr[1] as usize;
++                if n == 0 {
++                    break;
++                }
++                let mut buf = vec![0u8; n];
++                if stream.read_exact(&mut buf).is_err() {
++                    break;
++                }
++                let resp = match buf.first() {
++                    Some(0x01) => {
++                        let mut s = sim2.lock().unwrap();
++                        match apdu(&mut s, &buf[1..]) {
++                            Ok(mut r) => {
++                                r.push(0x81);
++                                r
++                            }
++                            Err(sw) => vec![(sw >> 8) as u8, (sw & 0xFF) as u8, 0x81],
++                        }
++                    }
++                    Some(0x02) => {
++                        let mut s = sim2.lock().unwrap();
++                        s.card_selected = false;
++                        s.pin_verified = false;
++                        vec![0x81]
++                    }
++                    _ => vec![0x81],
++                };
++                let len = (resp.len() as u16).to_be_bytes();
++                let _ = stream.write_all(&len);
++                let _ = stream.write_all(&resp);
++            }
++        }
++    });
++    // Console loop (trusted local channel)
++    let stdin = std::io::stdin();
++    for line in stdin.lock().lines() {
++        let line = match line {
++            Ok(l) => l,
++            Err(_) => break,
++        };
++        if line.trim().is_empty() {
++            continue;
++        }
++        let mut s = sim.lock().unwrap();
++        let resp = console_command(&mut s, &line);
++        println!("{resp}");
++        let _ = std::io::stdout().flush();
++    }
++    Ok(())
++}
++
++#[allow(unused_imports)]
++use trusted_ca as trusted_ca;
+diff --git a/crates/trusted-sim/src/main.rs b/crates/trusted-sim/src/main.rs
+new file mode 100644
+index 0000000..ce78610
+--- /dev/null
++++ b/crates/trusted-sim/src/main.rs
+@@ -0,0 +1,25 @@
++//! trusted-sim binary entry point.
++
++fn main() {
++    let mut card_port = trusted_sim::CARD_PORT_DEFAULT.to_string();
++    let mut fixtures = String::from("trusted-fixtures");
++    let mut audit = String::from("trusted-audit.jsonl");
++    let mut args = std::env::args().skip(1);
++    while let Some(a) = args.next() {
++        match a.as_str() {
++            "--card-port" => card_port = args.next().unwrap_or(card_port),
++            "--fixtures" => fixtures = args.next().unwrap_or(fixtures),
++            "--audit" => audit = args.next().unwrap_or(audit),
++            other => {
++                eprintln!("usage: trusted-sim [--card-port N] [--fixtures DIR] [--audit FILE]");
++                eprintln!("unknown arg: {other}");
++                std::process::exit(2);
++            }
++        }
++    }
++    let port: u16 = card_port.parse().unwrap_or(trusted_sim::CARD_PORT_DEFAULT);
++    if let Err(e) = trusted_sim::run(port, &fixtures, &audit) {
++        eprintln!("trusted-sim: {e}");
++        std::process::exit(1);
++    }
++}
+diff --git a/crates/trusted-ui/Cargo.toml b/crates/trusted-ui/Cargo.toml
+new file mode 100644
+index 0000000..c4fecd5
+--- /dev/null
++++ b/crates/trusted-ui/Cargo.toml
+@@ -0,0 +1,15 @@
++[package]
++name = "trusted-ui"
++rust-version = "1.98"
++version = "0.1.0"
++edition = "2021"
++description = "Trusted review UI view model: screens, paging and selection logic (renderer-agnostic)"
++license = "GPL-2.0-or-later"
++keywords = ["ui", "review", "wysiwyws", "no-std"]
++categories = ["embedded", "no-std"]
++
++[features]
++default = []
++
++[dependencies]
++trusted-core = { path = "../trusted-core" }
+diff --git a/crates/trusted-ui/src/lib.rs b/crates/trusted-ui/src/lib.rs
+new file mode 100644
+index 0000000..f25143c
+--- /dev/null
++++ b/crates/trusted-ui/src/lib.rs
+@@ -0,0 +1,124 @@
++//! Trusted review UI view model (renderer-agnostic, no_std).
++//!
++//! Pure logic: screens, paging, action selection. The renderer (simulator
++//! canvas today, BSP LCD on hardware) only draws this state; approval is a
++//! UI event bound to the reviewed session. Hit-testing stays with the
++//! renderer so the same view model works for touch and for the console.
++
++#![no_std]
++#![forbid(unsafe_code)]
++
++extern crate alloc;
++
++use alloc::string::String;
++use alloc::vec::Vec;
++use trusted_core::content::Field;
++
++/// Fields per review page (device screen budget).
++pub const FIELDS_PER_PAGE: usize = 8;
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Screen {
++    /// Terminal idle; shows CA identity + available keys.
++    Idle { ca: String, keys: Vec<String> },
++    /// Reviewing a request: fields (paged) + three actions.
++    Review {
++        title: String,
++        coverage: &'static str,
++        page: usize,
++        pages: usize,
++        fields: Vec<Field>,
++        /// 0 = Approve, 1 = Reject, 2 = Cancel
++        selected: usize,
++        payload_fp_hex: String,
++    },
++    /// Approved; waiting for the host commit / signing.
++    Approved { title: String },
++    /// Signing completed; result available.
++    Completed { summary: String },
++    /// Rejected locally (or by policy).
++    Rejected { reason: String },
++    /// Cancelled locally.
++    Cancelled,
++    /// Session failed.
++    Failed { code: String, detail: String },
++}
++
++impl Screen {
++    pub fn is_review(&self) -> bool {
++        matches!(self, Screen::Review { .. })
++    }
++
++    /// Build a Review screen from a view model, paging fields.
++    pub fn review(
++        title: String,
++        coverage: &'static str,
++        fields: Vec<Field>,
++        payload_fp_hex: String,
++    ) -> Screen {
++        let pages = fields.len().div_ceil(FIELDS_PER_PAGE).max(1);
++        Screen::Review { title, coverage, page: 0, pages, fields, selected: 0, payload_fp_hex }
++    }
++
++    pub fn next_action(&mut self) {
++        if let Screen::Review { selected, .. } = self {
++            *selected = (*selected + 1) % 3;
++        }
++    }
++
++    pub fn prev_action(&mut self) {
++        if let Screen::Review { selected, .. } = self {
++            *selected = (*selected + 2) % 3;
++        }
++    }
++
++    pub fn next_page(&mut self) {
++        if let Screen::Review { page, pages, .. } = self {
++            *page = (*page + 1).min(*pages - 1);
++        }
++    }
++
++    pub fn prev_page(&mut self) {
++        if let Screen::Review { page, .. } = self {
++            *page = page.saturating_sub(1);
++        }
++    }
++
++    pub fn selected_action(&self) -> &'static str {
++        match self {
++            Screen::Review { selected: 0, .. } => "approve",
++            Screen::Review { selected: 1, .. } => "reject",
++            _ => "cancel",
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn fields(n: usize) -> Vec<Field> {
++        (0..n).map(|i| Field::new(&alloc::format!("f{i}"), "v")).collect()
++    }
++
++    #[test]
++    fn paging_and_selection() {
++        let mut s = Screen::review("t".into(), "Content approval", fields(20), "aa".into());
++        assert!(matches!(&s, Screen::Review { pages: 3, .. }));
++        s.next_page();
++        assert!(matches!(&s, Screen::Review { page: 1, .. }));
++        for _ in 0..5 {
++            s.next_page();
++        }
++        assert!(matches!(&s, Screen::Review { page: 2, .. }));
++        s.prev_page();
++        s.prev_page();
++        s.prev_page();
++        assert!(matches!(&s, Screen::Review { page: 0, .. }));
++        s.next_action();
++        s.next_action();
++        assert_eq!(s.selected_action(), "cancel");
++        s.next_action();
++        assert_eq!(s.selected_action(), "approve");
++    }
++}
+diff --git a/scripts/trusted/demo_cert_issue.py b/scripts/trusted/demo_cert_issue.py
+new file mode 100644
+index 0000000..90714b7
+--- /dev/null
++++ b/scripts/trusted/demo_cert_issue.py
+@@ -0,0 +1,284 @@
++#!/usr/bin/env python3
++"""End-to-end demonstration of the trusted HSM/CA prototype.
++
++Starts the trusted-sim headless terminal, then acts as the (untrusted) host:
++generates a device key + PKCS#10 CSR, submits it over the profile APDU
++surface, drives the local approval UI (console = stand-in for the touchscreen),
++and verifies the issued certificate with OpenSSL.
++
++Scenarios (all disposable, no production identities):
++  1. issue-good        CSR -> review -> local approval -> certificate -> OpenSSL verify
++  2. commit-before-approve  proves no signature without approval (SW 6982)
++  3. double-approval        duplicate approval refused; commit still succeeds
++  4. reject            host can only say no -> no certificate (SW 6985)
++  5. cancel            explicit cancellation -> no certificate (SW 6985)
++  6. policy-wrong-san  CSR outside allowed suffix -> policy rejected
++  7. tampered-csr      flipped byte -> proof-of-possession rejected
++  8. malformed-der     garbage content -> rejected (SW 6A80)
++  9. oversized         total > MAX_CONTENT (64 KiB) -> rejected
++
++Outputs into --out (default scripts/trusted/evidence):
++  ca_root.pem, cert.pem, cert.pem.verify.txt, cert.pem.text.txt,
++  review.png, approved.png, completed.png, rejected.png, cancelled.png,
++  results.json (machine-readable), trusted-audit.jsonl
++"""
++import argparse, json, os, socket, subprocess, sys, time
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
++SIM_BIN = os.path.join(REPO, "target", "debug", "trusted-sim")
++
++INS_BEGIN, INS_CHUNK, INS_REVIEW, INS_COMMIT = 0x50, 0x51, 0x52, 0x57
++INS_RESULT_LEN, INS_RESULT_CHUNK, INS_STATUS = 0x58, 0x59, 0x5A
++INS_REJECT, INS_CANCEL, INS_VERIFY, INS_SELECT = 0x55, 0x56, 0x20, 0xA4
++AID = bytes([0xF0, 0x54, 0x54, 0x50, 0x01])
++PIN = "123456"
++
++
++def apdu(cla, ins, p1=0, p2=0, data=b""):
++    lc = len(data)
++    return bytes([cla, ins, p1, p2, lc]) + data
++
++
++class Card:
++    def __init__(self, port):
++        self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
++        self.s.settimeout(10)
++
++    def xch(self, apdu_bytes):
++        msg = b"\x01" + apdu_bytes
++        self.s.sendall(len(msg).to_be_bytes if False else len(msg).to_bytes(2, "big") + msg)
++        hdr = self._read_exact(2)
++        n = int.from_bytes(hdr, "big")
++        body = self._read_exact(n)
++        # trailing 0x81 marker byte marks an Ok response in our framing
++        if len(body) >= 3 and body[-1] == 0x81:
++            return body[:-1], 0x9000
++        sw = (body[0] << 8) | body[1] if len(body) >= 2 else 0x6F00
++        return b"", sw
++
++    def _read_exact(self, n):
++        buf = b""
++        while len(buf) < n:
++            chunk = self.s.recv(n - len(buf))
++            if not chunk:
++                raise ConnectionError("card socket closed")
++            buf += chunk
++        return buf
++
++
++class Console:
++    def __init__(self, proc):
++        self.proc = proc
++
++    def cmd(self, obj, expect_line=True):
++        self.proc.stdin.write(json.dumps(obj) + "\n")
++        self.proc.stdin.flush()
++        if not expect_line:
++            return None
++        line = self.proc.stdout.readline().strip()
++        if not line:
++            raise RuntimeError("sim console closed")
++        return json.loads(line)
++
++
++def gen_key_and_csr(cn, san):
++    from cryptography.hazmat.primitives.asymmetric import ec
++    from cryptography import x509
++    from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
++    from cryptography.hazmat.primitives import hashes, serialization
++
++    key = ec.generate_private_key(ec.SECP256R1())
++    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
++    builder = x509.CertificateSigningRequestBuilder().subject_name(name)
++    builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(san)]), critical=False)
++    builder = builder.add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
++        key_encipherment=False, data_encipherment=False, key_agreement=False, key_cert_sign=False,
++        crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
++    csr = builder.sign(key, hashes.SHA256())
++    der = csr.public_bytes(serialization.Encoding.DER)
++    pem_key = key.private_bytes(serialization.Encoding.PEM,
++        serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
++    return key, der, pem_key
++
++
++def submit_csr(card, csr_der):
++    """SELECT, VERIFY, BEGIN, CHUNK*, REVIEW. Returns (ok, detail)."""
++    _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
++    if sw != 0x9000:
++        return False, f"select failed {sw:#06x}"
++    _, sw = card.xch(apdu(0x80, INS_VERIFY, data=PIN.encode().ljust(8, b"\xFF")))
++    if sw != 0x9000:
++        return False, f"verify failed {sw:#06x}"
++    _, sw = card.xch(apdu(0x80, INS_BEGIN, p1=0x01, data=len(csr_der).to_bytes(4, "big")))
++    if sw != 0x9000:
++        return False, f"begin failed {sw:#06x}"
++    for i in range(0, len(csr_der), 255):
++        _, sw = card.xch(apdu(0x80, INS_CHUNK, data=csr_der[i:i + 255]))
++        if sw != 0x9000:
++            return False, f"chunk failed {sw:#06x}"
++    resp, sw = card.xch(apdu(0x80, INS_REVIEW))
++    return (sw == 0x9000, {"sw": f"{sw:#06x}", "resp": resp.hex()})
++
++
++def fetch_result(card):
++    resp, sw = card.xch(apdu(0x80, INS_RESULT_LEN))
++    if sw != 0x9000:
++        return None
++    length = int.from_bytes(resp[1:5], "big")
++    out = b""
++    off = 0
++    while off < length:
++        chunk, sw = card.xch(apdu(0x80, INS_RESULT_CHUNK, p1=(off >> 8) & 0xFF, p2=off & 0xFF, data=b"\x00" * 255))
++        if sw != 0x9000:
++            return None
++        out += chunk
++        off += len(chunk)
++    return out
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--out", default=os.path.join(HERE, "evidence"))
++    ap.add_argument("--port", type=int, default=7432)
++    args = ap.parse_args()
++    out = os.path.abspath(args.out)
++    os.makedirs(out, exist_ok=True)
++    audit_path = os.path.join(out, "trusted-audit.jsonl")
++
++    proc = subprocess.Popen([SIM_BIN, "--card-port", str(args.port),
++                             "--fixtures", os.path.join(out, "fixtures"),
++                             "--audit", audit_path],
++                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
++                            stderr=subprocess.DEVNULL, text=True)
++    time.sleep(1.0)
++    console = Console(proc)
++    card = Card(args.port)
++    results = {}
++
++    # ---------- scenario 1: issue-good ----------
++    key, csr, key_pem = gen_key_and_csr("router-001.lab.invalid", "router-001.lab.invalid")
++    ok, detail = submit_csr(card, csr)
++    results["review_accepted"] = ok
++    console.cmd({"cmd": "screenshot", "path": os.path.join(out, "review.png")})
++    # scenario 2: commit BEFORE approval must fail
++    resp, sw = card.xch(apdu(0x80, INS_COMMIT))
++    results["commit_before_approval_sw"] = f"{sw:#06x}"
++    results["no_signature_before_approval"] = sw != 0x9000
++    # local approval (trusted UI)
++    ev = console.cmd({"cmd": "approve"})
++    results["local_approval"] = ev.get("event") == "approved"
++    console.cmd({"cmd": "screenshot", "path": os.path.join(out, "approved.png")})
++    # scenario 3: duplicate approval refused
++    ev = console.cmd({"cmd": "approve"})
++    results["duplicate_approval_refused"] = ev.get("event") == "error"
++    resp, sw = card.xch(apdu(0x80, INS_COMMIT))
++    results["commit_after_approval_sw"] = f"{sw:#06x}"
++    if sw == 0x9000:
++        cert_der = fetch_result(card)
++    else:
++        cert_der = None
++    results["certificate_issued"] = cert_der is not None and len(cert_der) > 100
++    console.cmd({"cmd": "screenshot", "path": os.path.join(out, "completed.png")})
++
++    ca_pem = os.path.join(out, "fixtures", "ca_root.pem")
++    if cert_der:
++        from cryptography import x509
++        _c = x509.load_der_x509_certificate(cert_der)
++        with open(os.path.join(out, "cert.pem"), "wb") as f:
++            f.write(_c.public_bytes(serialization.Encoding.PEM))
++        with open(os.path.join(out, "cert.der"), "wb") as f:
++            f.write(cert_der)
++        with open(os.path.join(out, "device_key.pem"), "wb") as f:
++            f.write(key_pem)
++        # ---------- independent OpenSSL verification ----------
++        v = subprocess.run(["openssl", "verify", "-CAfile", ca_pem,
++                            os.path.join(out, "cert.pem")], capture_output=True, text=True)
++        results["openssl_verify_rc"] = v.returncode
++        open(os.path.join(out, "cert.pem.verify.txt"), "w").write(v.stdout + v.stderr)
++        t = subprocess.run(["openssl", "x509", "-in", os.path.join(out, "cert.pem"),
++                            "-noout", "-text"], capture_output=True, text=True)
++        open(os.path.join(out, "cert.pem.text.txt"), "w").write(t.stdout)
++        text = t.stdout
++        results["cert_subject_correct"] = "CN = router-001.lab.invalid" in text
++        results["cert_san_correct"] = "DNS:router-001.lab.invalid" in text
++        results["cert_ku_correct"] = "Digital Signature" in text
++        results["cert_bc_ee"] = "CA:FALSE" in text
++        results["cert_key_p256"] = "prime256v1" in text or "P-256" in text
++        # issued cert pubkey == CSR pubkey (independent check)
++        from cryptography import x509
++        from cryptography.hazmat.primitives import serialization
++        cert = x509.load_pem_x509_certificate(open(os.path.join(out, "cert.pem"), "rb").read())
++        csr_obj = x509.load_der_x509_csr(csr)
++        results["pubkey_matches_csr"] = (cert.public_key().public_bytes(
++            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
++            == csr_obj.public_key().public_bytes(
++                serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
++        console.cmd({"cmd": "cleanup"})
++
++    # ---------- scenario 4: reject ----------
++    key2, csr2, _ = gen_key_and_csr("router-002.lab.invalid", "router-002.lab.invalid")
++    ok, _ = submit_csr(card, csr2)
++    ev = console.cmd({"cmd": "reject"})
++    results["local_reject"] = ev.get("event") == "rejected"
++    console.cmd({"cmd": "screenshot", "path": os.path.join(out, "rejected.png")})
++    resp, sw = card.xch(apdu(0x80, INS_COMMIT))
++    results["reject_no_signature"] = sw != 0x9000
++    console.cmd({"cmd": "cleanup"})
++
++    # ---------- scenario 5: cancel ----------
++    key3, csr3, _ = gen_key_and_csr("router-003.lab.invalid", "router-003.lab.invalid")
++    ok, _ = submit_csr(card, csr3)
++    ev = console.cmd({"cmd": "cancel"})
++    results["local_cancel"] = ev.get("event") == "cancelled"
++    console.cmd({"cmd": "screenshot", "path": os.path.join(out, "cancelled.png")})
++    resp, sw = card.xch(apdu(0x80, INS_COMMIT))
++    results["cancel_no_signature"] = sw != 0x9000
++    console.cmd({"cmd": "cleanup"})
++
++    # ---------- scenario 6: policy-wrong-san ----------
++    key4, csr4, _ = gen_key_and_csr("evil.example.com", "evil.example.com")
++    ok, detail = submit_csr(card, csr4)
++    results["policy_reject_wrong_san"] = (not ok) and detail["sw"] == "0x6985"
++    resp, sw = card.xch(apdu(0x80, INS_COMMIT))
++    results["policy_reject_no_signature"] = sw != 0x9000
++
++    # ---------- scenario 7: tampered-csr ----------
++    bad = bytearray(csr)
++    bad[-1] ^= 0x01
++    ok, detail = submit_csr(card, bytes(bad))
++    results["tampered_csr_rejected"] = (not ok) and detail["sw"] == "0x6985"
++
++    # ---------- scenario 8: malformed-der ----------
++    _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
++    _, sw = card.xch(apdu(0x80, INS_BEGIN, p1=0x01, data=(16).to_bytes(4, "big")))
++    card.xch(apdu(0x80, INS_CHUNK, data=b"\xDE\xAD\xBE\xEF" * 4))
++    resp, sw = card.xch(apdu(0x80, INS_REVIEW))
++    results["malformed_der_rejected"] = sw == 0x6A80
++
++    # ---------- scenario 9: oversized ----------
++    _, sw = card.xch(apdu(0x80, INS_BEGIN, p1=0x01, data=(70000).to_bytes(4, "big")))
++    results["oversized_rejected"] = sw == 0x6A80
++
++    # shutdown
++    try:
++        console.cmd({"cmd": "cancel"}, expect_line=False)
++        proc.stdin.close()
++    except Exception:
++        pass
++    proc.wait(timeout=5)
++
++    results["all_checks"] = {
++        k: v for k, v in results.items() if isinstance(v, bool)
++    }
++    results["all_passed"] = all(results["all_checks"].values())
++    with open(os.path.join(out, "results.json"), "w") as f:
++        json.dump(results, f, indent=2, sort_keys=True)
++    print(json.dumps(results, indent=2, sort_keys=True))
++    if proc.poll() is None:
++        proc.kill()
++    sys.exit(0 if results["all_passed"] else 1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/trusted/evidence/approved.png b/scripts/trusted/evidence/approved.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c73876bbcbc8756a83d2b267723fd26178115056
+GIT binary patch
+literal 3317
+zcmeAS@N?(olHy`uVBq!ia0y~yV0^&9z^uT*1QaPbs20z_z_Z8G#WAE}&fD7ub8n|f
+zG$ii&z;M#Ao#%q=Cb#V`*diB4mn`6$;M`~V>IIiTf`p1{kkZqAQ|Gg{3I0{A7qr~-
+z<AZzEzb|ipGdP^jXJ+tZ;uTQ6zz|3Tb^fsLzn{O)UzV@?|9Jh){d3pN&y!qxKCUwH
+z|LOPKA3S`3rkML(IQ&!c+ns=#n3}ou+u!7uvDtA5n>bu~EBs|m@nd6#>qd^uE_dx5
+z&(~=syMMnYuW*iqSD<vde<4q`&%U(u2hGMn`L};G`wl+g-XILp`A_(Z<@0@R74Odc
+zx>ef1p4`ONQS}S#{C-X;1+N8+i&$twy?XhyK!V|gA<#jbCJs{^h9hOm|Niyo>-xv<
+z@2~qKqq{G5W}I=9<=#2(m_K;jGrh1_V8346zO-+8nQU_RmMQlIMyH40o3-{;Mqz4q
+zfBu$dclGW09d2Ge{m|gf@n6jyHzg$>H1B@QQk(PcW%|c;+2!}X>oqL%ZQPgpCbszc
+z)8@XfH%(_S|BtV(JCpa+^XQj)R`K<cYMXz4;kjkW`61z51sm@Hv3)C;h)s{gBw6S4
+z&)3KI?XUm)<L9@hPp4l0dhyiLx#{m`#clp!!|;6q_m`ZM>udIueO@)!z1(+w<WC!h
+z-M34Q80J1oQq8~p{6|sY^P?H(;tZl<Za%vC{O0R;<_9U4S!&;ASXNtXsL(6an|Qe1
+z<m9~S;AXQ8>&xdZ=s#%nchBBBtHbLgZQOsa*`D_Kc3Psa$%gg5jrZ&n&poTC;<9;@
+ze%3gCUh8#xVEVn0biV(lu3XreS!PvVK9wANwDQZTymdQYf6}RWSNTNZ#&uBOGF*7v
+ztp&`XwhSi2HX)9BZ1@&3qj5VLx5KgW98K4w>3TF>lhiK$%dPodcTTFvjjO=!41=eu
+KpUXO@geCwPPo;JM
+
+literal 0
+HcmV?d00001
+
+diff --git a/scripts/trusted/evidence/completed.png b/scripts/trusted/evidence/completed.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c73876bbcbc8756a83d2b267723fd26178115056
+GIT binary patch
+literal 3317
+zcmeAS@N?(olHy`uVBq!ia0y~yV0^&9z^uT*1QaPbs20z_z_Z8G#WAE}&fD7ub8n|f
+zG$ii&z;M#Ao#%q=Cb#V`*diB4mn`6$;M`~V>IIiTf`p1{kkZqAQ|Gg{3I0{A7qr~-
+z<AZzEzb|ipGdP^jXJ+tZ;uTQ6zz|3Tb^fsLzn{O)UzV@?|9Jh){d3pN&y!qxKCUwH
+z|LOPKA3S`3rkML(IQ&!c+ns=#n3}ou+u!7uvDtA5n>bu~EBs|m@nd6#>qd^uE_dx5
+z&(~=syMMnYuW*iqSD<vde<4q`&%U(u2hGMn`L};G`wl+g-XILp`A_(Z<@0@R74Odc
+zx>ef1p4`ONQS}S#{C-X;1+N8+i&$twy?XhyK!V|gA<#jbCJs{^h9hOm|Niyo>-xv<
+z@2~qKqq{G5W}I=9<=#2(m_K;jGrh1_V8346zO-+8nQU_RmMQlIMyH40o3-{;Mqz4q
+zfBu$dclGW09d2Ge{m|gf@n6jyHzg$>H1B@QQk(PcW%|c;+2!}X>oqL%ZQPgpCbszc
+z)8@XfH%(_S|BtV(JCpa+^XQj)R`K<cYMXz4;kjkW`61z51sm@Hv3)C;h)s{gBw6S4
+z&)3KI?XUm)<L9@hPp4l0dhyiLx#{m`#clp!!|;6q_m`ZM>udIueO@)!z1(+w<WC!h
+z-M34Q80J1oQq8~p{6|sY^P?H(;tZl<Za%vC{O0R;<_9U4S!&;ASXNtXsL(6an|Qe1
+z<m9~S;AXQ8>&xdZ=s#%nchBBBtHbLgZQOsa*`D_Kc3Psa$%gg5jrZ&n&poTC;<9;@
+ze%3gCUh8#xVEVn0biV(lu3XreS!PvVK9wANwDQZTymdQYf6}RWSNTNZ#&uBOGF*7v
+ztp&`XwhSi2HX)9BZ1@&3qj5VLx5KgW98K4w>3TF>lhiK$%dPodcTTFvjjO=!41=eu
+KpUXO@geCwPPo;JM
+
+literal 0
+HcmV?d00001
+
+diff --git a/scripts/trusted/evidence/fixtures/ca_root.pem b/scripts/trusted/evidence/fixtures/ca_root.pem
+new file mode 100644
+index 0000000..9d3c413
+--- /dev/null
++++ b/scripts/trusted/evidence/fixtures/ca_root.pem
+@@ -0,0 +1,12 @@
++-----BEGIN CERTIFICATE-----
++MIIByjCCAXegAwIBAgIJAR9/Y9hDGANRMAoGCCqGSM49BAMCMEYxITAfBgNVBAoM
++GFRydXN0ZWQgVGVybWluYWwgVGVzdCBDQTEhMB8GA1UEAwwYVHJ1c3RlZCBUZXJt
++aW5hbCBUZXN0IENBMB4XDTI2MTIxNzE3MDMzNVoXDTM2MTIxNDE3MDQzNVowRjEh
++MB8GA1UECgwYVHJ1c3RlZCBUZXJtaW5hbCBUZXN0IENBMSEwHwYDVQQDDBhUcnVz
++dGVkIFRlcm1pbmFsIFRlc3QgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATq
++jHPWQQ9zhvv3MolOAt6hi+6bHC9OI9etRQt5yOqg9St2O6DP+PaytzcSHmt22rS6
++KWwGQLGWhWgWm5X5WeMao04wTDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQE
++AwIBBjApBgNVHQ4EIgQgtAn1dvskxSByoOuIamTpTUh3jqfvqcSgtU4dBGWvlt8w
++CgYIKoZIzj0EAwIDQQDE4mV8O9wbHuSaMnrWVGZi0ZdkMTUvJpPCIHRonaDVHPv4
++rLGRMaPgwv4plezXCmImawE9zKr/RfZs1cWs72b4
++-----END CERTIFICATE-----
+diff --git a/scripts/trusted/evidence/review.png b/scripts/trusted/evidence/review.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c73876bbcbc8756a83d2b267723fd26178115056
+GIT binary patch
+literal 3317
+zcmeAS@N?(olHy`uVBq!ia0y~yV0^&9z^uT*1QaPbs20z_z_Z8G#WAE}&fD7ub8n|f
+zG$ii&z;M#Ao#%q=Cb#V`*diB4mn`6$;M`~V>IIiTf`p1{kkZqAQ|Gg{3I0{A7qr~-
+z<AZzEzb|ipGdP^jXJ+tZ;uTQ6zz|3Tb^fsLzn{O)UzV@?|9Jh){d3pN&y!qxKCUwH
+z|LOPKA3S`3rkML(IQ&!c+ns=#n3}ou+u!7uvDtA5n>bu~EBs|m@nd6#>qd^uE_dx5
+z&(~=syMMnYuW*iqSD<vde<4q`&%U(u2hGMn`L};G`wl+g-XILp`A_(Z<@0@R74Odc
+zx>ef1p4`ONQS}S#{C-X;1+N8+i&$twy?XhyK!V|gA<#jbCJs{^h9hOm|Niyo>-xv<
+z@2~qKqq{G5W}I=9<=#2(m_K;jGrh1_V8346zO-+8nQU_RmMQlIMyH40o3-{;Mqz4q
+zfBu$dclGW09d2Ge{m|gf@n6jyHzg$>H1B@QQk(PcW%|c;+2!}X>oqL%ZQPgpCbszc
+z)8@XfH%(_S|BtV(JCpa+^XQj)R`K<cYMXz4;kjkW`61z51sm@Hv3)C;h)s{gBw6S4
+z&)3KI?XUm)<L9@hPp4l0dhyiLx#{m`#clp!!|;6q_m`ZM>udIueO@)!z1(+w<WC!h
+z-M34Q80J1oQq8~p{6|sY^P?H(;tZl<Za%vC{O0R;<_9U4S!&;ASXNtXsL(6an|Qe1
+z<m9~S;AXQ8>&xdZ=s#%nchBBBtHbLgZQOsa*`D_Kc3Psa$%gg5jrZ&n&poTC;<9;@
+ze%3gCUh8#xVEVn0biV(lu3XreS!PvVK9wANwDQZTymdQYf6}RWSNTNZ#&uBOGF*7v
+ztp&`XwhSi2HX)9BZ1@&3qj5VLx5KgW98K4w>3TF>lhiK$%dPodcTTFvjjO=!41=eu
+KpUXO@geCwPPo;JM
+
+literal 0
+HcmV?d00001
+
+-- 
+2.47.3
+

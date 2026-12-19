@@ -1,0 +1,23 @@
+[package]
+name = "trusted-core"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Trusted terminal core: application dispatcher, authorization state machine, content interpretation traits and audit records"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+keywords = ["hsm", "smartcard", "authorization", "no-std"]
+categories = ["embedded", "no-std"]
+
+[features]
+default = []
+# Test-only approval injection. NEVER enabled in production firmware builds.
+test-approve = []
+
+[dependencies]
+sha2 = { version = "0.11", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["alloc", "zeroize_derive"] }
+
+[lints]
+workspace = true

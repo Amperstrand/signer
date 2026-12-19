@@ -1,0 +1,171 @@
+//! Simulator integration tests: the same APDU surface the firmware seam
+//! will expose, driven without TCP. The Python demo covers the socket path
+//! and OpenSSL verification; these tests pin the protocol invariants.
+
+use trusted_sim::{apdu, console_command, Sim, PROFILE_AID, SIM_PIN};
+
+const CSR: &[u8] = include_bytes!("../../trusted-ca/fixtures/csr_good.der");
+const PIN_APDU: [u8; 13] = [
+    0x80, 0x20, 0x00, 0x00, 0x08, b'1', b'2', b'3', b'4', b'5', b'6', 0xFF, 0xFF,
+];
+
+struct Harness {
+    sim: Sim,
+    dir: std::path::PathBuf,
+}
+
+impl Harness {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("signer-sim-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let fixtures = dir.join("fixtures");
+        let audit = dir.join("audit.jsonl");
+        let sim = Sim::new(fixtures.to_str().unwrap(), audit.to_str().unwrap()).unwrap();
+        Self { sim, dir }
+    }
+
+    fn select(&mut self) -> Result<Vec<u8>, u16> {
+        let mut a = vec![0x00, 0xA4, 0x04, 0x00, 0x05];
+        a.extend_from_slice(&PROFILE_AID);
+        apdu(&mut self.sim, &a)
+    }
+
+    fn verify(&mut self) -> Result<Vec<u8>, u16> {
+        apdu(&mut self.sim, &PIN_APDU)
+    }
+
+    fn begin(&mut self, app: u8, mech: u8, total: usize) -> Result<Vec<u8>, u16> {
+        let mut a = vec![0x80, 0x50, app, mech, 0x04];
+        a.extend_from_slice(&(total as u32).to_be_bytes());
+        apdu(&mut self.sim, &a)
+    }
+
+    fn chunk(&mut self, data: &[u8]) -> Result<Vec<u8>, u16> {
+        let mut a = vec![0x80, 0x51, 0x00, 0x00, data.len() as u8];
+        a.extend_from_slice(data);
+        apdu(&mut self.sim, &a)
+    }
+
+    fn review(&mut self) -> Result<Vec<u8>, u16> {
+        apdu(&mut self.sim, &[0x80, 0x52, 0x00, 0x00])
+    }
+
+    fn commit(&mut self) -> Result<Vec<u8>, u16> {
+        apdu(&mut self.sim, &[0x80, 0x57, 0x00, 0x00])
+    }
+
+    fn result_len(&mut self) -> Result<Vec<u8>, u16> {
+        apdu(&mut self.sim, &[0x80, 0x58, 0x00, 0x00])
+    }
+
+    fn result_chunk(&mut self, off: usize) -> Result<Vec<u8>, u16> {
+        apdu(
+            &mut self.sim,
+            &[0x80, 0x59, (off >> 8) as u8, (off & 0xff) as u8],
+        )
+    }
+
+    fn console(&mut self, cmd: &str) -> String {
+        console_command(&mut self.sim, cmd)
+    }
+
+    fn fetch_result(&mut self) -> Option<Vec<u8>> {
+        let len_resp = self.result_len().ok()?;
+        if len_resp.len() < 5 {
+            return None;
+        }
+        let len = u32::from_be_bytes([len_resp[1], len_resp[2], len_resp[3], len_resp[4]]) as usize;
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            let chunk = self.result_chunk(out.len()).ok()?;
+            if chunk.len() < 2 || chunk[chunk.len() - 2..] != [0x90, 0x00] {
+                return None;
+            }
+            out.extend_from_slice(&chunk[..chunk.len() - 2]);
+        }
+        Some(out)
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn digest_flow(h: &mut Harness) -> (Vec<u8>, [u8; 32]) {
+    use sha2::Digest;
+    assert_eq!(h.select().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    let digest: [u8; 32] = sha2::Sha256::digest(b"sim digest").into();
+    let begin = h.begin(0x02, 0x02, 32).unwrap();
+    assert_eq!(begin[4..], [0x90, 0x00]);
+    assert_eq!(h.chunk(&digest).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.review().unwrap()[0], 1); // one page
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    assert_eq!(h.console(r#"{"cmd":"approve"}"#), r#"{"event":"approved"}"#);
+    assert_eq!(h.commit().unwrap(), vec![0x90, 0x00]);
+    let raw = h.fetch_result().unwrap();
+    assert_eq!(raw.len(), 64);
+    (raw, digest)
+}
+
+#[test]
+fn digest_signing_is_bound_to_approval_and_session() {
+    let mut h = Harness::new("digest");
+    let (raw, digest) = digest_flow(&mut h);
+    assert!(h.sim.terminal.backend().verify(1, &digest, &raw).unwrap());
+    // cleanup invalidates the result handle
+    assert_eq!(h.console(r#"{"cmd":"cleanup"}"#), r#"{"event":"ok"}"#);
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+}
+
+#[test]
+fn ca_flow_issues_certificate_and_rejects_early_commit() {
+    let mut h = Harness::new("ca");
+    assert_eq!(h.select().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    let begin = h.begin(0x01, 0x01, CSR.len()).unwrap();
+    assert_eq!(begin[4..], [0x90, 0x00]);
+    for chunk in CSR.chunks(255) {
+        assert_eq!(h.chunk(chunk).unwrap(), vec![0x90, 0x00]);
+    }
+    let review = h.review().unwrap();
+    assert_eq!(review.last().unwrap(), &0x00);
+    assert_eq!(review[review.len() - 2], 0x90);
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    assert_eq!(h.console(r#"{"cmd":"approve"}"#), r#"{"event":"approved"}"#);
+    assert_eq!(h.commit().unwrap(), vec![0x90, 0x00]);
+    let cert = h.fetch_result().unwrap();
+    assert!(cert.len() > 100);
+    assert_eq!(cert[0], 0x30); // Certificate SEQUENCE
+                               // A new session cannot read the old result.
+    h.verify().unwrap();
+    h.begin(0x02, 0x02, 32).unwrap();
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+}
+
+#[test]
+fn status_json_is_valid_and_actions_never_approve_from_host() {
+    let mut h = Harness::new("protocol");
+    let status = h.console(r#"{"cmd":"status"}"#);
+    let v: serde_json::Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(v["event"], "state");
+    assert_eq!(v["data"]["screen"], "idle");
+    // No APPROVE APDU exists in the profile.
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x54, 0x00, 0x00]).unwrap_err(),
+        0x6D00
+    );
+    // Malformed Lc and wrong CLA are rejected, not silently truncated.
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x51, 0x00, 0x00, 0xFF, 0x01]).unwrap_err(),
+        0x6700
+    );
+    assert_eq!(
+        apdu(&mut h.sim, &[0x00, 0x51, 0x00, 0x00, 0x00]).unwrap_err(),
+        0x6E00
+    );
+    // The PIN in the simulator is the documented default.
+    assert_eq!(SIM_PIN, "123456");
+}

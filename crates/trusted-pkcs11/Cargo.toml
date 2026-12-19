@@ -1,0 +1,23 @@
+[package]
+name = "trusted-pkcs11"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal PKCS#11 provider proxying to the trusted terminal card surface (host only, timeboxed spike)"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[lib]
+name = "trusted_pkcs11"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+
+[dependencies]
+# Pure ABI module: talks raw APDUs over TCP to the simulator card surface.
+# Deliberately dependency-light: the PKCS#11 C ABI is hand-rolled here.
+
+[lints]
+workspace = true

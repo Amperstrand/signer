@@ -1,0 +1,22 @@
+[package]
+name = "trusted-ca"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Certificate-authority application for the trusted terminal: bounded PKCS#10 interpretation, issuance policy, authoritative TBS construction"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+keywords = ["x509", "pki", "csr", "no-std"]
+categories = ["embedded", "no-std"]
+
+[features]
+default = []
+
+[dependencies]
+trusted-core = { path = "../trusted-core" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+sha2 = { version = "0.11", default-features = false }
+
+[lints]
+workspace = true

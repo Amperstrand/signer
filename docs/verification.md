@@ -1,0 +1,85 @@
+# Verification
+
+Last host run: 2026-12-19, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13,
+Python 3.12 with `cryptography`.
+
+## The rule
+
+A host pass proves the application logic and the APDU contract. It does not
+prove that the STM32F469 runs, that a key is hardware-protected, that the
+LCD is trusted, or that a physical reader accepts the profile. Those claims
+require the board and Renode lanes in the roadmap.
+
+## Commands
+
+```bash
+./scripts/test.sh
+```
+
+This runs, in order:
+
+1. `cargo fmt --all -- --check`
+2. `cargo clippy --workspace --all-targets -- -D warnings`
+3. `cargo test --workspace --locked`
+4. `cargo check -p trusted-core -p trusted-backend -p trusted-ca -p trusted-ui --target thumbv7em-none-eabihf`
+5. `cargo build -p trusted-sim`
+6. `python3 scripts/trusted/demo_cert_issue.py`
+
+## What the Rust tests prove
+
+| suite | count | proof |
+|---|---:|---|
+| `trusted-core` unit | 5 | approval-binding sensitivity, session wipe, clock provenance, stable error codes |
+| `trusted-core` integration | 6 | PIN before session, no sign before approval, reject/cancel terminal, cleanup deauth, timeout, backend failure leaves no result |
+| `trusted-backend` | 9 | sign/verify roundtrip, PIN enforcement and lockout, software vs generated origin, virtual-card session semantics, mock failure injection |
+| `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
+| `trusted-ui` | 1 | paging and action selection |
+| `trusted-sim` integration | 3 | CA flow, digest flow, status JSON, no APPROVE APDU, malformed Lc, result session binding |
+
+Total: 38 Rust tests (plus doc tests with zero cases).
+
+## What the demo proves
+
+`scripts/trusted/demo_cert_issue.py` starts the simulator, generates a
+disposable CA and device key, and drives the TCP card surface. It writes
+machine-readable results to `build/evidence/results.json`.
+
+Current result: **all checks pass**, including:
+
+- `review_accepted`, `certificate_issued`, `openssl_verify_ok`
+- `no_signature_before_approval`, `duplicate_approval_refused`
+- `reject_no_signature`, `cancel_no_signature`, `local_reject`,
+  `local_cancel`
+- `policy_reject_wrong_san`, `policy_reject_no_signature`
+- `tampered_csr_rejected`, `malformed_der_rejected`, `oversized_rejected`
+- `digest_review_accepted`, `digest_no_signature_before_approval`,
+  `digest_signature_issued`, `digest_signature_valid`
+- `result_cleared_after_cleanup`, `approve_apdu_absent`,
+  `malformed_apdu_rejected`, `pin_lockout`
+- certificate fields: subject, SAN, KU, CA:FALSE, P-256, pubkey matches CSR
+- `openssl verify -CAfile fixtures/ca_root.pem cert.pem` prints `OK`
+
+The demo's CA and device keys are disposable test keys. The evidence
+directory is ignored by git because it contains a private key.
+
+## What is not proven
+
+- Physical STM32F469 boot, USB/CCID enumeration, LCD/touch review.
+- Renode execution of the profile.
+- Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
+- Secure messaging / PIN confidentiality on the wire.
+- Tamper-evident audit storage.
+- PKCS#11 middleware integration (the crate is a stub).
+- Nostr, OpenPGP, or firmware-manifest signing.
+- Resistance to physical attacks, fault injection, or side channels.
+
+## Reproducing a specific claim
+
+- **OpenSSL verification**: run the demo and inspect
+  `build/evidence/cert.pem.verify.txt`.
+- **Digest signature**: inspect `results.json` for
+  `digest_signature_valid: true`; the host converts the terminal's raw
+  `r||s` to DER and verifies with the CA public key using `Prehashed`.
+- **No host approval**: the demo sends INS `0x54` and expects `6D00`; the
+  simulator has no APPROVE handler.
+- **Result binding**: after `cleanup`, `TT_RESULT_LEN` returns `6985`.

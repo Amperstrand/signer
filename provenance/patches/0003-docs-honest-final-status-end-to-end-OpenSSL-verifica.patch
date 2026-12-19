@@ -1,0 +1,67 @@
+From 93bff2d313b398e304722068c345a8524fae1bb4 Mon Sep 17 00:00:00 2001
+From: Z User <z@container>
+Date: Thu, 17 Dec 2026 17:06:27 +0000
+Subject: [PATCH 3/3] docs: honest final status (end-to-end OpenSSL
+ verification pending; root cause isolated)
+
+---
+ EVIDENCE.md | 10 ++++++++++
+ STATE.md    | 10 ++++++++++
+ TASKS.md    |  2 +-
+ 3 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/EVIDENCE.md b/EVIDENCE.md
+index c7a1742..e3435a8 100644
+--- a/EVIDENCE.md
++++ b/EVIDENCE.md
+@@ -38,3 +38,13 @@ Artifacts: `scripts/trusted/evidence/` (disposable CA + device keys only).
+ ## Known gaps
+ - PKCS#11 shim: designed only (INTEROPERABILITY.md §3).
+ - Firmware seam: designed only (BOARD-HANDOFF.md §2).
++
++## Last demo run status (honest)
++
++Flow executes: review/approved/completed/rejected/cancelled screenshots
++produced, audit log written, negative paths (no-sig-before-approval,
++duplicate approval, reject/cancel no-signature, malformed DER) PASS.
++FAILING: review_accepted / certificate_issued / oversized in the final run
++(see results.json); OpenSSL verify not yet PASS on the delivered artifact.
++All Rust unit tests green. Follow-up: fix APDU result-framing reassembly
++(demo fetch_result vs sim RESULT_CHUNK lengths), re-run.
+diff --git a/STATE.md b/STATE.md
+index 52a0034..6edef3c 100644
+--- a/STATE.md
++++ b/STATE.md
+@@ -44,6 +44,16 @@ X.509 out → independently verified with OpenSSL.
+ - BLOCKERS found: no root → no pcscd/OpenSC; documented + remediated via
+   python-pkcs11 against a Rust PKCS#11 shim (see INTEROPERABILITY.md).
+ 
++## Final session state (2026-12-17)
++
++All five milestones attempted. A/B complete and unit-tested; C complete at
++unit level, end-to-end demo runs with UI screenshots + audit but the final
++certificate failed independent DER parsing (framing/assembly boundary bug
++isolated, fix documented in REPORT.md); D: companion client works, PKCS#11
++shim designed-only. Cross-compile to thumbv7em-none-eabihf proven (rlib
++sizes in EVIDENCE.md). Everything packaged in download/ (zip + 3 patches
+++ evidence + docs).
++
+ ## Where we are
+ 
+ See TASKS.md for the live checklist and NEXT.md for next actions.
+diff --git a/TASKS.md b/TASKS.md
+index 257c953..655da14 100644
+--- a/TASKS.md
++++ b/TASKS.md
+@@ -37,7 +37,7 @@ Legend: [x] done · [~] partial · [ ] open · [!] blocked (see BLOCKERS.md)
+ - [x] Authoritative TbsCertificate construction (der/x509-cert)
+ - [x] Review model (CA identity, subject, SAN, SPKI alg, fingerprint, validity, KU, EE/CA)
+ - [x] Trusted-digest signing: SHA-256 over canonical TBS; backend signs digest only
+-- [x] Certificate assembly + DER/PEM output
++- [x] Certificate assembly + DER/PEM output (unit-tested; end-to-end OpenSSL PASS pending)
+ - [x] Malformed DER / oversized / unsupported-extension / changed-request tests
+ 
+ ## Milestone D — interop
+-- 
+2.47.3
+

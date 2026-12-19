@@ -1,0 +1,224 @@
+# Architecture
+
+Status: implemented as described for the host prototype. The STM32F469
+firmware integration and hardware-backed key storage are not implemented
+yet; see [roadmap.md](roadmap.md) and [board-bringup.md](board-bringup.md).
+
+## 1. Trust boundary
+
+The **device is trusted; the host is not**. The host may send bytes, ask for
+a review, say no (reject/cancel), and fetch a result. It may not approve.
+Approval is a local UI event. The device interprets the content, applies
+policy, builds the bytes to be signed, computes the digest, binds the
+approval to the exact request, and only then asks a backend to sign.
+
+```
+untrusted host
+  │  bytes / APDUs / digest
+  ▼
+trusted terminal (no_std core)
+  ├─ bounded reception           trusted-core::Terminal
+  ├─ content interpreter         Application::review
+  ├─ policy                      trusted-ca / application
+  ├─ review view + local approval trusted-ui + device UI
+  ├─ approval binding            trusted-core::authz
+  ├─ authoritative digest        Terminal::sign
+  └─ backend sign/verify         trusted-backend
+         │
+         ▼
+   key storage (software today; RDP/PCROP or JavaCard later)
+```
+
+Everything crossing the first boundary is adversarial input. The terminal
+bounds it, parses it strictly, and rejects anything it does not fully
+understand. There is no silent fallback from content-aware signing to
+digest-only signing.
+
+## 2. Crates
+
+| crate | std? | role |
+|---|---|---|
+| `trusted-core` | no_std + alloc | `Terminal` dispatcher, `Application` trait, authorization state machine, approval binding, audit records, trusted clock |
+| `trusted-backend` | no_std + alloc | `SignBackend` contract; `SoftwareBackend`, `VirtualCardBackend`, `MockBackend` |
+| `trusted-ca` | no_std + alloc | strict PKCS#10 parsing, proof of possession, issuance policy, authoritative TBSCertificate, DER certificate assembly |
+| `trusted-ui` | no_std + alloc | renderer-agnostic review screens, paging, action selection |
+| `trusted-sim` | host | headless 480×800 PNG review screens, JSON console, VPCD-shaped TCP APDU surface |
+| `trusted-pkcs11` | host | documented stub only; a future PKCS#11 provider must not claim content awareness |
+
+Dependencies are deliberately small: `p256` 0.14, `sha2` 0.11, `zeroize`,
+and host-side `png`/`serde_json`/`getrandom` in the simulator. The CA crate
+uses a bounded strict DER walker rather than a general ASN.1 stack; the
+walker enforces definite lengths, minimal long form, bounds, and no trailing
+bytes. X.509 verification is done externally by OpenSSL in the demo.
+
+## 3. Session lifecycle
+
+```
+Idle
+ └─ verify PIN (optional; may happen before begin)
+ └─ begin(app, key, mechanism, total)
+     └─ Receiving { total, received }
+         └─ chunk*                    (bounded by MAX_CHUNK and total)
+             └─ review
+                 └─ Reviewing         (interpreter + policy + authoritative payload)
+                     ├─ approve       (local UI only; binding stored)
+                     │   └─ Approved
+                     │       └─ sign   (recompute binding, digest, backend sign, self-verify)
+                     │           └─ Completed
+                     │               └─ result (application finalize)
+                     ├─ reject        (terminal; no signature)
+                     └─ cancel        (terminal; no signature)
+```
+
+Enforced invariants:
+
+- **Bounded reception.** `total > MAX_CONTENT` (64 KiB) is rejected before
+  any allocation. Chunks are capped at 255 bytes and may not exceed the
+  declared total.
+- **Approval binding.** `approve()` computes
+  `SHA256("TTP-APPROVE-v1" ‖ app ‖ key ‖ mechanism ‖ content_hash ‖
+  payload_len ‖ payload)`. `sign()` recomputes it; any mismatch fails
+  closed with `ApprovalMismatch`.
+- **No signature before approval.** `sign()` is only reachable from
+  `Approved`; reject/cancel are terminal and never produce a signature.
+- **Single active session.** A new `begin()` cancels the old one; cleanup
+  and timeout wipe the buffers and deauthenticate the backend.
+- **Result is session-bound.** The simulator only serves a result while the
+  exact completed session is still active; a new session or cleanup clears
+  it.
+
+## 4. Applications
+
+An `Application` has two jobs:
+
+1. `review(content, key_id, clock, serial)` — parse the content, apply
+   policy, build the authoritative payload, and return a `Review` with the
+   fields to display and the bytes that will be signed.
+2. `finalize(review, signature)` — compose the final result object (for the
+   CA, the DER certificate; for digest signing, the raw `r||s` signature).
+
+### 4.1 CA issuance
+
+`CaApplication` accepts a PKCS#10 CSR and:
+
+- parses it with the strict DER walker;
+- verifies proof of possession with ECDSA P-256/SHA-256 over the exact
+  `certificationRequestInfo`;
+- allows only a single CN subject, at least one DNS SAN inside the allowed
+  suffix, `keyUsage = digitalSignature`, and no extension other than SAN and
+  keyUsage;
+- builds the TBSCertificate on the device: v3, serial from the terminal RNG,
+  validity from the trusted clock (clamped to policy), issuer from the CA
+  identity, subject/SPKI from the verified CSR, basicConstraints CA:FALSE,
+  keyUsage, SKI, AKI, SAN;
+- hashes the TBS and asks the backend to sign the digest;
+- assembles a DER `Certificate` with the signature converted from the
+  backend's fixed-width `r||s` form to DER `SEQUENCE { r INTEGER, s INTEGER }`.
+
+The host never supplies the TBS, the digest, the serial, or the validity.
+The review screen shows the CA identity, subject, SANs, public-key
+fingerprint, validity, key usage, and end-entity flag.
+
+### 4.2 Explicit digest signing
+
+`DigestApplication` accepts exactly 32 bytes. The review is labeled
+**DIGEST ONLY** and explicitly says the terminal has not seen content. The
+user approves the digest value; the terminal signs that digest directly.
+This is the honest shape of a standard PKCS#11 `CKM_ECDSA` operation. It is
+also the current building block for firmware-release signing, but a real
+release workflow should add a manifest interpreter so the device verifies
+release metadata rather than relying on a host-computed hash.
+
+### 4.3 Future applications
+
+`AppId` reserves codes for plain text, binary artifacts, JSON, CBOR,
+OpenPGP, PSBT, and unknown. Nostr event signing and OpenPGP signing should
+be new `Application` implementations with their own interpreters. They will
+need a second curve/signature backend (secp256k1/Schnorr for Nostr; Ed25519
+or RSA for OpenPGP), but they should reuse the same authorization and audit
+machinery unchanged.
+
+## 5. APDU surface
+
+The profile AID is `F0 54 54 50 01`, CLA `0x80` (SELECT uses `0x00`). The
+full contract, including status words and the digest flow, is in
+[apdu.md](apdu.md). Summary:
+
+| command | INS | purpose |
+|---|---|---|
+| SELECT | `A4` | select the profile AID |
+| VERIFY | `20` | PIN; may happen before a session |
+| TT_BEGIN | `50` | start a session; P1 app, P2 mechanism |
+| TT_CHUNK | `51` | bounded content chunk |
+| TT_REVIEW | `52` | interpret, apply policy, return review fields |
+| TT_COMMIT | `57` | sign + finalize; only from Approved |
+| TT_RESULT_LEN | `58` | length of the completed result |
+| TT_RESULT_CHUNK | `59` | fetch a result chunk |
+| TT_STATUS | `5A` | session state byte |
+| TT_REJECT | `55` | host may only say no |
+| TT_CANCEL | `56` | host may cancel |
+
+There is **no APPROVE APDU**. A host that sends `0x54` gets `6D00`.
+
+## 6. Backend contract
+
+`SignBackend` exposes discovery, public keys, auth state, PIN verification,
+sign-a-32-byte-digest, verify, cancel, and deauthenticate. Private key
+material never crosses the trait. Backend classes are deliberately distinct
+in the review/UI and docs:
+
+- `SoftwareBackend`: real RustCrypto P-256, host-resident key, extractable
+  by construction. Development/demo only.
+- `VirtualCardBackend`: in-process ISO-style sign-digest card simulation;
+  keys generated "on card", only public parts cross the API. Still a
+  simulation sharing the host process.
+- `MockBackend`: scripted test double for failure injection.
+- future `JavaCardBackend` or an STM32 RDP/PCROP-protected key backend.
+
+A backend must never be presented as hardware-backed unless its key
+material is actually protected by hardware. The current demo uses the
+software backend and says so.
+
+## 7. Audit and clock
+
+Audit records carry a monotonic sequence, operation kind, app, key id,
+session id, content fingerprint, policy decision, signing outcome, trusted
+clock timestamp, and provenance. The schema has no free-text field fed from
+request bytes. The simulator writes plain JSON lines; this is **not**
+tamper-resistant. The hardware design is a hash-chained record ring in a
+reserved flash sector.
+
+The terminal never treats a host timestamp as authoritative. Certificate
+validity is computed from the `TrustedClock`; the simulator uses the host
+wall clock and labels it `host-sim-wall`.
+
+## 8. Testing strategy
+
+- Unit and integration tests per crate, including negative paths and
+  property-style mutation loops.
+- `trusted-sim` integration tests drive the same `apdu()` function the
+  firmware seam will call, without TCP.
+- The Python demo drives the TCP card surface, generates a disposable CA and
+  CSR, captures PNG screens, exercises reject/cancel/duplicate/malformed/
+  oversized/digest/lockout paths, and verifies the certificate with OpenSSL.
+- `cargo check --target thumbv7em-none-eabihf` proves the no_std crates
+  compile for the STM32F469 target. It does not prove the board runs.
+
+See [verification.md](verification.md) for the current evidence and the
+exact boundary between host proof and hardware proof.
+
+## 9. Current limits
+
+- No physical STM32F469 run, no Renode run, no LCD/touch approval path.
+- No hardware-backed key storage; the demo CA key is software and
+  extractable.
+- No secure channel on the APDU surface; PIN and APDUs are plaintext.
+- Audit records are not authenticated.
+- PKCS#11 is a stub; no production middleware integration.
+- No Nostr, OpenPGP, or firmware-manifest interpreter yet.
+
+## 10. Licensing
+
+GPL-2.0-or-later. RustCrypto dependencies are Apache-2.0 OR MIT. The
+project re-implements patterns from `specte-rs` (MIT-declared) rather than
+copying source; see [prior-art.md](prior-art.md) and the provenance notes.

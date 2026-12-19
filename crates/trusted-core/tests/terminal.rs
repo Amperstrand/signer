@@ -1,0 +1,270 @@
+//! Terminal state-machine integration tests. The backend here is a local
+//! test double; the real backends are tested in `trusted-backend`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use trusted_core::app::{DigestApplication, SerialSource};
+use trusted_core::audit::RingAudit;
+use trusted_core::authz::SessionState;
+use trusted_core::backend::{
+    AuthState, KeyAlg, KeyDescriptor, KeyOrigin, PublicKeyInfo, SignBackend,
+};
+use trusted_core::clock::TrustedClock;
+use trusted_core::error::{BackendError, TerminalError};
+use trusted_core::Terminal;
+
+struct SeqSource(u64);
+
+impl SerialSource for SeqSource {
+    fn random_64bit(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+}
+
+struct TestClock(Arc<AtomicU64>);
+
+impl TrustedClock for TestClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+    fn source(&self) -> &'static str {
+        "test-atomic"
+    }
+}
+
+#[derive(Default)]
+struct TestBackend {
+    pin_verified: bool,
+    tries_left: u8,
+    signed: Vec<[u8; 32]>,
+    fail_sign: bool,
+}
+
+impl TestBackend {
+    fn new() -> Self {
+        Self {
+            pin_verified: false,
+            tries_left: 3,
+            signed: Vec::new(),
+            fail_sign: false,
+        }
+    }
+}
+
+impl SignBackend for TestBackend {
+    fn discover(&self) -> Result<Vec<KeyDescriptor>, BackendError> {
+        Ok(vec![KeyDescriptor {
+            key_id: 1,
+            algorithm: KeyAlg::EcP256,
+            capabilities: trusted_core::backend::capability::SIGN,
+            origin: KeyOrigin::Software,
+            label: "test".into(),
+        }])
+    }
+
+    fn public_key(&self, key_id: u8) -> Result<PublicKeyInfo, BackendError> {
+        if key_id != 1 {
+            return Err(BackendError::UnknownKey(key_id));
+        }
+        Ok(PublicKeyInfo {
+            algorithm: KeyAlg::EcP256,
+            point: vec![0x04; 65],
+            fingerprint_sha256: [0x11; 32],
+        })
+    }
+
+    fn auth_state(&self, key_id: u8) -> Result<AuthState, BackendError> {
+        if key_id != 1 {
+            return Err(BackendError::UnknownKey(key_id));
+        }
+        if self.pin_verified {
+            Ok(AuthState::Verified)
+        } else if self.tries_left == 0 {
+            Ok(AuthState::Locked)
+        } else {
+            Ok(AuthState::NeedsPin)
+        }
+    }
+
+    fn verify_pin(&mut self, key_id: u8, pin: &[u8]) -> Result<(), BackendError> {
+        if key_id != 1 {
+            return Err(BackendError::UnknownKey(key_id));
+        }
+        if self.tries_left == 0 {
+            return Err(BackendError::PinLocked);
+        }
+        if pin == b"123456" {
+            self.pin_verified = true;
+            self.tries_left = 3;
+            Ok(())
+        } else {
+            self.tries_left -= 1;
+            if self.tries_left == 0 {
+                Err(BackendError::PinLocked)
+            } else {
+                Err(BackendError::PinWrong {
+                    tries_left: self.tries_left,
+                })
+            }
+        }
+    }
+
+    fn sign(&mut self, key_id: u8, digest: &[u8]) -> Result<Vec<u8>, BackendError> {
+        if key_id != 1 {
+            return Err(BackendError::UnknownKey(key_id));
+        }
+        if !self.pin_verified {
+            return Err(BackendError::AuthRequired);
+        }
+        if digest.len() != 32 {
+            return Err(BackendError::OperationFailed("digest length"));
+        }
+        let mut d = [0u8; 32];
+        d.copy_from_slice(digest);
+        self.signed.push(d);
+        if self.fail_sign {
+            return Err(BackendError::OperationFailed("injected"));
+        }
+        Ok(vec![digest[0]; 64])
+    }
+
+    fn verify(&self, _key_id: u8, digest: &[u8], sig: &[u8]) -> Result<bool, BackendError> {
+        Ok(sig.len() == 64 && sig.iter().all(|&b| b == digest[0]))
+    }
+
+    fn cancel(&mut self, _op: u32) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn deauthenticate(&mut self) {
+        self.pin_verified = false;
+    }
+}
+
+fn terminal_with(backend: TestBackend) -> (Terminal, Arc<AtomicU64>) {
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let t = Terminal::new(
+        vec![Box::new(DigestApplication)],
+        Box::new(backend),
+        Box::new(TestClock(Arc::clone(&clock))),
+        Box::new(SeqSource(0)),
+        Box::new(RingAudit::new(32)),
+    );
+    (t, clock)
+}
+
+fn terminal() -> (Terminal, Arc<AtomicU64>) {
+    terminal_with(TestBackend::new())
+}
+
+fn digest() -> Vec<u8> {
+    vec![0xAB; 32]
+}
+
+#[test]
+fn pin_can_be_verified_before_a_session_and_full_digest_flow() {
+    let (mut t, _clock) = terminal();
+    assert_eq!(t.verify_pin(b"123456").unwrap(), ());
+    let id = t.begin(0x02, 1, 0x02, 32).unwrap();
+    assert_eq!(t.active_session(), Some(id));
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    assert_eq!(t.session_state(), Some(SessionState::Reviewing));
+    assert!(matches!(t.sign(), Err(TerminalError::NotApproved)));
+    t.approve().unwrap();
+    let out = t.sign_and_result().unwrap();
+    assert_eq!(out, vec![0xAB; 64]);
+    assert_eq!(t.session_state(), Some(SessionState::Completed));
+}
+
+#[test]
+fn wrong_pin_locks_after_three_tries() {
+    let (mut t, _clock) = terminal();
+    for i in 0..3 {
+        let r = t.verify_pin(b"000000");
+        if i < 2 {
+            assert!(matches!(r, Err(TerminalError::PinWrong { .. })));
+        } else {
+            assert!(matches!(r, Err(TerminalError::PinLocked)));
+        }
+    }
+    assert!(matches!(
+        t.verify_pin(b"123456"),
+        Err(TerminalError::PinLocked)
+    ));
+}
+
+#[test]
+fn reject_and_cancel_are_terminal_and_never_sign() {
+    let (mut t, _clock) = terminal();
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.reject("test").unwrap();
+    assert!(matches!(t.sign(), Err(TerminalError::NotApproved)));
+    assert!(t.reject("again").is_err());
+
+    let (mut t, _clock) = terminal();
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.cancel().unwrap();
+    assert!(matches!(t.sign(), Err(TerminalError::NotApproved)));
+    assert!(t.cancel().is_err());
+}
+
+#[test]
+fn cleanup_deauthenticates_and_clears_the_session() {
+    let (mut t, _clock) = terminal();
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.cleanup();
+    assert_eq!(t.active_session(), None);
+    // The backend's PIN state must not survive cleanup.
+    assert!(matches!(t.approve(), Err(TerminalError::NoSession)));
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    assert!(matches!(t.approve(), Err(TerminalError::PinRequired)));
+}
+
+#[test]
+fn timeout_wipes_session_and_deauthenticates() {
+    let (mut t, clock) = terminal();
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    clock.store(
+        1_000 + trusted_core::authz::SESSION_TIMEOUT_MS + 1,
+        Ordering::SeqCst,
+    );
+    assert!(matches!(t.review(), Err(TerminalError::Timeout)));
+    assert_eq!(t.active_session(), None);
+    assert!(matches!(t.verify_pin(b"123456"), Ok(()))); // a fresh PIN is allowed
+}
+
+#[test]
+fn backend_failure_leaves_no_result() {
+    let (mut t, _clock) = terminal_with(TestBackend {
+        fail_sign: true,
+        ..TestBackend::new()
+    });
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.approve().unwrap();
+    assert!(matches!(
+        t.sign_and_result(),
+        Err(TerminalError::Backend(_))
+    ));
+    assert_eq!(
+        t.session_state(),
+        Some(SessionState::Failed("backend-error"))
+    );
+    assert!(matches!(t.result(), Err(TerminalError::BadState(_))));
+}

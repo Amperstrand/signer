@@ -1,0 +1,23 @@
+[package]
+name = "trusted-backend"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "Cryptographic backends for the trusted terminal: software, virtual sign-digest card, and mock"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+keywords = ["hsm", "ecdsa", "smartcard", "no-std"]
+categories = ["embedded", "no-std"]
+
+[features]
+default = []
+
+[dependencies]
+trusted-core = { path = "../trusted-core" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
+sha2 = { version = "0.11", default-features = false }
+zeroize = { version = "1", default-features = false, features = ["alloc", "zeroize_derive"] }
+
+[lints]
+workspace = true
