@@ -70,8 +70,15 @@ it, parses strictly, and rejects what it does not fully understand.
 - The PKCS#11 module is a read-only simulator surface: it signs only after the device verifies the PIN, it auto-approves in the simulator, and it is not a production HSM.
 - No physical STM32F469 run, no signer Renode lane, no LCD/touch, and no hardware key storage. The blink image boots under Renode.
 - Long review field values are truncated to 200 bytes in the APDU response;
-  the trusted UI shows the full value. A future protocol revision should
-  page them.
+  the trusted display shows the full value, wrapped and paged.
+- The display draws printable ASCII. Any other character in a review (an
+  accented letter, another script, a no-break space) is a `?`: visible, but
+  not readable. A user who needs to read such content to approve it must
+  refuse it. Look-alike characters inside ASCII itself (`O` and `0`, `l` and
+  `I`) are not marked.
+- The simulator's pictures come from `trusted-display`, the code that will
+  drive the panel. They prove the layout, the paging and the touch zones;
+  that the panel shows them is not proven until it runs on the board.
 
 ## 5. Design invariants
 

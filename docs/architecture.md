@@ -44,12 +44,15 @@ digest-only signing.
 | `trusted-firmware` | no_std + alloc | firmware-release manifest parser, semantic review, policy, DER signature output |
 | `trusted-nostr` | no_std + alloc (+ host software backend) | strict NIP-01 event parser, configurable policy, event-ID computation, BIP340 signing through `SignBackend` |
 | `trusted-satochip` | host | optional Satochip Nostr APDU layer and `SignBackend` adapter over `SatochipNostrCard` |
-| `trusted-ui` | no_std + alloc | renderer-agnostic review screens, paging, action selection |
-| `trusted-sim` | host | headless 480×800 PNG review screens, JSON console, VPCD-shaped TCP APDU surface |
+| `trusted-ui` | no_std + alloc | the view model: which screen the device shows, and which display page of a review |
+| `trusted-display` | no_std + alloc | the trusted display: layout for the 480×800 panel (wrapped, paged, nothing dropped), drawing with `embedded-graphics`, touch zones and tap recognition |
+| `trusted-card` | no_std + alloc | the card's state, the APDU dispatcher of [apdu.md](apdu.md), and the local actions (approve, reject, cancel, page) |
+| `trusted-sim` | host | the card behind a JSON console (the stand-in for touch) and a VPCD-shaped TCP surface; PNG screenshots |
 | `trusted-pkcs11` | host | read-only PKCS#11 2.40 module on `native-pkcs11` for the simulator CA key; `pkcs11-tool`, OpenSSL provider and `cryptoki` tested |
 
 Dependencies are deliberately small: `p256` 0.14, `sha2` 0.11, `zeroize`,
-and host-side `png`/`serde_json`/`getrandom` in the simulator. The CA crate
+`embedded-graphics` 0.8 for the display, and host-side
+`png`/`serde_json`/`getrandom` in the simulator and the stories. The CA crate
 uses a bounded strict DER walker rather than a general ASN.1 stack; the
 walker enforces definite lengths, minimal long form, bounds, and no trailing
 bytes. X.509 verification is done externally by OpenSSL in the demo.

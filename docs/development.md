@@ -33,9 +33,11 @@ surface on a TCP port on localhost. Its options:
 | `--nostr-policy FILE` | the device's Nostr policy as JSON |
 | `--auto-approve` | approve every request without the console; for unattended tests only |
 
-Console commands: `status`, `approve`, `reject`, `cancel`, `next`,
-`page-next`, `page-prev`, `keys`, `ca-pubkey`, `nostr-pubkey`, `screenshot`
-(with a `path`), and `cleanup`, which ends any session as a card reset would.
+Console commands: `status`, `approve`, `reject`, `cancel`, `page-next`,
+`page-prev` (each answers with the page the display is on, `turned` saying
+whether it moved), `keys`, `ca-pubkey`, `nostr-pubkey`, `screenshot` (with a
+`path`), and `cleanup`, which ends any session as a card reset would. The
+pictures are drawn by `trusted-display`, as the device's panel is drawn.
 
 ## The gate
 
@@ -47,7 +49,7 @@ It runs, in order:
 
 1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
    the firmware target.
-2. The Rust tests: 96 unit and integration tests.
+2. The Rust tests: 106 unit and integration tests.
 3. The user stories: 28 scenarios, 231 steps, which run the real tools.
 4. A check that the STM32F469 target still compiles for the `no_std` crates
    and that the bring-up binary links.
@@ -159,7 +161,8 @@ its documentation drift apart, this script is what fails.
 | `trusted-core` | `no_std`. The terminal: sessions, interpreters, the review model, the approval state machine, policy, audit. Device logic that knows nothing about where it runs. |
 | `trusted-backend` | The `SignBackend` trait and the software, virtual-card and mock backends. Private key material never crosses this trait's API. |
 | `trusted-ca`, `trusted-nostr`, `trusted-firmware` | Applications: each parses one kind of content strictly, builds a review and the authoritative bytes to sign. |
-| `trusted-ui` | Renderer-agnostic view model for review screens. |
+| `trusted-ui` | `no_std`. The view model: which screen the device shows, and which display page of a review. |
+| `trusted-display` | `no_std`. The trusted display: lays a screen out for the 480×800 panel (wrapped, paged, nothing dropped), draws it with `embedded-graphics` on any RGB888 target, and maps touch to actions. `cargo run -p trusted-display --example preview` writes PNGs of a few screens. |
 | `trusted-card` | `no_std`. The card side of the profile: its state, the APDU dispatcher (`docs/apdu.md`), and the local actions (approve, reject, cancel, page). The simulator and the firmware both use it. |
 | `trusted-sim` | The simulator: the console, the TCP card surface, screenshots and the disposable CA. |
 | `trusted-client` | The host side of the card surface and console, used by the CLI, the stories and the PKCS#11 module. |

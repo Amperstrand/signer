@@ -49,7 +49,7 @@ $ signer-cli ca issue --csr <tmp>/request.csr --out <tmp>/router.der --json --ev
   "review": [
     {
       "name": "Signing key",
-      "value": "id 1 · sha256 <hex>…"
+      "value": "id 1, sha256 <hex> (8 of 32 bytes)"
     },
     {
       "name": "CA (issuer)",

@@ -70,8 +70,11 @@ u8 pages
 ‖ 9000
 ```
 
-Field values are truncated to 200 bytes in the APDU response; the trusted
-UI renders the full value. A page beyond the end returns `6A86`. Policy
+Field values are truncated to 200 bytes in the APDU response. The display
+never truncates: `trusted-display` wraps every value and pages the review by
+what fits on the panel, and a review opens on the display's first page.
+These pages are not the pages above: which page the host reads does not move
+what the user is looking at. A page beyond the end returns `6A86`. Policy
 rejection returns `6985`; malformed content `6A80`; unsupported content
 `6A86`.
 

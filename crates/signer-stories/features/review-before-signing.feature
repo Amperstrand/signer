@@ -22,6 +22,7 @@ Feature: Review before signing
       | Key usage   | digitalSignature                  |
       | Type        | End-entity certificate (CA:FALSE) |
     And I keep a picture of the display
+    And I turn the page on the device
     And I keep a picture of the display
     When I reject on the device
     Then nothing was signed
@@ -33,7 +34,6 @@ Feature: Review before signing
       | Tag 1       | t: signer                    |
       | Content 1/1 | Hello from the card protocol |
       | Policy      | default                      |
-    And I keep a picture of the display
     And I keep a picture of the display
     When I reject on the device
     Then nothing was signed

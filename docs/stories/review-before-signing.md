@@ -72,7 +72,7 @@ subject=CN = router-001.lab.invalid
 
 ```text
 >> 80 52 00 00 00
-<< SW 9000   (431 bytes)
+<< SW 9000   (442 bytes)
 ```
 
 ```text
@@ -83,7 +83,7 @@ subject=CN = router-001.lab.invalid
 The fields the device shows on its display:
 
 ```text
-Signing key: id 1 · sha256 <hex>…
+Signing key: id 1, sha256 <hex> (8 of 32 bytes)
 CA (issuer): Trusted Terminal Test CA
 Subject CN: router-001.lab.invalid
 Subject DN: 2.5.4.3=router-001.lab.invalid
@@ -105,19 +105,23 @@ Type: End-entity certificate (CA:FALSE)
 
 **And** I keep a picture of the display
 
-```text
->> 80 52 00 00 00
-<< SW 9000   (431 bytes)
-```
-
 ![The device's display](images/review-before-signing-a-certificate-request-is-shown-in-full-before-anything-is-signed-1.png)
 
-**And** I keep a picture of the display
+**And** I turn the page on the device
 
-```text
->> 80 52 01 00 00
-<< SW 9000   (99 bytes)
+```console
+$ device-console page-next
+{
+  "event": "page",
+  "page": 2,
+  "pages": 2,
+  "turned": true
+}
 ```
+
+- ✓ The display turned to page 2 of 2.
+
+**And** I keep a picture of the display
 
 ![The device's display](images/review-before-signing-a-certificate-request-is-shown-in-full-before-anything-is-signed-2.png)
 
@@ -173,7 +177,7 @@ _The steps under [before each scenario](#before-each-scenario) ran first._
 
 ```text
 >> 80 52 00 00 00
-<< SW 9000   (321 bytes)
+<< SW 9000   (332 bytes)
 ```
 
 ```text
@@ -184,7 +188,7 @@ _The steps under [before each scenario](#before-each-scenario) ran first._
 The fields the device shows on its display:
 
 ```text
-Signing key: id 2 · sha256 <hex>…
+Signing key: id 2, sha256 <hex> (8 of 32 bytes)
 Kind: 1
 Author: <hex>
 Created: <now>
@@ -203,21 +207,7 @@ Policy: default
 
 **And** I keep a picture of the display
 
-```text
->> 80 52 00 00 00
-<< SW 9000   (321 bytes)
-```
-
 ![The device's display](images/review-before-signing-a-nostr-event-is-shown-in-full-before-anything-is-signed-1.png)
-
-**And** I keep a picture of the display
-
-```text
->> 80 52 01 00 00
-<< SW 9000   (48 bytes)
-```
-
-![The device's display](images/review-before-signing-a-nostr-event-is-shown-in-full-before-anything-is-signed-2.png)
 
 **When** I reject on the device
 
@@ -266,13 +256,13 @@ SHA2-256(<tmp>/message)= 2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a85440
 
 ```text
 >> 80 52 00 00 00
-<< SW 9000   (269 bytes)
+<< SW 9000   (280 bytes)
 ```
 
 The fields the device shows on its display:
 
 ```text
-Signing key: id 1 · sha256 <hex>…
+Signing key: id 1, sha256 <hex> (8 of 32 bytes)
 Operation: Sign a 32-byte digest (digest approval)
 Digest (hex): 2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5
 Coverage: DIGEST ONLY - the terminal has NOT seen any content
@@ -283,11 +273,6 @@ Coverage: DIGEST ONLY - the terminal has NOT seen any content
 - ✓ the display shows Coverage: DIGEST ONLY - the terminal has NOT seen any content
 
 **And** I keep a picture of the display
-
-```text
->> 80 52 00 00 00
-<< SW 9000   (269 bytes)
-```
 
 ![The device's display](images/review-before-signing-a-digest-is-shown-for-what-it-is-a-digest-not-content-1.png)
 

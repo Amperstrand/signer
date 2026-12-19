@@ -21,10 +21,10 @@ trusted-core = { path = "../trusted-core" }
 trusted-backend = { path = "../trusted-backend" }
 trusted-ca = { path = "../trusted-ca" }
 trusted-card = { path = "../trusted-card", features = ["test-auto-approve"] }
+trusted-display = { path = "../trusted-display" }
 trusted-nostr = { path = "../trusted-nostr", features = ["software-backend"] }
 trusted-ui = { path = "../trusted-ui" }
 sha2 = { version = "0.11", default-features = false }
-font8x8 = "0.3"
 png = "0.18"
 getrandom = "0.3"
 serde_json = { version = "1", default-features = false, features = ["alloc"] }

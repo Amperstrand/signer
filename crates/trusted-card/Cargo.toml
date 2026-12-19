@@ -26,6 +26,7 @@ trusted-ui = { path = "../trusted-ui" }
 # them. No other build of this crate enables it.
 trusted-card = { path = ".", features = ["test-auto-approve"] }
 trusted-backend = { path = "../trusted-backend" }
+trusted-display = { path = "../trusted-display" }
 trusted-nostr = { path = "../trusted-nostr", features = ["software-backend"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false }

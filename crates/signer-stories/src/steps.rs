@@ -433,6 +433,33 @@ async fn picture_then(w: &mut Story, step: &cucumber::gherkin::Step) {
     keep_picture(w, step);
 }
 
+/// Turn the display to the next page of the review, the way a user does:
+/// a local action. The host has no part in it.
+fn turn_page(w: &mut Story) {
+    let reply = w.console("page-next").unwrap();
+    assert_eq!(
+        reply["turned"],
+        Value::Bool(true),
+        "the display did not turn: {reply}"
+    );
+    w.check(format!(
+        "The display turned to page {} of {}.",
+        reply["page"], reply["pages"]
+    ));
+}
+
+#[when(expr = "I turn the page on the device")]
+async fn turn_page_when(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    turn_page(w);
+}
+
+#[then(expr = "I turn the page on the device")]
+async fn turn_page_then(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    turn_page(w);
+}
+
 #[when(expr = "the host commits")]
 async fn host_commits(w: &mut Story, step: &cucumber::gherkin::Step) {
     w.begin(step);

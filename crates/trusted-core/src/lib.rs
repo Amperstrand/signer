@@ -236,8 +236,10 @@ impl Terminal {
                 let key_field = match self.backend.public_key(key_id) {
                     Ok(pk) => Field::new(
                         "Signing key",
+                        // Printable ASCII only: that is what the device's
+                        // display can draw, and anything else is shown as `?`.
                         &alloc::format!(
-                            "id {key_id} · sha256 {}…",
+                            "id {key_id}, sha256 {} (8 of 32 bytes)",
                             crate::app::hex_lower(&pk.fingerprint_sha256[..8])
                         ),
                     ),

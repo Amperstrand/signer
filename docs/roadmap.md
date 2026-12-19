@@ -8,7 +8,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 96 Rust tests, 28 user stories that run the real tools, and the
+- 106 Rust tests, 28 user stories that run the real tools, and the
   end-to-end demonstration.
 - STM32F469 target check for the no_std crates.
 
@@ -46,9 +46,10 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 - `firmware/stm32f469` exists as a blink-only bring-up binary; replace the
   blink loop with a board transport (USB CCID/Escape or serial) that routes
   profile APDUs to `Terminal`.
-- Replace the JSON console with the LCD/touch review UI. The `trusted-ui`
-  view model is already renderer-agnostic; the BSP LCD/touch code is the
-  renderer.
+- Wire the panel and the touch controller to `trusted-display`, which lays
+  the `trusted-ui` screens out, draws them and recognises taps. It is tested
+  on the host and draws the simulator's pictures; the board's part is the
+  frame buffer, the display controller and the touch samples.
 - Implement `TrustedClock` from the RTC and `SerialSource` from the
   hardware RNG.
 - The blink image boots under Renode (`scripts/renode-smoke.sh`); add the

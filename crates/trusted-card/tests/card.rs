@@ -489,3 +489,50 @@ fn automatic_approval_exists_only_when_it_is_built_in() {
     h.review().unwrap();
     assert_eq!(h.commit().unwrap(), vec![0x90, 0x00]);
 }
+
+#[test]
+fn the_display_opens_on_its_first_page_and_does_not_follow_the_host() {
+    let mut h = Harness::new();
+    h.open();
+    // Enough fields for the host to read two pages, and for the display to
+    // need more than one: eight tags, the most the default policy allows.
+    let mut tags: Vec<serde_json::Value> = Vec::new();
+    for i in 0..8 {
+        tags.push(serde_json::json!(["e", &format!("{i:060x}")]));
+    }
+    let event = serde_json::to_vec(&serde_json::json!({
+        "pubkey": h.nostr_pubkey.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+        "created_at": NOW_MS / 1000,
+        "kind": 1,
+        "tags": tags,
+        "content": "Turning the pages is the user's to do."
+    }))
+    .unwrap();
+    h.begin(0x17, 0x03, event.len()).unwrap();
+    for chunk in event.chunks(255) {
+        h.chunk(chunk).unwrap();
+    }
+    let first = h.review().unwrap();
+    assert_eq!(first[0], 2, "the host reads two pages");
+    assert_eq!(h.card.ui.page(), 0, "a review opens on its first page");
+
+    // The user turns to the next page.
+    let pages = trusted_display::layout(&h.card.ui).len();
+    assert!(pages >= 2, "{pages} display pages");
+    h.card.next_page(pages);
+    assert_eq!(h.card.ui.page(), 1);
+
+    // The host reads the first page again: the user stays where they are.
+    h.send(&[0x80, 0x52, 0x00, 0x00]).unwrap();
+    assert_eq!(h.card.ui.page(), 1);
+    // Nor does the host's last page pull the user to the end.
+    h.send(&[0x80, 0x52, 0x01, 0x00]).unwrap();
+    assert_eq!(h.card.ui.page(), 1);
+
+    // A new request opens on its first page again.
+    h.open();
+    h.begin(0x02, 0x02, 32).unwrap();
+    h.chunk(&[5u8; 32]).unwrap();
+    h.review().unwrap();
+    assert_eq!(h.card.ui.page(), 0);
+}

@@ -26,7 +26,7 @@ This runs, in order:
 4. `cargo build --locked -p trusted-sim -p signer-cli -p trusted-pkcs11`
 5. `cargo test --workspace --locked`, which includes the user stories
 6. `cargo test --locked -p trusted-satochip --features mock`
-7. `cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui --target thumbv7em-none-eabihf`
+7. `cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui -p trusted-card -p trusted-display --target thumbv7em-none-eabihf`
 8. `cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf`
 9. `cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings`
 10. `cargo build --locked -p trusted-sim`
@@ -79,8 +79,9 @@ simulator matches hardware, or anything about performance.
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
 | `trusted-nostr` | 13 | NIP-01 parse/ID vector, malformed input, control/bidi rejection, policy matrix, policy JSON roundtrip and example config, device-pubkey binding, Schnorr sign/verify, PIN lockout |
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
-| `trusted-ui` | 1 | paging and action selection |
-| `trusted-card` integration | 11 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on |
+| `trusted-ui` unit | 1 | the display turns to the next page of a review and no further, and stays put without a layout |
+| `trusted-display` unit | 9 | a review is shown in full: every field's value lines join back to its value, a page never ends on a field's name, and a 600-character value ends on screen; characters outside printable ASCII are a `?`; a wrap drops nothing and breaks prose after a space; titles, bands and every failure code take one line; only the buttons take a touch, not the edges of the panel nor the gap between them; a tap is a finger that stays on one button for several samples; ink lands where the layout says and nowhere in the margins |
+| `trusted-card` integration | 12 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on; the display opens a review on its first page and does not follow the host's page reads |
 | `trusted-sim` integration | 3 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session; the documented defaults |
 | `trusted-sim` card surface | 1 | an idle connection does not block another; both reach the same card |
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
@@ -90,7 +91,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 96 Rust tests, plus the 28 story scenarios (231 steps).
+Total: 106 Rust tests, plus the 28 story scenarios (231 steps).
 
 ## What the demo proves
 

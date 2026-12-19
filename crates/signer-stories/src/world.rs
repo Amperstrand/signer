@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use trusted_client::{apdu, CardClient, SimChild, INS_REVIEW};
+use trusted_client::{CardClient, SimChild};
 
 use crate::transcript::{Apdu, Audit, Evidence, Run, Step};
 
@@ -335,12 +335,6 @@ impl Story {
             return Err("no simulator is running".into());
         }
         self.screenshots += 1;
-        // Reading a review leaves the display on its last page. Show the
-        // pages again in order: one picture per page while they last.
-        if let Some(review) = &self.review {
-            let page = (self.screenshots - 1).min(review.pages as usize - 1) as u8;
-            self.exchange(apdu(0x80, INS_REVIEW, page, 0x00, &[]))?;
-        }
         let sim = self.sim.as_mut().ok_or("no simulator is running")?;
         let stem = self.feature_file.trim_end_matches(".feature").to_string();
         let scenario: String = self

@@ -73,7 +73,7 @@ $ signer-cli nostr sign --event <tmp>/event.json --set-pubkey --json --evidence-
   "review": [
     {
       "name": "Signing key",
-      "value": "id 2 · sha256 <hex>…"
+      "value": "id 2, sha256 <hex> (8 of 32 bytes)"
     },
     {
       "name": "Kind",

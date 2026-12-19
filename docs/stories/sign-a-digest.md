@@ -47,7 +47,7 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
   "review": [
     {
       "name": "Signing key",
-      "value": "id 1 · sha256 <hex>…"
+      "value": "id 1, sha256 <hex> (8 of 32 bytes)"
     },
     {
       "name": "Operation",

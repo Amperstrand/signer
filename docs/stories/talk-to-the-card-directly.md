@@ -70,13 +70,13 @@ SHA2-256(<tmp>/message)= 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e7304336
 
 ```text
 >> 80 52 00 00 00
-<< SW 9000   (269 bytes)
+<< SW 9000   (280 bytes)
 ```
 
 The fields the device shows on its display:
 
 ```text
-Signing key: id 1 · sha256 <hex>…
+Signing key: id 1, sha256 <hex> (8 of 32 bytes)
 Operation: Sign a 32-byte digest (digest approval)
 Digest (hex): 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
 Coverage: DIGEST ONLY - the terminal has NOT seen any content
@@ -145,11 +145,6 @@ $ device-console approve
 ```
 
 **And** I keep a picture of the display
-
-```text
->> 80 52 00 00 00
-<< SW 6A80
-```
 
 ![The device's display](images/talk-to-the-card-directly-approving-on-the-device-releases-the-signature-1.png)
 

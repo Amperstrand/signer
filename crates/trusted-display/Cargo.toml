@@ -1,0 +1,22 @@
+[package]
+name = "trusted-display"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "The trusted display: lays a screen out for the 480x800 panel, draws it with embedded-graphics, and maps touch to actions"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[dependencies]
+trusted-ui = { path = "../trusted-ui" }
+# Drawing primitives and fonts; MIT OR Apache-2.0.
+embedded-graphics = { version = "0.8.2", default-features = false }
+
+[dev-dependencies]
+trusted-core = { path = "../trusted-core" }
+# The preview example writes PNG.
+png = "0.18"
+
+[lints]
+workspace = true

@@ -1,18 +1,16 @@
 //! Headless trusted-terminal simulator (host only).
 //!
-//! One process, two surfaces:
+//! One process, two surfaces, and a [`Card`] (`trusted-card`) behind them:
 //! - TCP card surface (default port 7432): VPCD-shaped 2-byte big-endian
-//!   length framing, byte 0x01 = transmit APDU, 0x02 = reset. The profile
-//!   APDU set is implemented here exactly as it would be dispatched by the
-//!   firmware seam (docs/architecture.md §6). Approval is NOT host-callable:
-//!   there is no APPROVE APDU — approval comes only from the local console
-//!   (the stand-in for the device touchscreen).
-//! - JSON console (stdin/stdout): local user actions (approve/reject/
-//!   cancel/pin), screenshots, status. This is the trusted UI channel.
+//!   length framing, byte 0x01 = transmit APDU, 0x02 = reset. The APDUs go
+//!   to the same dispatcher a firmware uses. Approval is NOT host-callable:
+//!   there is no APPROVE APDU.
+//! - JSON console (stdin/stdout): the local actions (approve, reject, cancel,
+//!   turning the pages of a review), screenshots and status. It stands in for
+//!   the device's touch panel.
 //!
-//! Screenshots render the trusted-ui view model onto a 480x800 canvas and
-//! encode PNG — the same headless evidence path specte-rs uses for its
-//! Robot Framework baselines (pixel identity is not a goal).
+//! Screenshots are drawn by `trusted-display`, as the device's panel is
+//! drawn, and written as PNG.
 
 #![forbid(unsafe_code)]
 
@@ -39,9 +37,6 @@ use trusted_ui::Screen;
 
 pub const CARD_PORT_DEFAULT: u16 = 7432;
 pub const SIM_PIN: &str = "123456";
-const W: u32 = 480;
-const H: u32 = 800;
-
 // ------------------------------------------------------------- clock/rng
 struct WallClock;
 
@@ -302,13 +297,19 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
                 None,
             ),
         },
+        // Turning the pages of a review: a local action, as a touch on the
+        // page button is. The answer says where the display is now.
         "page-next" => {
-            sim.card.next_page();
-            json_ev("ok", None, None)
+            let pages = trusted_display::layout(&sim.ui).len();
+            let before = sim.ui.page();
+            sim.card.next_page(pages);
+            pager(&sim.ui, pages, before)
         }
         "page-prev" => {
+            let pages = trusted_display::layout(&sim.ui).len();
+            let before = sim.ui.page();
             sim.card.prev_page();
-            json_ev("ok", None, None)
+            pager(&sim.ui, pages, before)
         }
         "keys" => {
             let keys = sim
@@ -382,6 +383,18 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
     }
 }
 
+fn pager(ui: &Screen, pages: usize, before: usize) -> String {
+    json_ev(
+        "page",
+        None,
+        Some(alloc::format!(
+            "\"page\":{},\"pages\":{pages},\"turned\":{}",
+            ui.page() + 1,
+            ui.page() != before
+        )),
+    )
+}
+
 fn screen_name(s: &Screen) -> &'static str {
     match s {
         Screen::Idle { .. } => "idle",
@@ -422,189 +435,25 @@ fn json_ev(kind: &str, detail: Option<&str>, extra: Option<String>) -> String {
     alloc::format!("{{\"event\":\"{}\"{}}}", kind, d + &e)
 }
 
-// ------------------------------------------------------------- renderer
+// ------------------------------------------------------------- screenshots
+/// Write the display's screen as a PNG, drawn by `trusted-display` exactly
+/// as the panel is drawn.
 fn render_png(screen: &Screen, path: &str) -> Result<(), String> {
-    let mut fb = vec![0u8; (W * H * 2) as usize];
-    draw(screen, &mut fb);
-    let png = encode_png(&fb, W, H)?;
-    std::fs::write(path, png).map_err(|e| e.to_string())
-}
-
-// Manual RGB565 framebuffer drawing (no external simulator crate needed).
-struct Fb<'a> {
-    buf: &'a mut [u8],
-}
-
-impl Fb<'_> {
-    fn px(&mut self, x: u32, y: u32, r: u8, g: u8, b: u8) {
-        if x >= W || y >= H {
-            return;
-        }
-        let i = ((y * W + x) * 2) as usize;
-        let r5 = (r >> 3) as u16;
-        let g6 = (g >> 2) as u16;
-        let b5 = (b >> 3) as u16;
-        let v = (r5 << 11) | (g6 << 5) | b5;
-        self.buf[i] = (v >> 8) as u8;
-        self.buf[i + 1] = (v & 0xFF) as u8;
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn rect(&mut self, x: u32, y: u32, w: u32, h: u32, r: u8, g: u8, b: u8) {
-        for yy in y..y + h {
-            for xx in x..x + w {
-                self.px(xx, yy, r, g, b);
-            }
-        }
-    }
-
-    fn text(&mut self, x: u32, y: u32, s: &str, big: bool, dark: bool) {
-        // Glyphs from the public-domain 8x8 font. A small cell (6x10) shows
-        // the font at its own size and clips its last columns; a big cell
-        // (8x16) stretches each row twice. Renderer detail, not a security
-        // control.
-        let (cw, ch) = if big { (8u32, 16u32) } else { (6u32, 10u32) };
-        let color = if dark { (20, 20, 20) } else { (230, 230, 230) };
-        let shown = s.replace('…', "...");
-        for (i, c) in shown.chars().enumerate() {
-            glyph(x + i as u32 * cw, y, c, cw, ch, color, self);
-        }
-    }
-}
-
-/// The eight pixel rows of a glyph from the public-domain 8x8 font: ASCII,
-/// then Latin-1, then a question mark for anything else.
-fn glyph_rows(c: char) -> [u8; 8] {
-    match c {
-        '\0'..='\u{7F}' => font8x8::legacy::BASIC_LEGACY[c as usize],
-        '\u{A0}'..='\u{FF}' => font8x8::legacy::LATIN_LEGACY[c as usize - 0xA0],
-        _ => font8x8::legacy::BASIC_LEGACY['?' as usize],
-    }
-}
-
-fn glyph(x: u32, y: u32, c: char, cw: u32, ch: u32, (r, g, b): (u8, u8, u8), fb: &mut Fb<'_>) {
-    let rows = glyph_rows(c);
-    let tall = (ch / 8).max(1);
-    for (row, bits) in rows.iter().enumerate() {
-        for col in 0..cw.min(8) {
-            // In this font the least significant bit is the leftmost pixel.
-            if bits & (1 << col) != 0 {
-                for dy in 0..tall {
-                    fb.px(x + col, y + row as u32 * tall + dy, r, g, b);
-                }
-            }
-        }
-    }
-}
-
-fn draw(screen: &Screen, fb: &mut [u8]) {
-    let mut fb = Fb { buf: fb };
-    fb.rect(0, 0, W, H, 248, 246, 240); // background
-    fb.rect(0, 0, W, 56, 20, 60, 120); // header bar
-    let (title, big) = match screen {
-        Screen::Idle { ca, keys } => {
-            fb.text(16, 80, "TRUSTED TERMINAL - IDLE", true, true);
-            fb.text(16, 120, "CA:", false, true);
-            fb.text(60, 120, ca, false, true);
-            fb.text(16, 150, "Keys:", false, true);
-            for (i, k) in keys.iter().enumerate() {
-                fb.text(40, 170 + i as u32 * 20, k, false, true);
-            }
-            (None::<&str>, false)
-        }
-        Screen::Review {
-            title,
-            coverage,
-            page,
-            pages,
-            fields,
-            selected,
-            payload_fp_hex,
-        } => {
-            fb.text(16, 14, title, true, false);
-            fb.text(16, 70, coverage, false, true);
-            fb.rect(16, 92, W - 32, 2, 180, 180, 180);
-            let per = trusted_ui::FIELDS_PER_PAGE;
-            for (i, f) in fields.iter().skip(page * per).take(per).enumerate() {
-                let y = 104 + i as u32 * 56;
-                fb.text(16, y, f.name.as_str(), false, true);
-                fb.text(24, y + 14, f.value.as_str(), false, true);
-            }
-            fb.text(
-                16,
-                H - 130,
-                &alloc::format!("payload {} · page {}/{}", payload_fp_hex, page + 1, pages),
-                false,
-                true,
-            );
-            // Action buttons
-            let labels = ["APPROVE", "REJECT", "CANCEL"];
-            for (i, l) in labels.iter().enumerate() {
-                let (x, y, w, h) = (24, H - 110 + i as u32 * 36, 180, 30);
-                let (r, g, b) = if i == *selected {
-                    (200, 60, 30)
-                } else {
-                    (120, 120, 120)
-                };
-                fb.rect(x, y, w, h, r, g, b);
-                fb.text(x + 12, y + 8, l, false, false);
-            }
-            (None::<&str>, false)
-        }
-        Screen::Approved { title } => {
-            fb.text(16, 14, title, true, false);
-            fb.text(16, 120, "APPROVED LOCALLY", true, true);
-            fb.text(16, 160, "Waiting for host commit...", false, true);
-            (None::<&str>, false)
-        }
-        Screen::Completed { summary } => {
-            fb.text(16, 14, "RESULT", true, false);
-            fb.text(16, 120, "SIGNED OK", true, true);
-            fb.text(16, 160, summary, false, true);
-            (None::<&str>, false)
-        }
-        Screen::Rejected { reason } => {
-            fb.text(16, 14, "REJECTED", true, false);
-            fb.text(16, 120, "No signature was produced.", false, true);
-            fb.text(16, 150, reason, false, true);
-            (None::<&str>, false)
-        }
-        Screen::Cancelled => {
-            fb.text(16, 14, "CANCELLED", true, false);
-            fb.text(16, 120, "No signature was produced.", false, true);
-            (None::<&str>, false)
-        }
-        Screen::Failed { code, detail } => {
-            fb.text(16, 14, "FAILED", true, false);
-            fb.text(16, 120, code, false, true);
-            fb.text(16, 150, detail, false, true);
-            (None::<&str>, false)
-        }
-    };
-    let _ = (title, big);
-}
-
-/// RGB565 framebuffer → PNG (8-bit RGB for portability).
-fn encode_png(fb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for px in fb.chunks(2) {
-        let v = ((px[0] as u16) << 8) | px[1] as u16;
-        let r = ((v >> 11) & 0x1F) as u8;
-        let g = ((v >> 5) & 0x3F) as u8;
-        let b = (v & 0x1F) as u8;
-        rgb.push((r << 3) | (r >> 2));
-        rgb.push((g << 2) | (g >> 4));
-        rgb.push((b << 3) | (b >> 2));
-    }
+    let pages = trusted_display::layout(screen);
+    let page = &pages[screen.page().min(pages.len() - 1)];
+    let mut frame = trusted_display::Frame::new();
+    trusted_display::draw(page, &mut frame);
     let mut out = Vec::new();
     {
-        let mut enc = png::Encoder::new(&mut out, w, h);
+        let mut enc = png::Encoder::new(&mut out, 480, 800);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
         let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(&rgb).map_err(|e| e.to_string())?;
+        writer
+            .write_image_data(&frame.rgb())
+            .map_err(|e| e.to_string())?;
     }
-    Ok(out)
+    std::fs::write(path, out).map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------- server loop

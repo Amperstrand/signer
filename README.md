@@ -178,7 +178,7 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
 | A client written from the protocol documentation alone works (the Python demonstration) | Performance, concurrency at scale, behaviour with other vendors' middleware |
 
-The gate is `./scripts/test.sh`: formatting, clippy, 96 Rust tests, 28 user
+The gate is `./scripts/test.sh`: formatting, clippy, 106 Rust tests, 28 user
 stories (231 steps), the STM32 target check, the demonstration, and a check
 that the walkthrough pages match a fresh run.
 
@@ -248,6 +248,8 @@ crates/trusted-ca/        certificate authority: PKCS#10 request -> policy -> ce
 crates/trusted-nostr/     NIP-01 event parser, policy, BIP340 Schnorr signing
 crates/trusted-firmware/  firmware-release manifest
 crates/trusted-ui/        renderer-agnostic review view model
+crates/trusted-display/   the trusted display: layout, drawing, touch
+crates/trusted-card/      the card: state, APDU dispatcher, local actions
 crates/trusted-client/    host client for the simulator's card surface and console
 crates/trusted-sim/       the simulator: review screens, console, TCP card surface
 crates/signer-cli/        host CLI: digest, nostr, ca, keys, status

@@ -27,6 +27,9 @@ the STM32F469 target check, the blink binary link, the end-to-end demo
   nothing. `TT_DEAUTH` is the one host instruction that touches the PIN
   state, and it only clears it: a logout must reach the device.
 - Do not add a signing path that bypasses `Terminal` or the backend trait.
+- Everything a user must read goes through `trusted-display`. It wraps and
+  pages text; never clip a review value or drop a field to make it fit.
+  A character outside printable ASCII is shown as `?`, never dropped.
 - Nostr: the device computes the event ID; `id` and `sig` are rejected in
   the input; the event `pubkey` must equal the device key; the policy is
   device configuration, not a host parameter.
@@ -89,6 +92,9 @@ the STM32F469 target check, the blink binary link, the end-to-end demo
 - Host tests and the TCP simulator prove logic and protocol, not hardware.
 - `cargo build -p signer-firmware --target thumbv7em-none-eabihf` proves
   the blink binary links; it does not prove the board boots.
+- The simulator's pictures are drawn by `trusted-display`, the code that
+  will drive the panel. They prove the layout and the touch zones, not that
+  the panel shows them.
 - Do not call a key hardware-backed until the storage path is implemented
   and independently reviewed (see `docs/key-storage.md`).
 - Do not commit disposable keys or `build/evidence/`; it is ignored because

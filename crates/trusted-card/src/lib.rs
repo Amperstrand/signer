@@ -182,9 +182,10 @@ impl Card {
         Ok(())
     }
 
-    /// Show the next page of the review on the display, if there is one.
-    pub fn next_page(&mut self) {
-        self.ui.next_page();
+    /// Turn the display to the next page of the review. `pages` is how many
+    /// the layout made of it.
+    pub fn next_page(&mut self, pages: usize) {
+        self.ui.next_page(pages);
     }
 
     /// Show the previous page of the review on the display, if there is one.
@@ -212,10 +213,14 @@ fn key_lines(terminal: &Terminal) -> Result<Vec<String>, String> {
         .iter()
         .map(|d| {
             alloc::format!(
-                "id {} · {} · {}",
+                "id {}: {} ({})",
                 d.key_id,
                 d.label,
-                d.origin == trusted_core::backend::KeyOrigin::Generated
+                if d.origin == trusted_core::backend::KeyOrigin::Generated {
+                    "generated"
+                } else {
+                    "software"
+                }
             )
         })
         .collect())
@@ -330,7 +335,9 @@ pub fn apdu(card: &mut Card, apdu: &[u8]) -> Result<Vec<u8>, u16> {
             // A review is interpreted once. Later pages are served from the
             // stored review view; calling review() again would be a state
             // error (Reviewing -> Reviewing) and must not lose the view.
+            let mut fresh = false;
             if card.terminal.session_state() != Some(trusted_core::authz::SessionState::Reviewing) {
+                fresh = true;
                 card.terminal.review().map_err(|e| -> u16 {
                     card.last_error = Some(e.clone());
                     card.ui = Screen::Failed {
@@ -342,6 +349,17 @@ pub fn apdu(card: &mut Card, apdu: &[u8]) -> Result<Vec<u8>, u16> {
             }
             let review = card.terminal.review_view().ok_or(0x6A80_u16)?.clone();
             let fp = card.terminal.payload_digest().unwrap_or([0; 32]);
+            // A new review opens on the first page of the display. Which
+            // page the host reads below moves nothing: what the user is
+            // looking at is the user's to turn.
+            if fresh {
+                card.ui = Screen::review(
+                    review.view.title.clone(),
+                    review.view.coverage.label(),
+                    review.view.fields.clone(),
+                    hex(&fp[..8]),
+                );
+            }
             // Test-only, for unattended tests of the simulator: no one is at
             // the display to approve. Never enabled in a firmware build.
             #[cfg(feature = "test-auto-approve")]
@@ -370,16 +388,6 @@ pub fn apdu(card: &mut Card, apdu: &[u8]) -> Result<Vec<u8>, u16> {
                 }
                 out.push(value.len() as u8);
                 out.extend_from_slice(value.as_bytes());
-            }
-            // Sync the trusted UI to the page the host asked for.
-            card.ui = Screen::review(
-                review.view.title.clone(),
-                review.view.coverage.label(),
-                fields.clone(),
-                hex(&fp[..8]),
-            );
-            if let Screen::Review { page: ui_page, .. } = &mut card.ui {
-                *ui_page = page;
             }
             Ok(out.into_iter().chain([0x90, 0x00]).collect())
         }
