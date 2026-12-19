@@ -133,6 +133,14 @@ pub struct Sim {
 
 impl Sim {
     pub fn new(fixtures: &str, audit_path: &str) -> Result<Self, String> {
+        Self::new_with_nostr_policy(fixtures, audit_path, NostrPolicy::default())
+    }
+
+    pub fn new_with_nostr_policy(
+        fixtures: &str,
+        audit_path: &str,
+        nostr_policy: NostrPolicy,
+    ) -> Result<Self, String> {
         std::fs::create_dir_all(fixtures).map_err(|e| e.to_string())?;
         // --- disposable CA bootstrap (software backend, clearly labeled) ---
         let seed = random_32();
@@ -206,7 +214,7 @@ impl Sim {
                 Box::new(FirmwareManifestApplication::new(
                     trusted_firmware::FirmwarePolicy::default(),
                 )),
-                Box::new(NostrApplication::new(NostrPolicy::default(), nostr_pubkey,)),
+                Box::new(NostrApplication::new(nostr_policy, nostr_pubkey)),
             ],
             Box::new(backend),
             Box::new(WallClock),
@@ -1013,7 +1021,20 @@ fn encode_png(fb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
 
 // ------------------------------------------------------------- server loop
 pub fn run(card_port: u16, fixtures: &str, audit: &str) -> Result<(), String> {
-    let sim = Arc::new(Mutex::new(Sim::new(fixtures, audit)?));
+    run_with_nostr_policy(card_port, fixtures, audit, NostrPolicy::default())
+}
+
+pub fn run_with_nostr_policy(
+    card_port: u16,
+    fixtures: &str,
+    audit: &str,
+    nostr_policy: NostrPolicy,
+) -> Result<(), String> {
+    let sim = Arc::new(Mutex::new(Sim::new_with_nostr_policy(
+        fixtures,
+        audit,
+        nostr_policy,
+    )?));
     // TCP card surface
     let listener =
         std::net::TcpListener::bind(("127.0.0.1", card_port)).map_err(|e| e.to_string())?;

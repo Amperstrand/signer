@@ -7,10 +7,13 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use serde::{Deserialize, Serialize};
+
 use crate::event::NostrEvent;
 use trusted_core::error::TerminalError;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NostrPolicy {
     /// Display name for the review screen and audit.
     pub name: String,
@@ -49,6 +52,20 @@ impl Default for NostrPolicy {
 }
 
 impl NostrPolicy {
+    /// Parse a device-owned policy document. This is loaded at boot from
+    /// device configuration (flash/build), never from an untrusted host
+    /// APDU. Unknown fields are rejected.
+    pub fn from_json(bytes: &[u8]) -> Result<Self, TerminalError> {
+        serde_json::from_slice(bytes)
+            .map_err(|_| TerminalError::MalformedContent("nostr policy is not valid JSON"))
+    }
+
+    /// Serialize the policy for a config file or audit.
+    pub fn to_json(&self) -> Result<String, TerminalError> {
+        serde_json::to_string(self)
+            .map_err(|_| TerminalError::Internal("nostr policy cannot be serialized"))
+    }
+
     /// Apply the policy. `now_secs` must come from the trusted clock.
     pub fn check(&self, event: &NostrEvent, now_secs: u64) -> Result<(), TerminalError> {
         if !self.allowed_kinds.contains(&event.kind) {
@@ -134,6 +151,15 @@ mod tests {
         assert!(NostrPolicy::default()
             .check(&e, e.created_at + 301)
             .is_err());
+    }
+
+    #[test]
+    fn policy_json_roundtrip_and_unknown_field_rejection() {
+        let p = NostrPolicy::default();
+        let json = p.to_json().unwrap();
+        assert_eq!(NostrPolicy::from_json(json.as_bytes()).unwrap(), p);
+        let bad = json.replace('}', r#","unknown":1}"#);
+        assert!(NostrPolicy::from_json(bad.as_bytes()).is_err());
     }
 
     #[test]

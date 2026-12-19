@@ -44,7 +44,10 @@ outside the review, and the review says so.
 
 `NostrPolicy` is device configuration. It is not supplied by the host and
 cannot be widened over the APDU surface in this prototype. A policy change is
-a firmware/configuration change.
+a firmware/configuration change. The policy can be loaded from a JSON file at
+boot (`NostrPolicy::from_json`; see `config/nostr-policy.json`), and unknown
+fields are rejected. The simulator accepts `--nostr-policy <file>`; firmware
+would load the same document from protected configuration.
 
 | field | default | meaning |
 |---|---|---|

@@ -1,0 +1,11 @@
+{
+  "name": "default",
+  "allowed_kinds": [1],
+  "allowed_tags": ["e", "p", "t", "client"],
+  "max_content_bytes": 512,
+  "max_tags": 8,
+  "max_tag_bytes": 64,
+  "created_at_skew_secs": 300,
+  "require_client_tag": false,
+  "deny_delegation": true
+}

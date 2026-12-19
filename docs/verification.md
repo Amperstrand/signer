@@ -39,12 +39,12 @@ This runs, in order:
 | `trusted-backend` | 10 | sign/verify roundtrip, PIN enforcement and lockout, unknown key rejection, software vs generated origin, virtual-card session semantics, mock failure injection |
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
-| `trusted-nostr` | 10 | NIP-01 parse/ID vector, malformed input, policy matrix, device-pubkey binding, Schnorr sign/verify, PIN lockout |
+| `trusted-nostr` | 11 | NIP-01 parse/ID vector, malformed input, policy matrix, policy JSON roundtrip, device-pubkey binding, Schnorr sign/verify, PIN lockout |
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` | 1 | paging and action selection |
 | `trusted-sim` integration | 6 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding |
 
-Total: 62 Rust tests (plus doc tests with zero cases).
+Total: 63 Rust tests (plus doc tests with zero cases).
 
 ## What the demo proves
 

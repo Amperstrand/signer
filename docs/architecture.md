@@ -147,8 +147,9 @@ protected storage.
 `NostrApplication` parses an unsigned NIP-01 event with exactly `pubkey`,
 `created_at`, `kind`, `tags`, and `content`; `id` and `sig` are rejected. It
 requires the event `pubkey` to equal the device's x-only Nostr key, applies a
-device-configured `NostrPolicy` (allowed kinds/tags, content/tag bounds,
-clock skew, optional `client` tag, delegation denial), computes the event ID
+device-configured `NostrPolicy` (loadable from a JSON policy file at boot;
+allowed kinds/tags, content/tag bounds, clock skew, optional `client` tag,
+delegation denial), computes the event ID
 on the device, and displays every tag and the full content in chunks. The
 authoritative payload is the 32-byte event ID; `Terminal::sign` asks the
 secp256k1 backend for a BIP340 Schnorr signature. The host adds `id`/`sig`
