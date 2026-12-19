@@ -320,7 +320,7 @@ impl Adapter {
         };
         card.digest_review(digest)
             .map_err(|e| refused("review", e))?;
-        let signature = card.digest_commit().map_err(|e| refused("commit", e))?;
+        let signature = card.commit_fetch().map_err(|e| refused("commit", e))?;
         // PKCS#11 v2.40 section 2.3.1: a token's ECDSA signature is the raw
         // `r || s` concatenation, always 2 * nLen octets. The device already
         // returns exactly that; clients convert it to DER where needed.

@@ -12,6 +12,8 @@
 //! stay in one place. They are wired into the list instead of sharing the
 //! framework's symbol names, which would be duplicate definitions.
 
+use std::sync::Mutex;
+
 use native_pkcs11::{CKR_OK, CK_FUNCTION_LIST_PTR_PTR, CK_RV, FUNC_LIST};
 use native_pkcs11_traits::register_backend;
 use pkcs11_sys::*;
@@ -72,6 +74,9 @@ pub extern "C" fn C_GetFunctionList(list: CK_FUNCTION_LIST_PTR_PTR) -> CK_RV {
         (*list_ptr).C_OpenSession = Some(signer_C_OpenSession);
         (*list_ptr).C_CloseSession = Some(signer_C_CloseSession);
         (*list_ptr).C_CloseAllSessions = Some(signer_C_CloseAllSessions);
+        (*list_ptr).C_FindObjectsInit = Some(signer_C_FindObjectsInit);
+        (*list_ptr).C_FindObjects = Some(signer_C_FindObjects);
+        (*list_ptr).C_FindObjectsFinal = Some(signer_C_FindObjectsFinal);
         (*list_ptr).C_GetSessionInfo = Some(signer_C_GetSessionInfo);
         (*list_ptr).C_Login = Some(signer_C_Login);
         (*list_ptr).C_Logout = Some(signer_C_Logout);
@@ -111,6 +116,7 @@ pub unsafe extern "C" fn signer_C_Initialize(p_init_args: CK_VOID_PTR) -> CK_RV 
 pub unsafe extern "C" fn signer_C_Finalize(p_reserved: CK_VOID_PTR) -> CK_RV {
     let rv = native_pkcs11::C_Finalize(p_reserved);
     if rv == CKR_OK {
+        FIND.lock().unwrap().clear();
         adapter::finalize();
     }
     rv
@@ -262,6 +268,7 @@ pub unsafe extern "C" fn signer_C_OpenSession(
 pub unsafe extern "C" fn signer_C_CloseSession(session: CK_SESSION_HANDLE) -> CK_RV {
     let rv = native_pkcs11::C_CloseSession(session);
     if rv == CKR_OK {
+        forget_find(session);
         adapter::session_closed();
     }
     rv
@@ -270,6 +277,7 @@ pub unsafe extern "C" fn signer_C_CloseSession(session: CK_SESSION_HANDLE) -> CK
 pub unsafe extern "C" fn signer_C_CloseAllSessions(slot_id: CK_SLOT_ID) -> CK_RV {
     let rv = native_pkcs11::C_CloseAllSessions(slot_id);
     if rv == CKR_OK {
+        FIND.lock().unwrap().clear();
         adapter::all_sessions_closed();
     }
     rv
@@ -294,6 +302,96 @@ pub unsafe extern "C" fn signer_C_GetSessionInfo(
         (false, true) => CKS_RW_PUBLIC_SESSION,
     };
     CKR_OK
+}
+
+/// Matches of the search in progress, per session: the framework's object
+/// store is a hash map, so its order changes from run to run. Handles are
+/// assigned in the order objects are discovered, so serving them in handle
+/// order makes a listing stable (profile, certificate, public key, private
+/// key), which people diffing `pkcs11-tool` output rely on.
+type Find = (CK_SESSION_HANDLE, Vec<CK_OBJECT_HANDLE>, usize);
+static FIND: Mutex<Vec<Find>> = Mutex::new(Vec::new());
+
+fn forget_find(session: CK_SESSION_HANDLE) {
+    forget_find_in(&mut FIND.lock().unwrap(), session);
+}
+
+fn forget_find_in(find: &mut Vec<Find>, session: CK_SESSION_HANDLE) {
+    find.retain(|(owner, _, _)| *owner != session);
+}
+
+/// Start a search: run the framework's, collect every match at once, and
+/// order it.
+pub unsafe extern "C" fn signer_C_FindObjectsInit(
+    session: CK_SESSION_HANDLE,
+    template: CK_ATTRIBUTE_PTR,
+    count: CK_ULONG,
+) -> CK_RV {
+    let rv = native_pkcs11::C_FindObjectsInit(session, template, count);
+    if rv != CKR_OK {
+        return rv;
+    }
+    let mut matches = Vec::new();
+    let mut batch = [0 as CK_OBJECT_HANDLE; 16];
+    loop {
+        let mut found: CK_ULONG = 0;
+        let rv = native_pkcs11::C_FindObjects(
+            session,
+            batch.as_mut_ptr(),
+            batch.len() as CK_ULONG,
+            &mut found,
+        );
+        if rv != CKR_OK {
+            return rv;
+        }
+        matches.extend_from_slice(&batch[..found as usize]);
+        if found == 0 {
+            break;
+        }
+    }
+    matches.sort_unstable();
+    let mut find = FIND.lock().unwrap();
+    forget_find_in(&mut find, session);
+    find.push((session, matches, 0));
+    CKR_OK
+}
+
+pub unsafe extern "C" fn signer_C_FindObjects(
+    session: CK_SESSION_HANDLE,
+    objects: CK_OBJECT_HANDLE_PTR,
+    max_count: CK_ULONG,
+    count: CK_ULONG_PTR,
+) -> CK_RV {
+    let mut info: CK_SESSION_INFO = std::mem::zeroed();
+    let rv = native_pkcs11::C_GetSessionInfo(session, &mut info);
+    if rv != CKR_OK {
+        return rv;
+    }
+    let mut find = FIND.lock().unwrap();
+    let Some((_, matches, position)) = find.iter_mut().find(|(owner, _, _)| *owner == session)
+    else {
+        return CKR_OPERATION_NOT_INITIALIZED;
+    };
+    let remaining = matches.len() - *position;
+    let n = max_count.min(remaining as CK_ULONG) as usize;
+    matches[*position..*position + n]
+        .iter()
+        .enumerate()
+        .for_each(|(slot, handle)| *objects.add(slot) = *handle);
+    *position += n;
+    *count = n as CK_ULONG;
+    CKR_OK
+}
+
+pub unsafe extern "C" fn signer_C_FindObjectsFinal(session: CK_SESSION_HANDLE) -> CK_RV {
+    let mut info: CK_SESSION_INFO = std::mem::zeroed();
+    let rv = native_pkcs11::C_GetSessionInfo(session, &mut info);
+    if rv != CKR_OK {
+        return rv;
+    }
+    forget_find(session);
+    // The framework validates the session and discards its own cursor.
+    native_pkcs11::C_FindObjectsFinal(session)
 }
 
 /// Log in with the device PIN. PKCS#11 logs a token in, not a session, so
@@ -461,6 +559,21 @@ mod tests {
                 "C_CloseAllSessions",
                 list.C_CloseAllSessions.map(|f| f as usize),
                 signer_C_CloseAllSessions as *const () as usize,
+            ),
+            (
+                "C_FindObjectsInit",
+                list.C_FindObjectsInit.map(|f| f as usize),
+                signer_C_FindObjectsInit as *const () as usize,
+            ),
+            (
+                "C_FindObjects",
+                list.C_FindObjects.map(|f| f as usize),
+                signer_C_FindObjects as *const () as usize,
+            ),
+            (
+                "C_FindObjectsFinal",
+                list.C_FindObjectsFinal.map(|f| f as usize),
+                signer_C_FindObjectsFinal as *const () as usize,
             ),
             (
                 "C_GetSessionInfo",

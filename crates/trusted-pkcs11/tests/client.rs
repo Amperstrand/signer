@@ -112,6 +112,42 @@ fn module_signs_with_the_device_key() {
         vec![MechanismType::ECDSA]
     );
 
+    // A listing is stable: the framework's object store is a hash map, so
+    // the module orders the handles itself. The profile object comes first;
+    // it has no label.
+    {
+        let probe = pkcs11.open_ro_session(slot).expect("session");
+        let labels = || -> Vec<Option<String>> {
+            probe
+                .find_objects(&[])
+                .expect("list the token")
+                .iter()
+                .map(
+                    |object| match probe.get_attributes(*object, &[AttributeType::Label]) {
+                        Ok(attrs) => match attrs.first() {
+                            Some(Attribute::Label(label)) => {
+                                Some(String::from_utf8_lossy(label).into_owned())
+                            }
+                            _ => None,
+                        },
+                        Err(_) => None,
+                    },
+                )
+                .collect()
+        };
+        let listed = labels();
+        assert_eq!(
+            listed,
+            [
+                None,
+                Some("ca-root-cert".to_string()),
+                Some("ca-root-public".to_string()),
+                Some("ca-root".to_string())
+            ]
+        );
+        assert_eq!(listed, labels(), "a second listing differs");
+    }
+
     let session = pkcs11.open_ro_session(slot).expect("session");
     assert_eq!(
         session

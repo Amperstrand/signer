@@ -3,6 +3,10 @@
 //! The simulator console is the stand-in for the device's trusted UI. The
 //! CLI prints the review fields, then sends the local `approve` command; on
 //! hardware that approval would be a touch/LCD event, not a host command.
+//!
+//! Every command starts its own simulator, so each run gets a fresh device
+//! key. `--evidence-dir` keeps what a run leaves behind, the device audit log
+//! and the simulator's CA material, before the simulator is stopped.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,12 +17,23 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use secp256k1::schnorr::{self, Signature};
 use secp256k1::XOnlyPublicKey;
 use serde_json::{json, Value};
-use trusted_client::{SimChild, SIM_PIN};
+use trusted_client::{
+    Review, SimChild, APP_CA_ISSUANCE, APP_NOSTR_EVENT, MECH_ECDSA_SHA256, MECH_SCHNORR_BIP340,
+    SIM_PIN,
+};
 use trusted_nostr::event::NostrEvent;
 
 #[derive(Parser)]
-#[command(name = "signer-cli", about = "Trusted signer host CLI (simulator)")]
+#[command(
+    name = "signer-cli",
+    version,
+    about = "Trusted signer host CLI (simulator)"
+)]
 struct Cli {
+    /// Directory to copy the run's evidence to before the simulator stops:
+    /// the device audit log and the simulator's CA certificate and key.
+    #[arg(long, global = true, value_name = "DIR")]
+    evidence_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -146,38 +161,59 @@ fn bech32_encode(hrp: &str, data: &[u8]) -> Result<String, String> {
     bech32::encode::<bech32::Bech32>(hrp, data).map_err(|e| format!("bech32 encode: {e}"))
 }
 
-type ReviewFields = (u8, [u8; 32], Vec<(String, String)>);
-
-fn parse_review(resp: &[u8]) -> Result<ReviewFields, String> {
-    if resp.len() < 33 {
-        return Err("review response too short".into());
-    }
-    let pages = resp[0];
-    let mut fp = [0u8; 32];
-    fp.copy_from_slice(&resp[1..33]);
-    let mut fields = Vec::new();
-    let mut p = 33;
-    while p < resp.len() {
-        let n = *resp.get(p).ok_or("review name length")? as usize;
-        p += 1;
-        let name = resp.get(p..p + n).ok_or("review name truncated")?.to_vec();
-        p += n;
-        let v = *resp.get(p).ok_or("review value length")? as usize;
-        p += 1;
-        let value = resp.get(p..p + v).ok_or("review value truncated")?.to_vec();
-        p += v;
-        fields.push((
-            String::from_utf8_lossy(&name).into_owned(),
-            String::from_utf8_lossy(&value).into_owned(),
-        ));
-    }
-    Ok((pages, fp, fields))
+/// The review as JSON: an array of `{ name, value }` in display order.
+fn review_json(review: &Review) -> Value {
+    review
+        .fields
+        .iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect()
 }
 
-fn start_sim(sim_bin: PathBuf, policy: Option<PathBuf>) -> Result<SimChild, String> {
+/// Start a simulator, run one operation against it, optionally keep its
+/// evidence, and stop it.
+fn with_sim<T>(
+    sim_bin: PathBuf,
+    policy: Option<PathBuf>,
+    evidence_dir: Option<&Path>,
+    operation: impl FnOnce(&mut SimChild) -> Result<T, String>,
+) -> Result<T, String> {
     let sim_bin = sim_path(sim_bin);
     let policy = policy.map(sim_path);
-    SimChild::start(&sim_bin, policy.as_deref())
+    let mut sim = SimChild::start(&sim_bin, policy.as_deref())?;
+    let result = operation(&mut sim);
+    if let Some(dir) = evidence_dir {
+        // Evidence is best effort: it must not hide the operation's outcome.
+        if let Err(e) = keep_evidence(&sim, dir) {
+            eprintln!("signer-cli: evidence not kept: {e}");
+        }
+    }
+    sim.stop();
+    result
+}
+
+/// Copy what the simulator holds for this run into `dir`: the device audit
+/// log and the CA material. The simulator's private key is never written.
+fn keep_evidence(sim: &SimChild, dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    // The audit log appears with the first record; a run that stopped before
+    // reaching the device leaves an empty one, which says the same thing.
+    if sim.audit_path.exists() {
+        fs::copy(&sim.audit_path, dir.join("audit.jsonl"))
+            .map_err(|e| format!("copy audit log: {e}"))?;
+    } else {
+        fs::write(dir.join("audit.jsonl"), "").map_err(|e| format!("write audit log: {e}"))?;
+    }
+    let fixtures = fs::read_dir(&sim.fixtures_dir)
+        .map_err(|e| format!("read {}: {e}", sim.fixtures_dir.display()))?;
+    for entry in fixtures {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_file() {
+            fs::copy(&path, dir.join(path.file_name().unwrap_or_default()))
+                .map_err(|e| format!("copy {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn prepare_event(
@@ -214,107 +250,83 @@ fn nostr_sign(
     set_pubkey: bool,
     sim_bin: PathBuf,
     policy: Option<PathBuf>,
+    evidence_dir: Option<PathBuf>,
     json_out: bool,
 ) -> Result<(), String> {
-    let mut sim = start_sim(sim_bin, policy)?;
-    let pubkey = sim.nostr_pubkey()?;
-    let (mut value, event) = prepare_event(&event_path, set_pubkey, &pubkey)?;
-    let event_bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+    with_sim(sim_bin, policy, evidence_dir.as_deref(), |sim| {
+        let pubkey = sim.nostr_pubkey()?;
+        let (mut value, event) = prepare_event(&event_path, set_pubkey, &pubkey)?;
+        let event_bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
 
-    let mut card = sim.card()?;
-    let (_, sw) = card.select().map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("select failed {sw:#06x}"));
-    }
-    let (_, sw) = card.verify(SIM_PIN).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("PIN verify failed {sw:#06x}"));
-    }
-    let (_, sw) = card
-        .begin(0x17, 0x03, event_bytes.len())
-        .map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("begin failed {sw:#06x}"));
-    }
-    for chunk in event_bytes.chunks(255) {
-        let (_, sw) = card.chunk(chunk).map_err(|e| e.to_string())?;
-        if sw != 0x9000 {
-            return Err(format!("chunk failed {sw:#06x}"));
+        let mut card = sim.card()?;
+        card.open_session(SIM_PIN).map_err(|e| e.to_string())?;
+        card.submit(APP_NOSTR_EVENT, MECH_SCHNORR_BIP340, &event_bytes)
+            .map_err(|e| e.to_string())?;
+        let review = card.review_all().map_err(|e| e.to_string())?;
+        if !json_out {
+            println!(
+                "Review on the device ({} page(s)), payload {}…",
+                review.pages,
+                hex_encode(&review.fingerprint[..8])
+            );
+            println!("{}", review.text());
         }
-    }
-    let (review, sw) = card.review(0).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("review failed {sw:#06x}"));
-    }
-    let (pages, fingerprint, fields) = parse_review(&review)?;
-    if !json_out {
-        println!(
-            "Review (page 1/{pages}), payload {}…",
-            hex_encode(&fingerprint[..8])
-        );
-        for (name, value) in &fields {
-            println!("  {name}: {value}");
+
+        let approved = sim.console("approve")?;
+        if approved.get("event").and_then(Value::as_str) != Some("approved") {
+            return Err(format!("approval failed: {approved}"));
         }
-    }
+        let signature = card.commit_fetch().map_err(|e| e.to_string())?;
+        if signature.len() != 64 {
+            return Err(format!("unexpected signature length {}", signature.len()));
+        }
 
-    let approved = sim.console("approve")?;
-    if approved.get("event").and_then(Value::as_str) != Some("approved") {
-        return Err(format!("approval failed: {approved}"));
-    }
-    let (_, sw) = card.commit().map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("commit failed {sw:#06x}"));
-    }
-    let signature = card
-        .fetch_result()
-        .map_err(|e| e.to_string())?
-        .ok_or("no result after commit")?;
-    if signature.len() != 64 {
-        return Err(format!("unexpected signature length {}", signature.len()));
-    }
+        // Independent of the device: libsecp256k1 checks the BIP340 signature.
+        let pk = XOnlyPublicKey::from_byte_array(event.pubkey)
+            .map_err(|_| "device pubkey is not a valid x-only key".to_string())?;
+        let mut raw = [0u8; 64];
+        raw.copy_from_slice(&signature);
+        let sig = Signature::from_byte_array(raw);
+        schnorr::verify(&sig, &event.event_id, &pk)
+            .map_err(|_| "signature did not verify".to_string())?;
 
-    let pk = XOnlyPublicKey::from_byte_array(event.pubkey)
-        .map_err(|_| "device pubkey is not a valid x-only key".to_string())?;
-    let mut raw = [0u8; 64];
-    raw.copy_from_slice(&signature);
-    let sig = Signature::from_byte_array(raw);
-    schnorr::verify(&sig, &event.event_id, &pk)
-        .map_err(|_| "signature did not verify".to_string())?;
+        let id_hex = hex_encode(&event.event_id);
+        let sig_hex = hex_encode(&signature);
+        let npub = bech32_encode("npub", &event.pubkey)?;
+        let note = bech32_encode("note", &event.event_id)?;
+        let obj = value.as_object_mut().ok_or("event object")?;
+        obj.insert("id".into(), Value::String(id_hex.clone()));
+        obj.insert("sig".into(), Value::String(sig_hex.clone()));
 
-    let id_hex = hex_encode(&event.event_id);
-    let sig_hex = hex_encode(&signature);
-    let npub = bech32_encode("npub", &event.pubkey)?;
-    let note = bech32_encode("note", &event.event_id)?;
-    let obj = value.as_object_mut().ok_or("event object")?;
-    obj.insert("id".into(), Value::String(id_hex.clone()));
-    obj.insert("sig".into(), Value::String(sig_hex.clone()));
-
-    if json_out {
-        let out = json!({
-            "event": value,
-            "event_id": id_hex,
-            "pubkey": pubkey,
-            "npub": npub,
-            "note": note,
-            "signature": sig_hex,
-            "verified": true,
-            "review": fields.into_iter().map(|(name, value)| json!({"name": name, "value": value})).collect::<Vec<_>>(),
-        });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
-        );
-    } else {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
-        );
-        eprintln!("verified BIP340 signature over event id {id_hex}");
-        eprintln!("npub: {npub}");
-        eprintln!("note: {note}");
-    }
-    sim.stop();
-    Ok(())
+        if json_out {
+            let mut out = json!({
+                "event": value,
+                "event_id": id_hex,
+                "pubkey": pubkey,
+                "npub": npub,
+                "note": note,
+                "signature": sig_hex,
+                "verified": true,
+                "review": review_json(&review),
+            });
+            if let Some(dir) = evidence_dir.as_ref() {
+                out["evidence_dir"] = json!(dir);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+            );
+            eprintln!("verified BIP340 signature over event id {id_hex}");
+            eprintln!("npub: {npub}");
+            eprintln!("note: {note}");
+        }
+        Ok(())
+    })
 }
 
 fn nostr_verify(event_path: PathBuf, json_out: bool) -> Result<(), String> {
@@ -378,204 +390,171 @@ fn ca_issue(
     csr_path: PathBuf,
     out_path: PathBuf,
     sim_bin: PathBuf,
+    evidence_dir: Option<PathBuf>,
     json_out: bool,
 ) -> Result<(), String> {
     let csr = fs::read(&csr_path).map_err(|e| format!("read {}: {e}", csr_path.display()))?;
-    let mut sim = start_sim(sim_bin, None)?;
-    let mut card = sim.card()?;
-    let (_, sw) = card.select().map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("select failed {sw:#06x}"));
-    }
-    let (_, sw) = card.verify(SIM_PIN).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("PIN verify failed {sw:#06x}"));
-    }
-    let (_, sw) = card
-        .begin(0x01, 0x01, csr.len())
-        .map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("begin failed {sw:#06x}"));
-    }
-    for chunk in csr.chunks(255) {
-        let (_, sw) = card.chunk(chunk).map_err(|e| e.to_string())?;
-        if sw != 0x9000 {
-            return Err(format!("chunk failed {sw:#06x}"));
+    with_sim(sim_bin, None, evidence_dir.as_deref(), |sim| {
+        let mut card = sim.card()?;
+        card.open_session(SIM_PIN).map_err(|e| e.to_string())?;
+        card.submit(APP_CA_ISSUANCE, MECH_ECDSA_SHA256, &csr)
+            .map_err(|e| e.to_string())?;
+        let review = card.review_all().map_err(|e| e.to_string())?;
+        if !json_out {
+            println!(
+                "Review on the device ({} page(s)), payload {}…",
+                review.pages,
+                hex_encode(&review.fingerprint[..8])
+            );
+            println!("{}", review.text());
         }
-    }
-    let (review, sw) = card.review(0).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("review failed {sw:#06x}"));
-    }
-    let (pages, fingerprint, mut fields) = parse_review(&review)?;
-    for page in 1..pages {
-        let (review, sw) = card.review(page).map_err(|e| e.to_string())?;
-        if sw != 0x9000 {
-            return Err(format!("review page {} failed {sw:#06x}", page + 1));
+
+        let approved = sim.console("approve")?;
+        if approved.get("event").and_then(Value::as_str) != Some("approved") {
+            return Err(format!("approval failed: {approved}"));
         }
-        let (_, _, more) = parse_review(&review)?;
-        fields.extend(more);
-    }
-    if !json_out {
-        println!(
-            "Review ({pages} page(s)), payload {}…",
-            hex_encode(&fingerprint[..8])
-        );
-        for (name, value) in &fields {
-            println!("  {name}: {value}");
-        }
-    }
-    let approved = sim.console("approve")?;
-    if approved.get("event").and_then(Value::as_str) != Some("approved") {
-        return Err(format!("approval failed: {approved}"));
-    }
-    let (_, sw) = card.commit().map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("commit failed {sw:#06x}"));
-    }
-    let cert = card
-        .fetch_result()
-        .map_err(|e| e.to_string())?
-        .ok_or("no certificate after commit")?;
-    fs::write(&out_path, &cert).map_err(|e| format!("write {}: {e}", out_path.display()))?;
-    let ca_root_path = sim.fixtures_dir.join("ca_root.pem");
-    let ca_root_pem = fs::read_to_string(&ca_root_path)
-        .map_err(|e| format!("read {}: {e}", ca_root_path.display()))?;
-    if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
+        let certificate = card.commit_fetch().map_err(|e| e.to_string())?;
+        fs::write(&out_path, &certificate)
+            .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+        let ca_root_path = sim.fixtures_dir.join("ca_root.pem");
+        let ca_root_pem = fs::read_to_string(&ca_root_path)
+            .map_err(|e| format!("read {}: {e}", ca_root_path.display()))?;
+        if json_out {
+            let mut out = json!({
                 "certificate_der": out_path,
-                "certificate_len": cert.len(),
+                "certificate_len": certificate.len(),
                 "ca_root": ca_root_pem,
-                "review": fields.into_iter().map(|(name, value)| json!({"name": name, "value": value})).collect::<Vec<_>>(),
-            }))
-            .map_err(|e| e.to_string())?
-        );
-    } else {
-        println!("wrote {} ({} bytes)", out_path.display(), cert.len());
-        println!("CA root: {}", ca_root_path.display());
-    }
-    sim.stop();
-    Ok(())
+                "review": review_json(&review),
+            });
+            if let Some(dir) = evidence_dir.as_ref() {
+                out["evidence_dir"] = json!(dir);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!("wrote {} ({} bytes)", out_path.display(), certificate.len());
+            match evidence_dir.as_ref() {
+                // The simulator's own directory disappears when it stops;
+                // the copy in the evidence directory stays.
+                Some(dir) => println!("CA root: {}", dir.join("ca_root.pem").display()),
+                None => println!("CA root: pass --evidence-dir DIR to keep ca_root.pem"),
+            }
+        }
+        Ok(())
+    })
 }
 
-fn digest_sign(hash_hex: String, sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
+fn digest_sign(
+    hash_hex: String,
+    sim_bin: PathBuf,
+    evidence_dir: Option<PathBuf>,
+    json_out: bool,
+) -> Result<(), String> {
     let digest: [u8; 32] = hex_decode(&hash_hex)?
         .try_into()
         .map_err(|_| "digest must be 32 bytes".to_string())?;
-    let mut sim = start_sim(sim_bin, None)?;
-    let mut card = sim.card()?;
-    let (_, sw) = card.select().map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("select failed {sw:#06x}"));
-    }
-    let (_, sw) = card.verify(SIM_PIN).map_err(|e| e.to_string())?;
-    if sw != 0x9000 {
-        return Err(format!("PIN verify failed {sw:#06x}"));
-    }
-    let review = card.digest_review(&digest).map_err(|e| e.to_string())?;
-    let (_, _, fields) = parse_review(&review)?;
-    if !json_out {
-        for (name, value) in &fields {
-            println!("  {name}: {value}");
+    with_sim(sim_bin, None, evidence_dir.as_deref(), |sim| {
+        let mut card = sim.card()?;
+        card.open_session(SIM_PIN).map_err(|e| e.to_string())?;
+        let review = card.digest_review(&digest).map_err(|e| e.to_string())?;
+        if !json_out {
+            println!("{}", review.text());
         }
-    }
-    let approved = sim.console("approve")?;
-    if approved.get("event").and_then(Value::as_str) != Some("approved") {
-        return Err(format!("approval failed: {approved}"));
-    }
-    let sig = card.digest_commit().map_err(|e| e.to_string())?;
-    if sig.len() != 64 {
-        return Err(format!("unexpected signature length {}", sig.len()));
-    }
-    // The simulator's digest key is P-256; verify the raw r||s signature
-    // against the CA public key exposed by the console.
-    let ca_pubkey_hex = sim
-        .console("ca-pubkey")?
-        .get("pubkey")
-        .and_then(Value::as_str)
-        .ok_or("no ca-pubkey in console response")?
-        .to_string();
-    let ca_pubkey = hex_decode(&ca_pubkey_hex)?;
-    let verifying = p256::ecdsa::VerifyingKey::from_sec1_bytes(&ca_pubkey)
-        .map_err(|e| format!("P-256 verify key: {e}"))?;
-    let signature =
-        p256::ecdsa::Signature::from_slice(&sig).map_err(|e| format!("P-256 signature: {e}"))?;
-    verifying
-        .verify_prehash(&digest, &signature)
-        .map_err(|_| "P-256 digest signature did not verify".to_string())?;
-    let sig_hex = hex_encode(&sig);
-    if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
+
+        let approved = sim.console("approve")?;
+        if approved.get("event").and_then(Value::as_str) != Some("approved") {
+            return Err(format!("approval failed: {approved}"));
+        }
+        let sig = card.commit_fetch().map_err(|e| e.to_string())?;
+        if sig.len() != 64 {
+            return Err(format!("unexpected signature length {}", sig.len()));
+        }
+        // The simulator's digest key is its P-256 CA key; verify the raw
+        // r || s signature against the public key the console exposes.
+        let ca_pubkey_hex = sim
+            .console("ca-pubkey")?
+            .get("pubkey")
+            .and_then(Value::as_str)
+            .ok_or("no ca-pubkey in console response")?
+            .to_string();
+        let ca_pubkey = hex_decode(&ca_pubkey_hex)?;
+        let verifying = p256::ecdsa::VerifyingKey::from_sec1_bytes(&ca_pubkey)
+            .map_err(|e| format!("P-256 verify key: {e}"))?;
+        let signature = p256::ecdsa::Signature::from_slice(&sig)
+            .map_err(|e| format!("P-256 signature: {e}"))?;
+        verifying
+            .verify_prehash(&digest, &signature)
+            .map_err(|_| "P-256 digest signature did not verify".to_string())?;
+        let sig_hex = hex_encode(&sig);
+        if json_out {
+            let mut out = json!({
                 "hash": hash_hex,
                 "signature": sig_hex,
                 "signature_len": sig.len(),
                 "ca_pubkey": ca_pubkey_hex,
                 "verified": true,
-            }))
-            .map_err(|e| e.to_string())?
-        );
-    } else {
-        println!("{sig_hex}");
-    }
-    sim.stop();
-    Ok(())
+                "review": review_json(&review),
+            });
+            if let Some(dir) = evidence_dir.as_ref() {
+                out["evidence_dir"] = json!(dir);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!("{sig_hex}");
+        }
+        Ok(())
+    })
 }
 
-fn keys(sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
-    let mut sim = start_sim(sim_bin, None)?;
-    let value = sim.console("keys")?;
-    if json_out {
+fn keys(sim_bin: PathBuf, evidence_dir: Option<PathBuf>, json_out: bool) -> Result<(), String> {
+    with_sim(sim_bin, None, evidence_dir.as_deref(), |sim| {
+        let value = sim.console("keys")?;
         println!(
             "{}",
             serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
         );
-    } else {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
-        );
-    }
-    sim.stop();
-    Ok(())
+        let _ = json_out;
+        Ok(())
+    })
 }
 
-fn status(sim_bin: PathBuf, json_out: bool) -> Result<(), String> {
-    let mut sim = start_sim(sim_bin, None)?;
-    let console = sim.console("status")?;
-    let mut card = sim.card()?;
-    let (card_status, sw) = card.status().map_err(|e| e.to_string())?;
-    if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "console": console,
-                "card_status": card_status,
-                "card_sw": format!("{sw:#06x}"),
-            }))
-            .map_err(|e| e.to_string())?
-        );
-    } else {
-        println!("console: {console}");
-        println!("card status: {card_status:?} sw={sw:#06x}");
-    }
-    sim.stop();
-    Ok(())
+fn status(sim_bin: PathBuf, evidence_dir: Option<PathBuf>, json_out: bool) -> Result<(), String> {
+    with_sim(sim_bin, None, evidence_dir.as_deref(), |sim| {
+        let console = sim.console("status")?;
+        let mut card = sim.card()?;
+        let (card_status, sw) = card.status().map_err(|e| e.to_string())?;
+        if json_out {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "console": console,
+                    "card_status": card_status,
+                    "card_sw": format!("{sw:#06x}"),
+                }))
+                .map_err(|e| e.to_string())?
+            );
+        } else {
+            println!("console: {console}");
+            println!("card status: {card_status:?} sw={sw:#06x}");
+        }
+        Ok(())
+    })
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let evidence_dir = cli.evidence_dir;
     let result = match cli.command {
         Cmd::Nostr { cmd } => match cmd {
             NostrCmd::Pubkey { sim_bin, json } => {
-                let out = start_sim(sim_bin, None).and_then(|mut sim| {
+                let out = with_sim(sim_bin, None, evidence_dir.as_deref(), |sim| {
                     let pk = sim.nostr_pubkey()?;
-                    let bytes = hex_decode(&pk)?;
-                    let npub = bech32_encode("npub", &bytes)?;
-                    sim.stop();
+                    let npub = bech32_encode("npub", &hex_decode(&pk)?)?;
                     Ok((pk, npub))
                 });
                 match out {
@@ -598,7 +577,7 @@ fn main() -> ExitCode {
                 sim_bin,
                 policy,
                 json,
-            } => nostr_sign(event, set_pubkey, sim_bin, policy, json),
+            } => nostr_sign(event, set_pubkey, sim_bin, policy, evidence_dir, json),
         },
         Cmd::Ca { cmd } => match cmd {
             CaCmd::Issue {
@@ -606,15 +585,15 @@ fn main() -> ExitCode {
                 out,
                 sim_bin,
                 json,
-            } => ca_issue(csr, out, sim_bin, json),
+            } => ca_issue(csr, out, sim_bin, evidence_dir, json),
         },
         Cmd::Digest {
             hash,
             sim_bin,
             json,
-        } => digest_sign(hash, sim_bin, json),
-        Cmd::Keys { sim_bin, json } => keys(sim_bin, json),
-        Cmd::Status { sim_bin, json } => status(sim_bin, json),
+        } => digest_sign(hash, sim_bin, evidence_dir, json),
+        Cmd::Keys { sim_bin, json } => keys(sim_bin, evidence_dir, json),
+        Cmd::Status { sim_bin, json } => status(sim_bin, evidence_dir, json),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

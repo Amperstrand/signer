@@ -30,10 +30,17 @@ pub const INS_SELECT: u8 = 0xA4;
 
 /// Status word of a completed command.
 pub const SW_OK: u16 = 0x9000;
-/// Profile application code for digest-only signing (`AppId::RawDigest`).
+
+/// Profile application and mechanism codes, exactly as the device defines
+/// them (`trusted_core::content::AppId` and `trusted_core::backend::Mechanism`).
+/// A session is addressed by one of each.
+pub const APP_CA_ISSUANCE: u8 = 0x01;
+pub const MECH_ECDSA_SHA256: u8 = 0x01;
 pub const APP_RAW_DIGEST: u8 = 0x02;
-/// Digest-application mechanism: ECDSA over a submitted SHA-256 digest.
-pub const MECH_RAW_DIGEST: u8 = 0x02;
+pub const MECH_ECDSA_PREHASHED: u8 = 0x02;
+pub const MECH_SCHNORR_BIP340: u8 = 0x03;
+pub const APP_FIRMWARE_MANIFEST: u8 = 0x16;
+pub const APP_NOSTR_EVENT: u8 = 0x17;
 
 pub fn apdu(cla: u8, ins: u8, p1: u8, p2: u8, data: &[u8]) -> Vec<u8> {
     let mut out = vec![cla, ins, p1, p2, data.len() as u8];
@@ -177,30 +184,165 @@ impl CardClient {
         }
     }
 
-    /// Step one of a digest-only signing session: submit a 32-byte digest
-    /// and return review page 0.
-    ///
-    /// The device labels this operation DIGEST ONLY: it has not seen any
-    /// content, and this helper must never be used to imply otherwise.
-    pub fn digest_review(&mut self, digest: &[u8; 32]) -> CardResult<Vec<u8>> {
-        let begin = self.begin(APP_RAW_DIGEST, MECH_RAW_DIGEST, digest.len());
-        self.expect_ok(begin)?;
-        let chunk = self.chunk(digest);
-        self.expect_ok(chunk)?;
-        let (review, sw) = self.review(0)?;
+    /// Select the signer applet and verify the PIN. Every signing session
+    /// must be opened this way: the device refuses `INS_BEGIN` otherwise.
+    pub fn open_session(&mut self, pin: &str) -> CardResult<()> {
+        let (_, sw) = self.select()?;
         if sw != SW_OK {
             return Err(CardError::Refused(sw));
+        }
+        let (_, sw) = self.verify(pin)?;
+        if sw == SW_OK {
+            Ok(())
+        } else {
+            Err(CardError::Refused(sw))
+        }
+    }
+
+    /// Submit a payload for review with `INS_BEGIN` and `INS_CHUNK`.
+    ///
+    /// What the device makes of it depends on the application: a
+    /// content-aware interpreter, or the digest application, which labels
+    /// the operation DIGEST ONLY and never claims content awareness.
+    pub fn submit(&mut self, app: u8, mech: u8, payload: &[u8]) -> CardResult<()> {
+        let begin = self.begin(app, mech, payload.len());
+        self.expect_ok(begin)?;
+        for chunk in payload.chunks(CHUNK_BYTES as usize) {
+            let sent = self.chunk(chunk);
+            self.expect_ok(sent)?;
+        }
+        Ok(())
+    }
+
+    /// Read every page of the review.
+    pub fn review_all(&mut self) -> CardResult<Review> {
+        let (page, sw) = self.review(0)?;
+        if sw != SW_OK {
+            return Err(CardError::Refused(sw));
+        }
+        let mut review = Review::parse(&page)?;
+        for index in 1..review.pages {
+            let (page, sw) = self.review(index)?;
+            if sw != SW_OK {
+                return Err(CardError::Refused(sw));
+            }
+            review.extend(index, &page)?;
         }
         Ok(review)
     }
 
-    /// Step two: commit the reviewed session and return the raw `r || s`
-    /// signature (64 bytes for the simulator's P-256 key).
-    pub fn digest_commit(&mut self) -> CardResult<Vec<u8>> {
+    /// Step one of a digest-only signing session: submit a 32-byte digest
+    /// and return its review. The device labels it DIGEST ONLY.
+    pub fn digest_review(&mut self, digest: &[u8; 32]) -> CardResult<Review> {
+        self.submit(APP_RAW_DIGEST, MECH_ECDSA_PREHASHED, digest)?;
+        self.review_all()
+    }
+
+    /// Commit the reviewed session and fetch the result: the raw `r || s`
+    /// signature (64 bytes) for P-256, 64 bytes for BIP340 Schnorr, or the
+    /// DER certificate for an issuance.
+    pub fn commit_fetch(&mut self) -> CardResult<Vec<u8>> {
         let commit = self.commit();
         self.expect_ok(commit)?;
         self.fetch_result()?.ok_or(CardError::NoResult)
     }
+}
+
+/// Largest payload of one `INS_CHUNK`.
+pub const CHUNK_BYTES: u8 = 255;
+
+/// A review as the device presents it: what the user sees before approving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review {
+    /// Number of pages the device split the review into.
+    pub pages: u8,
+    /// Fingerprint of the payload the review describes.
+    pub fingerprint: [u8; 32],
+    /// Fields in display order, one page after another.
+    pub fields: Vec<(String, String)>,
+}
+
+impl Review {
+    /// Parse page 0. Every page starts with the page count and the payload
+    /// fingerprint; the remaining bytes are name/value fields, each with a
+    /// one-byte length.
+    pub fn parse(resp: &[u8]) -> CardResult<Self> {
+        let (pages, fingerprint) = page_header(resp)?;
+        let fields = parse_fields(&resp[33..])?;
+        Ok(Self {
+            pages,
+            fingerprint,
+            fields,
+        })
+    }
+
+    /// Append the fields of the following page. The device repeats the
+    /// header on every page, so it must still describe the same review.
+    pub fn extend(&mut self, page: u8, resp: &[u8]) -> CardResult<()> {
+        if page >= self.pages {
+            return Err(CardError::Protocol("more review pages than announced"));
+        }
+        let (pages, fingerprint) = page_header(resp)?;
+        if pages != self.pages || fingerprint != self.fingerprint {
+            return Err(CardError::Protocol("review page describes another payload"));
+        }
+        self.fields.extend(parse_fields(&resp[33..])?);
+        Ok(())
+    }
+
+    /// The review as lines of `name: value`.
+    pub fn text(&self) -> String {
+        self.fields
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Value of the first field with this name.
+    pub fn value(&self, name: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// The header every review page starts with: the page count and the payload
+/// fingerprint.
+fn page_header(resp: &[u8]) -> CardResult<(u8, [u8; 32])> {
+    let mut fingerprint = [0u8; 32];
+    let header = resp
+        .get(..33)
+        .ok_or(CardError::Protocol("review page too short"))?;
+    fingerprint.copy_from_slice(&header[1..]);
+    Ok((header[0], fingerprint))
+}
+
+fn parse_fields(bytes: &[u8]) -> CardResult<Vec<(String, String)>> {
+    fn take<'a>(bytes: &'a [u8], at: &mut usize, n: usize) -> CardResult<&'a [u8]> {
+        let before = *at;
+        *at += n;
+        bytes
+            .get(before..*at)
+            .ok_or(CardError::Protocol("truncated review field"))
+    }
+    fn take_byte(bytes: &[u8], at: &mut usize) -> CardResult<u8> {
+        Ok(take(bytes, at, 1)?[0])
+    }
+    let mut fields = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let name_len = take_byte(bytes, &mut at)? as usize;
+        let name = take(bytes, &mut at, name_len)?;
+        let value_len = take_byte(bytes, &mut at)? as usize;
+        let value = take(bytes, &mut at, value_len)?;
+        fields.push((
+            String::from_utf8_lossy(name).into_owned(),
+            String::from_utf8_lossy(value).into_owned(),
+        ));
+    }
+    Ok(fields)
 }
 
 /// Failure of a card step: the transport failed, or the device refused.
@@ -211,6 +353,8 @@ pub enum CardError {
     Refused(u16),
     /// The command completed but left no result to fetch.
     NoResult,
+    /// The device answered with something that does not match the protocol.
+    Protocol(&'static str),
 }
 
 impl std::fmt::Display for CardError {
@@ -219,6 +363,7 @@ impl std::fmt::Display for CardError {
             Self::Io(e) => write!(f, "card transport: {e}"),
             Self::Refused(sw) => write!(f, "card refused with SW {sw:#06x}"),
             Self::NoResult => write!(f, "card completed without a result"),
+            Self::Protocol(what) => write!(f, "malformed card response: {what}"),
         }
     }
 }
@@ -388,8 +533,63 @@ mod tests {
     /// The digest-signing session must address the application and mechanism
     /// the device defines, not numbers of the client's own.
     #[test]
-    fn digest_session_codes_match_the_device() {
+    fn session_codes_match_the_device() {
+        assert_eq!(APP_CA_ISSUANCE, AppId::CaIssuance.code());
         assert_eq!(APP_RAW_DIGEST, AppId::RawDigest.code());
-        assert_eq!(MECH_RAW_DIGEST, Mechanism::EcdsaP256Prehashed.code());
+        assert_eq!(APP_FIRMWARE_MANIFEST, AppId::FirmwareManifest.code());
+        assert_eq!(APP_NOSTR_EVENT, AppId::NostrEvent.code());
+        assert_eq!(MECH_ECDSA_SHA256, Mechanism::EcdsaP256Sha256.code());
+        assert_eq!(MECH_ECDSA_PREHASHED, Mechanism::EcdsaP256Prehashed.code());
+        assert_eq!(
+            MECH_SCHNORR_BIP340,
+            Mechanism::SchnorrSecp256k1Sha256.code()
+        );
+    }
+
+    #[test]
+    fn review_pages_parse_into_fields() {
+        let page = |fields: &[u8]| -> Vec<u8> {
+            let mut page = vec![2];
+            page.extend_from_slice(&[7u8; 32]);
+            page.extend_from_slice(fields);
+            page
+        };
+        let mut review = Review::parse(&page(&[3, b'A', b'B', b'C', 2, b'x', b'y'])).unwrap();
+        assert_eq!(review.pages, 2);
+        assert_eq!(review.fingerprint, [7u8; 32]);
+        review.extend(1, &page(&[1, b'k', 0])).unwrap();
+        assert_eq!(
+            review.fields,
+            [("ABC".into(), "xy".into()), ("k".into(), String::new())]
+        );
+        assert_eq!(review.text(), "ABC: xy\nk: ");
+        assert_eq!(review.value("k"), Some(""));
+        assert_eq!(review.value("missing"), None);
+
+        // Each page must repeat the header of the review it belongs to.
+        let other = {
+            let mut page = vec![2];
+            page.extend_from_slice(&[8u8; 32]);
+            page
+        };
+        assert!(matches!(
+            review.extend(1, &other),
+            Err(CardError::Protocol(_))
+        ));
+        let mut three = page(&[]);
+        three[0] = 3;
+        let mut review = Review::parse(&three).unwrap();
+        assert!(matches!(
+            review.extend(3, &three),
+            Err(CardError::Protocol(_))
+        ));
+        assert!(matches!(
+            Review::parse(&[2, 0, 0]),
+            Err(CardError::Protocol(_))
+        ));
+        assert!(matches!(
+            Review::parse(&page(&[9, b'a'])),
+            Err(CardError::Protocol(_))
+        ));
     }
 }
