@@ -26,9 +26,9 @@ the physical device. **A pass at one tier is not a pass at the next.**
 - `specte-rs` uses a host loopback (the real device application with a card
   image and a console) before the board; its gate records which tier each
   story reached.
-- The signer's APDU contract is already exercised without TCP in
-  `crates/trusted-sim/tests/sim_flow.rs`, so a firmware implementation can
-  reuse the same byte-level expectations.
+- The signer's APDU contract is implemented once, in `trusted-card`, and
+  exercised without TCP or files in `crates/trusted-card/tests/card.rs`. A
+  firmware does not reimplement it; it puts its transport in front of it.
 
 ## Labgrid availability
 
@@ -45,7 +45,7 @@ hardware was flashed in this session.
 2. Build `--target thumbv7em-none-eabihf`.
 3. Reuse the ccid Renode scripts for USB/IP; replace the CCID card with the
    profile surface (or run the profile behind the same reader firmware).
-4. Replay the `sim_flow` APDU vectors through the Renode USB/IP socket.
+4. Replay the card tests' APDU vectors through the Renode USB/IP socket.
 5. Record the result in `docs/verification.md` with the Renode version,
    board revision, and image hash. Do not mark tier D from a Renode pass.
 

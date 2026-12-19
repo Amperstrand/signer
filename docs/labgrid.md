@@ -48,7 +48,7 @@ The tier model is in [emulation.md](emulation.md). For this signer:
    checks the PC leaves the reset handler. For the signer, reuse the
    `ccid-firmware-rs` lane (`tests/hardware/renode/run_f469_usbip.py`,
    `f469-usbip.resc.tmpl`, `stm32f469-ccid.repl.tmpl`): build the firmware,
-   boot Renode with USB/IP, and replay the same `sim_flow` APDU vectors.
+   boot Renode with USB/IP, and replay the card tests' APDU vectors.
    This proves boot/USB/CCID without hardware.
 4. **Bench** (next): acquire `stm32-ccid` for flashing/CCID, then
    `f469-specter-film` for the LCD/touch review. Run the same demo through

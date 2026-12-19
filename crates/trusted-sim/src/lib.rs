@@ -25,20 +25,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use trusted_backend::{MultiBackend, SoftwareBackend};
 use trusted_ca::{
     assemble_certificate, bitstring_der, build_name, cert_pem, der_seq, ext_der, serial_bytes_from,
-    tbs_der, tlv, validity_der, CaApplication, CaIdentity, IssuancePolicy, OID_O,
+    tbs_der, tlv, validity_der, CaIdentity, OID_O,
 };
-use trusted_core::app::{DigestApplication, SerialSource};
+pub use trusted_card::{apdu, PROFILE_AID};
+use trusted_card::{standard_terminal, Card};
+use trusted_core::app::SerialSource;
 use trusted_core::audit::{AuditEvent, AuditSink};
-use trusted_core::backend::{KeyAlg, SignBackend};
+use trusted_core::backend::SignBackend;
 use trusted_core::clock::TrustedClock;
-use trusted_core::error::TerminalError;
 use trusted_core::Terminal;
-use trusted_firmware::FirmwareManifestApplication;
-use trusted_nostr::{software::NostrSoftwareBackend, NostrApplication, NostrPolicy};
+use trusted_nostr::{software::NostrSoftwareBackend, NostrPolicy};
 use trusted_ui::Screen;
 
 pub const CARD_PORT_DEFAULT: u16 = 7432;
-pub const PROFILE_AID: [u8; 5] = [0xF0, 0x54, 0x54, 0x50, 0x01];
 pub const SIM_PIN: &str = "123456";
 const W: u32 = 480;
 const H: u32 = 800;
@@ -104,20 +103,27 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 // ------------------------------------------------------------------ sim
+/// A simulator: the [`Card`] behind the two surfaces, with the fixtures it
+/// wrote at start-up. The card's fields are reached through `Deref`, as in
+/// `sim.terminal`.
 pub struct Sim {
-    pub terminal: Terminal,
-    pub ui: Screen,
-    pub card_selected: bool,
-    pub pin_verified: bool,
-    /// Finalized result of the last completed session. It is only readable
-    /// while that exact session is still active and completed.
-    pub result: Vec<u8>,
-    result_session: Option<u32>,
-    pub ca_pem: String,
-    pub ca_display: String,
-    pub nostr_pubkey: [u8; 32],
-    auto_approve: bool,
-    last_error: Option<TerminalError>,
+    pub card: Card,
+    ca_pem: String,
+    nostr_pubkey: [u8; 32],
+}
+
+impl std::ops::Deref for Sim {
+    type Target = Card;
+
+    fn deref(&self) -> &Card {
+        &self.card
+    }
+}
+
+impl std::ops::DerefMut for Sim {
+    fn deref_mut(&mut self) -> &mut Card {
+        &mut self.card
+    }
 }
 
 impl Sim {
@@ -199,63 +205,32 @@ impl Sim {
         let nostr_pubkey = nostr.public_xonly();
         let backend = MultiBackend::new(alloc::vec![Box::new(backend), Box::new(nostr),]);
 
-        // --- terminal with CA, digest, firmware, and Nostr applications ---
-        let ca_app = CaApplication {
-            identity: CaIdentity {
+        // --- the card: the terminal with its four applications, and the
+        // display --- the same object the firmware puts behind its
+        // transport. The bootstrap used the CA key to sign the root; the
+        // card starts with nothing selected and no PIN verified.
+        let terminal = standard_terminal(
+            Box::new(backend),
+            CaIdentity {
                 name_der: identity.name_der,
                 display: identity.display.clone(),
                 key_id: 1,
                 ski,
             },
-            policy: IssuancePolicy::default(),
-        };
-        let terminal = Terminal::new(
-            alloc::vec![
-                Box::new(ca_app),
-                Box::new(DigestApplication),
-                Box::new(FirmwareManifestApplication::new(
-                    trusted_firmware::FirmwarePolicy::default(),
-                )),
-                Box::new(NostrApplication::new(nostr_policy, nostr_pubkey)),
-            ],
-            Box::new(backend),
+            nostr_policy,
+            nostr_pubkey,
             Box::new(WallClock),
             Box::new(OsSerial),
             Box::new(FileAudit {
                 path: audit_path.to_string(),
             }),
         );
-        let keys = terminal
-            .backend()
-            .discover()
-            .map_err(|e| alloc::format!("{e:?}"))?
-            .iter()
-            .map(|d| {
-                alloc::format!(
-                    "id {} · {} · {}",
-                    d.key_id,
-                    d.label,
-                    d.origin == trusted_core::backend::KeyOrigin::Generated
-                )
-            })
-            .collect();
-        let ui = Screen::Idle {
-            ca: identity.display.clone(),
-            keys,
-        };
-        let ca_display = identity.display.clone();
+        let mut card = Card::new(terminal, &identity.display)?;
+        card.set_auto_approve(auto_approve);
         Ok(Sim {
-            terminal,
-            ui,
-            card_selected: false,
-            pin_verified: false,
-            result: Vec::new(),
-            result_session: None,
+            card,
             ca_pem,
-            ca_display,
             nostr_pubkey,
-            auto_approve,
-            last_error: None,
         })
     }
 }
@@ -269,25 +244,6 @@ impl Sim {
     /// The x-only Nostr public key of the simulator's software key.
     pub fn nostr_pubkey(&self) -> &[u8; 32] {
         &self.nostr_pubkey
-    }
-
-    /// Last terminal error observed by the APDU surface (diagnostics only).
-    pub fn last_error(&self) -> Option<&TerminalError> {
-        self.last_error.as_ref()
-    }
-
-    fn clear_result(&mut self) {
-        self.result.clear();
-        self.result_session = None;
-    }
-
-    fn result_available(&self) -> bool {
-        self.result_session.is_some()
-            && self.result_session == self.terminal.active_session()
-            && matches!(
-                self.terminal.session_state(),
-                Some(trusted_core::authz::SessionState::Completed)
-            )
     }
 }
 
@@ -303,355 +259,6 @@ fn spki_der(point: &[u8]) -> Vec<u8> {
         &tlv(0x06, &trusted_ca::encode_oid("1.2.840.10045.3.1.7")),
     ]);
     der_seq(&[&alg, &bitstring_der(0, point)])
-}
-
-// ------------------------------------------------------------- APDU layer
-/// Process one profile APDU; returns response bytes (data + SW) and mutates
-/// sim state exactly like the firmware seam would.
-pub fn apdu(sim: &mut Sim, apdu: &[u8]) -> Result<Vec<u8>, u16> {
-    if apdu.len() < 4 {
-        return Err(0x6E00);
-    }
-    let cla = apdu[0];
-    let ins = apdu[1];
-    let p1 = apdu[2];
-    let p2 = apdu[3];
-    // ISO 7816-4 short APDU: [CLA INS P1 P2 [Lc data [Le]]]. Accept the
-    // case-1 (4 byte) form and at most one trailing Le byte. A short or
-    // over-long Lc is a malformed APDU, never silently truncated.
-    let (data, le) = if apdu.len() == 4 {
-        (&apdu[4..4], 0usize)
-    } else {
-        let lc = apdu[4] as usize;
-        if apdu.len() < 5 + lc || apdu.len() > 5 + lc + 1 {
-            return Err(0x6700);
-        }
-        let le = if apdu.len() == 5 + lc + 1 {
-            apdu[5 + lc] as usize
-        } else {
-            0
-        };
-        (&apdu[5..5 + lc], le)
-    };
-    if (ins == 0xA4 && cla != 0x00) || (ins != 0xA4 && cla != 0x80) {
-        return Err(0x6E00);
-    }
-
-    match ins {
-        // SELECT AID
-        0xA4 => {
-            if data == PROFILE_AID {
-                sim.card_selected = true;
-                Ok(vec![0x90, 0x00])
-            } else {
-                Err(0x6A82)
-            }
-        }
-        // VERIFY (PIN)
-        0x20 => {
-            if !sim.card_selected {
-                return Err(0x6A86);
-            }
-            let pin = data
-                .iter()
-                .take_while(|&&b| b != 0xFF && b != 0x00)
-                .cloned()
-                .collect::<Vec<_>>();
-            match sim.terminal.verify_pin(&pin) {
-                Ok(()) => {
-                    sim.pin_verified = true;
-                    Ok(vec![0x90, 0x00])
-                }
-                Err(e) => {
-                    sim.last_error = Some(e.clone());
-                    Err(match e {
-                        TerminalError::PinWrong { tries_left } => 0x63C0 | tries_left as u16,
-                        TerminalError::PinLocked => 0x6983,
-                        _ => 0x6982,
-                    })
-                }
-            }
-        }
-        // TT_BEGIN: P1 = application id, P2 = mechanism (0 defaults to the
-        // application's content-aware mechanism). Returns the session id.
-        0x50 => {
-            if !sim.card_selected || !sim.pin_verified {
-                return Err(0x6982);
-            }
-            if data.len() != 4 {
-                return Err(0x6A80);
-            }
-            let total = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
-            let mechanism = if p2 == 0 { 0x01 } else { p2 };
-            // Key selection is device policy, not a host parameter: the
-            // Nostr application uses key 2; the other applications use key 1.
-            let key_id = if p1 == trusted_core::content::AppId::NostrEvent.code() {
-                2
-            } else {
-                1
-            };
-            match sim.terminal.begin(p1, key_id, mechanism, total) {
-                Ok(session_id) => {
-                    sim.clear_result();
-                    Ok(u32_to_bytes(session_id)
-                        .into_iter()
-                        .chain([0x90, 0x00])
-                        .collect())
-                }
-                Err(e) => {
-                    sim.last_error = Some(e.clone());
-                    Err(begin_err(&e))
-                }
-            }
-        }
-        // TT_CHUNK
-        0x51 => {
-            sim.terminal.chunk(data).map_err(|e| -> u16 {
-                sim.last_error = Some(e.clone());
-                chunk_err(&e)
-            })?;
-            Ok(vec![0x90, 0x00])
-        }
-        // TT_REVIEW
-        0x52 => {
-            // A review is interpreted once. Later pages are served from the
-            // stored review view; calling review() again would be a state
-            // error (Reviewing -> Reviewing) and must not lose the view.
-            if sim.terminal.session_state() != Some(trusted_core::authz::SessionState::Reviewing) {
-                sim.terminal.review().map_err(|e| -> u16 {
-                    sim.last_error = Some(e.clone());
-                    sim.ui = Screen::Failed {
-                        code: e.code().into(),
-                        detail: e.detail().into(),
-                    };
-                    review_err(&e)
-                })?;
-            }
-            let review = sim.terminal.review_view().ok_or(0x6A80_u16)?.clone();
-            let fp = sim.terminal.payload_digest().unwrap_or([0; 32]);
-            // Test-only PKCS#11 compatibility: no UI is present in that
-            // process, so the simulator can auto-approve the reviewed
-            // request. Never enable this in a real signer build.
-            if sim.auto_approve {
-                let _ = sim.terminal.approve();
-            }
-            let page = p1 as usize;
-            let fields = &review.view.fields;
-            let per = trusted_ui::FIELDS_PER_PAGE;
-            let pages = fields.len().div_ceil(per).max(1);
-            if page >= pages {
-                return Err(0x6A86);
-            }
-            let mut out = vec![pages as u8];
-            out.extend_from_slice(&fp);
-            for f in fields.iter().skip(page * per).take(per) {
-                out.push(f.name.len() as u8);
-                out.extend_from_slice(f.name.as_bytes());
-                let mut vlen = f.value.len().min(200);
-                while vlen > 0 && !f.value.is_char_boundary(vlen) {
-                    vlen -= 1;
-                }
-                let mut value = f.value[..vlen].to_string();
-                if vlen < f.value.len() {
-                    value.push('…');
-                }
-                out.push(value.len() as u8);
-                out.extend_from_slice(value.as_bytes());
-            }
-            // Sync the trusted UI to the page the host asked for.
-            sim.ui = Screen::review(
-                review.view.title.clone(),
-                review.view.coverage.label(),
-                fields.clone(),
-                hex(&fp[..8]),
-            );
-            if let Screen::Review { page: ui_page, .. } = &mut sim.ui {
-                *ui_page = page;
-            }
-            Ok(out.into_iter().chain([0x90, 0x00]).collect())
-        }
-        // TT_COMMIT (sign + finalize). Fails without UI approval (6985).
-        0x57 => {
-            match sim.terminal.session_state() {
-                Some(trusted_core::authz::SessionState::Approved) => {}
-                Some(trusted_core::authz::SessionState::Rejected) => return Err(0x6985),
-                Some(trusted_core::authz::SessionState::Cancelled) => return Err(0x6985),
-                _ => return Err(0x6982), // not approved
-            }
-            match sim.terminal.sign_and_result() {
-                Ok(out) => {
-                    sim.result = out;
-                    sim.result_session = sim.terminal.active_session();
-                    sim.ui = Screen::Completed {
-                        summary: alloc::format!("{} signed, {} bytes", "request", sim.result.len()),
-                    };
-                    Ok(vec![0x90, 0x00])
-                }
-                Err(e) => {
-                    sim.last_error = Some(e.clone());
-                    sim.clear_result();
-                    sim.ui = Screen::Failed {
-                        code: e.code().into(),
-                        detail: e.detail().into(),
-                    };
-                    Err(0x6A80)
-                }
-            }
-        }
-        // TT_RESULT_LEN
-        0x58 => {
-            if !sim.result_available() {
-                return Err(0x6985);
-            }
-            let mut out = vec![0x01u8];
-            out.extend_from_slice(&(sim.result.len() as u32).to_be_bytes());
-            Ok(out.into_iter().chain([0x90, 0x00]).collect())
-        }
-        // TT_RESULT_CHUNK (P1P2 = offset BE)
-        0x59 => {
-            if !sim.result_available() {
-                return Err(0x6985);
-            }
-            let off = ((p1 as usize) << 8) | p2 as usize;
-            let le = if le == 0 { 256 } else { le };
-            if off >= sim.result.len() {
-                return Err(0x6A86);
-            }
-            let end = (off + le).min(sim.result.len());
-            Ok(sim.result[off..end]
-                .iter()
-                .copied()
-                .chain([0x90, 0x00])
-                .collect())
-        }
-        // TT_STATUS
-        0x5A => {
-            let st = match sim.terminal.session_state() {
-                None => 0x00,
-                Some(trusted_core::authz::SessionState::Receiving { .. }) => 0x01,
-                Some(trusted_core::authz::SessionState::Reviewing) => 0x02,
-                Some(trusted_core::authz::SessionState::Approved) => 0x03,
-                Some(trusted_core::authz::SessionState::Signing) => 0x04,
-                Some(trusted_core::authz::SessionState::Completed) => 0x05,
-                Some(trusted_core::authz::SessionState::Rejected) => 0x06,
-                Some(trusted_core::authz::SessionState::Cancelled) => 0x07,
-                Some(trusted_core::authz::SessionState::Failed(_)) => 0x08,
-            };
-            Ok(vec![st, 0x90, 0x00])
-        }
-        // TT_REJECT (host may only say NO)
-        0x55 => {
-            sim.terminal.reject("host-reject").map_err(|_| 0x6A86_u16)?;
-            sim.clear_result();
-            sim.ui = Screen::Rejected {
-                reason: "rejected by host (host can only say no)".into(),
-            };
-            Ok(vec![0x90, 0x00])
-        }
-        // TT_CANCEL
-        0x56 => {
-            sim.terminal.cancel().map_err(|_| 0x6A86_u16)?;
-            sim.clear_result();
-            sim.ui = Screen::Cancelled;
-            Ok(vec![0x90, 0x00])
-        }
-        // TT_PUBKEY: P1 = key id, no data. A public key is public: it is in
-        // every certificate and every event the device signs, and a host
-        // needs it to build a request. SELECT is required; the PIN is not.
-        // Response: algorithm ‖ point ‖ 9000. 01 is P-256 with its 65-byte
-        // uncompressed point, 02 is secp256k1 with its 32-byte x-only
-        // coordinate. An unknown key is 6A86.
-        0x5B => {
-            if !sim.card_selected {
-                return Err(0x6982);
-            }
-            if !data.is_empty() || p2 != 0 {
-                return Err(0x6A80);
-            }
-            let key = sim
-                .terminal
-                .backend()
-                .public_key(p1)
-                .map_err(|_| 0x6A86_u16)?;
-            let algorithm = match key.algorithm {
-                KeyAlg::EcP256 => 0x01u8,
-                KeyAlg::Secp256k1 => 0x02,
-            };
-            let mut out = vec![algorithm];
-            out.extend_from_slice(&key.point);
-            Ok(out.into_iter().chain([0x90, 0x00]).collect())
-        }
-        // TT_DEAUTH: no data. The host ends its own login, as a PKCS#11
-        // module does at C_Logout. It can only make the terminal more
-        // closed: the session, any result and the PIN state are gone, and
-        // the display leaves the review.
-        0x5C => {
-            if !sim.card_selected {
-                return Err(0x6982);
-            }
-            if !data.is_empty() || p1 != 0 || p2 != 0 {
-                return Err(0x6A80);
-            }
-            sim.terminal.deauthenticate();
-            sim.clear_result();
-            sim.pin_verified = false;
-            sim.ui = idle_screen(sim);
-            Ok(vec![0x90, 0x00])
-        }
-        _ => Err(0x6D00),
-    }
-}
-
-/// The idle screen: the CA and the keys the device holds.
-fn idle_screen(sim: &Sim) -> Screen {
-    let keys = sim
-        .terminal
-        .backend()
-        .discover()
-        .unwrap_or_default()
-        .iter()
-        .map(|d| {
-            alloc::format!(
-                "id {} · {} · {}",
-                d.key_id,
-                d.label,
-                d.origin == trusted_core::backend::KeyOrigin::Generated
-            )
-        })
-        .collect();
-    Screen::Idle {
-        ca: sim.ca_display.clone(),
-        keys,
-    }
-}
-
-fn u32_to_bytes(v: u32) -> [u8; 4] {
-    v.to_be_bytes()
-}
-
-fn begin_err(e: &TerminalError) -> u16 {
-    match e {
-        TerminalError::TooLarge { .. } => 0x6A80,
-        TerminalError::Unsupported(_) => 0x6A86,
-        _ => 0x6A80,
-    }
-}
-
-fn chunk_err(e: &TerminalError) -> u16 {
-    match e {
-        TerminalError::ChunkOutsideReceiving => 0x6982,
-        TerminalError::TooLarge { .. } => 0x6700,
-        _ => 0x6A80,
-    }
-}
-
-fn review_err(e: &TerminalError) -> u16 {
-    match e {
-        TerminalError::MalformedContent(_) => 0x6A80,
-        TerminalError::Unsupported(_) => 0x6A86,
-        TerminalError::PolicyRejected(_) => 0x6985,
-        _ => 0x6A80,
-    }
 }
 
 // ------------------------------------------------------------- console
@@ -670,64 +277,37 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
             );
             json_ev("state", None, Some(alloc::format!("\"data\":{data}")))
         }
-        "approve" => {
-            let r = sim.terminal.approve();
-            match r {
-                Ok(()) => {
-                    sim.ui = Screen::Approved {
-                        title: "Request approved".into(),
-                    };
-                    json_ev("approved", None, None)
-                }
-                Err(e) => json_ev(
-                    "error",
-                    Some(&alloc::format!("{}: {}", e.code(), e.detail())),
-                    None,
-                ),
-            }
-        }
-        "reject" => {
-            let r = sim.terminal.reject("local-reject");
-            match r {
-                Ok(()) => {
-                    sim.clear_result();
-                    sim.ui = Screen::Rejected {
-                        reason: "rejected locally".into(),
-                    };
-                    json_ev("rejected", None, None)
-                }
-                Err(e) => json_ev(
-                    "error",
-                    Some(&alloc::format!("{}: {}", e.code(), e.detail())),
-                    None,
-                ),
-            }
-        }
-        "cancel" => {
-            let r = sim.terminal.cancel();
-            match r {
-                Ok(()) => {
-                    sim.clear_result();
-                    sim.ui = Screen::Cancelled;
-                    json_ev("cancelled", None, None)
-                }
-                Err(e) => json_ev(
-                    "error",
-                    Some(&alloc::format!("{}: {}", e.code(), e.detail())),
-                    None,
-                ),
-            }
-        }
-        "next" => {
-            sim.ui.next_action();
-            json_ev("ok", None, None)
-        }
+        // The local actions, as the device's touch panel makes them.
+        "approve" => match sim.card.approve() {
+            Ok(()) => json_ev("approved", None, None),
+            Err(e) => json_ev(
+                "error",
+                Some(&alloc::format!("{}: {}", e.code(), e.detail())),
+                None,
+            ),
+        },
+        "reject" => match sim.card.reject() {
+            Ok(()) => json_ev("rejected", None, None),
+            Err(e) => json_ev(
+                "error",
+                Some(&alloc::format!("{}: {}", e.code(), e.detail())),
+                None,
+            ),
+        },
+        "cancel" => match sim.card.cancel() {
+            Ok(()) => json_ev("cancelled", None, None),
+            Err(e) => json_ev(
+                "error",
+                Some(&alloc::format!("{}: {}", e.code(), e.detail())),
+                None,
+            ),
+        },
         "page-next" => {
-            sim.ui.next_page();
+            sim.card.next_page();
             json_ev("ok", None, None)
         }
         "page-prev" => {
-            sim.ui.prev_page();
+            sim.card.prev_page();
             json_ev("ok", None, None)
         }
         "keys" => {
@@ -793,10 +373,9 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
                 Err(e) => json_ev("error", Some(&e), None),
             }
         }
+        // End everything and return to idle: what a reset of the card does.
         "cleanup" => {
-            sim.terminal.cleanup();
-            sim.clear_result();
-            sim.pin_verified = false;
+            sim.card.reset();
             json_ev("ok", None, None)
         }
         _ => json_ev("error", Some("unknown command"), None),
@@ -1079,10 +658,7 @@ fn serve_connection(mut stream: std::net::TcpStream, sim: Arc<Mutex<Sim>>) {
                 let mut s = sim.lock().unwrap();
                 // A card reset ends the session and the PIN state;
                 // it must not leave a stale result behind.
-                s.terminal.cleanup();
-                s.clear_result();
-                s.card_selected = false;
-                s.pin_verified = false;
+                s.card.reset();
                 vec![0x81]
             }
             _ => vec![0x81],

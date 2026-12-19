@@ -17,10 +17,17 @@ cargo test --workspace --locked
 cargo test --locked -p trusted-satochip --features mock
 cargo check --locked \
     -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware \
-    -p trusted-nostr -p trusted-ui \
+    -p trusted-nostr -p trusted-ui -p trusted-card \
     --target thumbv7em-none-eabihf
 cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf
 cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings
+# Automatic approval is a feature of the card that only the simulator may
+# enable. Nothing that reaches the firmware's image may turn it on.
+if cargo tree --locked -p signer-firmware -e features \
+    --target thumbv7em-none-eabihf 2>/dev/null | grep -q test-auto-approve; then
+  echo "test.sh: the firmware image is built with trusted-card/test-auto-approve" >&2
+  exit 1
+fi
 cargo build --locked -p trusted-sim
 python3 scripts/trusted/demo_cert_issue.py
 # The walkthrough pages in docs/stories are rendered by the stories. They

@@ -80,7 +80,8 @@ simulator matches hardware, or anything about performance.
 | `trusted-nostr` | 13 | NIP-01 parse/ID vector, malformed input, control/bidi rejection, policy matrix, policy JSON roundtrip and example config, device-pubkey binding, Schnorr sign/verify, PIN lockout |
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` | 1 | paging and action selection |
-| `trusted-sim` integration | 9 | CA flow, digest flow, firmware-manifest flow, Nostr flow, PIN try counter, status JSON, no APPROVE APDU, malformed Lc, result session binding; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every line of an audit log parses as JSON |
+| `trusted-card` integration | 11 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on |
+| `trusted-sim` integration | 3 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session; the documented defaults |
 | `trusted-sim` card surface | 1 | an idle connection does not block another; both reach the same card |
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
 | `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
@@ -89,7 +90,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 91 Rust tests, plus the 28 story scenarios (231 steps).
+Total: 96 Rust tests, plus the 28 story scenarios (231 steps).
 
 ## What the demo proves
 

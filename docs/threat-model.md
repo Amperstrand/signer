@@ -48,8 +48,8 @@ it, parses strictly, and rejects what it does not fully understand.
 | A11 | extract CA key through public interfaces | backend exposes public keys only; `NON_EXTRACTABLE` capability; virtual card keeps the scalar private | `trusted-backend` |
 | A12 | brute-force PIN | try counter, `6983` lockout; backend enforces | `trusted-backend` |
 | A13 | read a previous session's result | result is bound to the exact completed session; cleanup/new session clears it | `trusted-sim` |
-| A14 | silently truncate malformed APDUs | strict `Lc`/length checks return `6700` | `trusted-sim::apdu` |
-| A15 | learn a secret or a signature through `TT_PUBKEY`, which needs no PIN | it returns public points only, changes no state and reaches no backend method that signs; signing still needs `VERIFY` | `trusted-sim::apdu`, `sim_flow` |
+| A14 | silently truncate malformed APDUs | strict `Lc`/length checks return `6700` | `trusted-card::apdu` |
+| A15 | learn a secret or a signature through `TT_PUBKEY`, which needs no PIN | it returns public points only, changes no state and reaches no backend method that signs; signing still needs `VERIFY` | `trusted-card::apdu` |
 | A16 | keep using a login after the host that owns it has finished | `TT_DEAUTH` ends the session, the result and the PIN state on the device, and is recorded; the PKCS#11 module sends it at logout | `Terminal::deauthenticate`, `trusted-pkcs11` |
 
 ## 4. Explicit gaps

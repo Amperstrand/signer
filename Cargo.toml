@@ -10,6 +10,7 @@ members = [
     "crates/trusted-satochip",
     "crates/signer-cli",
     "crates/trusted-ui",
+    "crates/trusted-card",
     "crates/trusted-sim",
     "crates/trusted-pkcs11",
     "crates/signer-stories",

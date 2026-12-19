@@ -2325,6 +2325,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trusted-card"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "trusted-backend",
+ "trusted-ca",
+ "trusted-card",
+ "trusted-core",
+ "trusted-firmware",
+ "trusted-nostr",
+ "trusted-ui",
+]
+
+[[package]]
 name = "trusted-client"
 version = "0.1.0"
 dependencies = [
@@ -2397,8 +2412,8 @@ dependencies = [
  "sha2",
  "trusted-backend",
  "trusted-ca",
+ "trusted-card",
  "trusted-core",
- "trusted-firmware",
  "trusted-nostr",
  "trusted-ui",
 ]

@@ -1,10 +1,12 @@
 # Trusted Terminal Profile (TTP) APDU contract
 
-Status: implemented by `trusted-sim::apdu` and pinned by
-`crates/trusted-sim/tests/sim_flow.rs`, and shown from a host's point of
-view by the [card-protocol story](stories/talk-to-the-card-directly.md).
-The same contract is intended to ride CCID XfrBlock or CCID Escape on
-hardware.
+Status: implemented once, by `trusted-card::apdu`, which both the simulator
+and the firmware put behind their transport. It is pinned by
+`crates/trusted-card/tests/card.rs` (no simulator, no TCP, no files), and
+shown from a host's point of view by the
+[card-protocol story](stories/talk-to-the-card-directly.md). On hardware the
+same contract rides a serial console today and CCID XfrBlock or CCID Escape
+later.
 
 AID: `F0 54 54 50 01` (5 bytes). CLA `0x80` for profile commands; SELECT
 uses CLA `0x00`. All multi-byte integers are big-endian.

@@ -1,0 +1,34 @@
+[package]
+name = "trusted-card"
+rust-version = "1.99"
+version = "0.1.0"
+edition = "2021"
+description = "The card side of the trusted signer's profile: its state, the APDU dispatcher and the local actions, shared by the simulator and the firmware"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Amperstrand/signer"
+publish = false
+
+[features]
+default = []
+# Approve every request when it is reviewed. For unattended tests of the
+# simulator only: a firmware build must never enable it.
+test-auto-approve = []
+
+[dependencies]
+trusted-core = { path = "../trusted-core" }
+trusted-ca = { path = "../trusted-ca" }
+trusted-firmware = { path = "../trusted-firmware" }
+trusted-nostr = { path = "../trusted-nostr" }
+trusted-ui = { path = "../trusted-ui" }
+
+[dev-dependencies]
+# The tests exercise the test-only switch, so it has to be compiled in for
+# them. No other build of this crate enables it.
+trusted-card = { path = ".", features = ["test-auto-approve"] }
+trusted-backend = { path = "../trusted-backend" }
+trusted-nostr = { path = "../trusted-nostr", features = ["software-backend"] }
+serde_json = "1"
+sha2 = { version = "0.11", default-features = false }
+
+[lints]
+workspace = true
