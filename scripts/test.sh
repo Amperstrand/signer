@@ -33,37 +33,23 @@ cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins -
 cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
   --no-default-features -- -D warnings
 
-# The curve arithmetic an image carries: its function and data symbols, in
-# sections the image loads, that are named for a curve crate. A debug build
-# leaves `FILE` markers for crates it compiled and dropped; those are not
-# code, and are not counted.
-curve_code() {
-  "$elf_symbols" -sW "$1" \
-    | awk '$4 ~ /^(FUNC|OBJECT)$/ && $7 ~ /^[0-9]+$/ { print $8 }' \
-    | grep -cE 'p256|ecdsa|primeorder|crypto_bigint|elliptic_curve|secp256k1|kp256' || true
-}
-elf_symbols=
-for tool in readelf llvm-readelf; do
-  if command -v "$tool" > /dev/null 2>&1; then elf_symbols=$tool; break; fi
-done
+# The curve arithmetic an image carries, and the features an image is built
+# with: the checks live in scripts/gate-checks.sh, as functions this gate
+# calls and scripts/test-gate-checks.sh proves the negative behaviour of.
+# shellcheck source=scripts/gate-checks.sh
+source "$(dirname "$0")/gate-checks.sh"
 
 # Without a PIN the device has no card to offer, and the card is not in the
 # image: there is nothing that could sign, however the device is asked.
 # Built with one, the same image has the curve code, which is what makes
 # the absence mean something.
-if [ -z "$elf_symbols" ]; then
+if [ -z "$gate_elf_symbols" ]; then
   echo "test.sh: readelf is missing; the image built without a PIN was not checked for curve code"
 else
-  if [ "$(curve_code "$image")" -eq 0 ]; then
-    echo "test.sh: the image built with a PIN carries no curve code; the check below would prove nothing" >&2
-    exit 1
-  fi
+  gate_must_carry_curve "$image" "image built with a PIN" || exit 1
   env -u SIGNER_PIN cargo build --locked -p signer-firmware \
     --target thumbv7em-none-eabihf --bin signer-firmware
-  if [ "$(curve_code "$image")" -ne 0 ]; then
-    echo "test.sh: the image built without a PIN carries curve code" >&2
-    exit 1
-  fi
+  gate_must_not_carry_curve "$image" "image built without a PIN" || exit 1
   echo "test.sh: the image built without a PIN carries no curve code"
 fi
 unset SIGNER_PIN
@@ -75,11 +61,10 @@ python3 scripts/test-count.py
 # Automatic approval and touch samples over the console are features for
 # tests only. Neither may reach an image for a board: a host could approve,
 # or tap.
-if cargo tree --locked -p signer-firmware -e features \
-    --target thumbv7em-none-eabihf 2>/dev/null | grep -qE "test-(auto-approve|touch)"; then
-  echo "test.sh: the firmware image is built with a test feature" >&2
-  exit 1
-fi
+gate_refuse_test_features "$(cargo tree --locked -p signer-firmware -e features \
+  --target thumbv7em-none-eabihf 2>/dev/null)" || exit 1
+# The checks above are themselves checked: each fails on what it refuses.
+bash scripts/test-gate-checks.sh
 cargo build --locked -p trusted-sim
 python3 scripts/trusted/demo_cert_issue.py
 # The walkthrough pages in docs/stories are rendered by the stories. They
