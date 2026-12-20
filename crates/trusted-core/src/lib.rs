@@ -48,6 +48,9 @@ pub struct Terminal {
     seq: u64,
     session_ctr: u32,
     op_ctr: u64,
+    /// The tag of the last audit record: the head of the chain that
+    /// [`Terminal::audit`] extends.
+    chain_tag: [u8; 32],
 }
 
 impl Terminal {
@@ -68,9 +71,21 @@ impl Terminal {
             seq: 0,
             session_ctr: 0,
             op_ctr: 0,
+            chain_tag: audit::GENESIS_TAG,
         }
     }
 
+    /// The tag of the last audit record the terminal wrote; zero until it
+    /// has written one. It is the head of the chain in its records: a log
+    /// taken from the terminal verifies, with [`audit::verify_chain`], to
+    /// this.
+    pub fn audit_head(&self) -> [u8; 32] {
+        self.chain_tag
+    }
+
+    /// Write one audit record, after the last one in the chain: the record
+    /// says the tag of the one before it, and the head becomes the tag of
+    /// this one, taken over the exact line the sink is given.
     fn audit(&mut self, op: OpKind, decision: Option<&'static str>, signing: Option<&'static str>) {
         self.seq += 1;
         let (app, key_id, session, op_id, content_fp) = match &self.session {
@@ -95,7 +110,9 @@ impl Terminal {
             signing,
             ts_ms: self.clock.now_ms(),
             ts_provenance: self.clock.source(),
+            prev_tag: self.chain_tag,
         };
+        self.chain_tag = audit::chain_tag(&self.chain_tag, &ev.to_json_line());
         self.audit.record(&ev);
     }
 

@@ -218,10 +218,31 @@ software backend and says so.
 
 Audit records carry a monotonic sequence, operation kind, app, key id,
 session id, content fingerprint, policy decision, signing outcome, trusted
-clock timestamp, and provenance. The schema has no free-text field fed from
-request bytes. The simulator writes plain JSON lines; this is **not**
-tamper-resistant. The hardware design is a hash-chained record ring in a
-reserved flash sector.
+clock timestamp, provenance, and the tag of the record before them. The
+schema has no free-text field fed from request bytes.
+
+The records form a hash chain. A record's tag is `SHA-256(tag of the record
+before it ‖ the record's whole line)`, and the first record a terminal
+writes says thirty-two zero bytes before it. So a record changed, removed or
+reordered among those kept no longer follows from the one before it, and
+`trusted_core::audit::verify_chain` names the first line that does not.
+`signer-cli audit verify` runs it on a file ([cli.md](cli.md#checking-an-audit-log)),
+with no device: the check is in the lines.
+
+What the chain is not:
+
+- **Not a signature.** Anyone can compute a chain: a log rewritten from its
+  first line verifies.
+- **Not anchored.** Nothing holds the head tag anywhere but the log. A log
+  cut short at its end verifies, to another head, and so does one whose
+  last record was changed. The head tag `audit verify` prints is what an
+  auditor keeps when a log is taken, and holds the next one to.
+- **Not a store.** The simulator's sink is a plain file. The firmware keeps
+  its records in a queue that is read off its console and then gone, and
+  each boot starts a chain from zero.
+
+A record ring in a reserved flash sector, with an anchor for the head, is
+the design still to build ([roadmap.md](roadmap.md#7-hardening)).
 
 The terminal never treats a host timestamp as authoritative. Certificate
 validity is computed from the `TrustedClock`; the simulator uses the host
@@ -274,7 +295,9 @@ exact boundary between host proof and hardware proof.
 - No hardware-backed key storage; the demo CA key is software and
   extractable.
 - No secure channel on the APDU surface; PIN and APDUs are plaintext.
-- Audit records are not authenticated.
+- Audit records are hash-chained but neither signed nor anchored: a log
+  rewritten whole, cut short at its end, or with its last record changed
+  verifies ([§7](#7-audit-and-clock)).
 - PKCS#11 is a read-only module for the simulator: it signs only after the
   device verifies the PIN, approves automatically in the simulator, and has
   not run against production middleware or hardware.

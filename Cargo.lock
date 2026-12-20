@@ -2397,6 +2397,7 @@ dependencies = [
  "secp256k1",
  "serde_json",
  "trusted-client",
+ "trusted-core",
  "trusted-nostr",
 ]
 

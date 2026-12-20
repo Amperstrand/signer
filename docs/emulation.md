@@ -11,7 +11,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding, the card without a simulator, the display's layout, the firmware's console | green |
 | B | `trusted-sim` integration tests, the user stories, the TCP demo | whole flows with the real tools (`signer-cli`, `pkcs11-tool`, OpenSSL): the APDU contract, local approval, refusal, result binding, independent verification | green |
-| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 48 checks over its console, and the image without a PIN says so; the panel, the touch controller and USB are not modelled** |
+| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 51 checks over its console, and the image without a PIN says so; the panel, the touch controller and USB are not modelled** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **boots on a board (2026-12-20): the boot line, the touch controller answering, 27 tap-free checks, the serial round-trip; taps and the panel not yet seen** ([verification.md](verification.md#what-the-board-proves)) |
 
 ## Tier C: what runs under Renode
@@ -34,13 +34,15 @@ the physical device. **A pass at one tier is not a pass at the next.**
   image without a PIN says at boot that it has none, says why it has no
   card, and answers every line with that reason. And
   `tests/hardware/renode/console.py` plays a session over the console
-  socket (48 checks): boot, the boot line said again on request, the
+  socket (51 checks): boot, the boot line said again on request, the
   published key, the PIN, a digest request, a finger that went down before
   the review appeared or that the host's replacement of the request left
   under it, no signature without approval, touches that are not a tap, a
   tap that is, a signature that verifies under the published key, a
   certificate issued for a request, a signed manifest, one `sign` record in
-  the audit per signature, and deauthentication. Then the same session
+  the audit per signature, deauthentication, and the audit records said
+  over the console forming one chain, checked with a second implementation
+  of it. Then the same session
   once more with nobody at the board (`--touch none`): the checks that
   need a finger are skipped by name, nothing fails, and it ends cleanly —
   the mode an unattended window runs in, proved here before a board

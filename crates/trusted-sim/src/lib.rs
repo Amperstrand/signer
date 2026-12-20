@@ -140,6 +140,16 @@ impl Sim {
         nostr_policy: NostrPolicy,
         auto_approve: bool,
     ) -> Result<Self, String> {
+        // A log is one device's, from its first record. This run makes a
+        // new device, whose first record says zero before it: appended to
+        // a log that already holds records, the file would be two chains
+        // and verify only as two. So the file must be new, or empty.
+        if std::fs::metadata(audit_path).is_ok_and(|meta| meta.len() > 0) {
+            return Err(format!(
+                "the audit log {audit_path} already holds records: a log is one device's, \
+                 from its first record. Give this run its own --audit path"
+            ));
+        }
         std::fs::create_dir_all(fixtures).map_err(|e| e.to_string())?;
         // --- disposable CA bootstrap (software backend, clearly labeled) ---
         let seed = random_32();

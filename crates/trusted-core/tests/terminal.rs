@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use trusted_core::app::{DigestApplication, SerialSource};
-use trusted_core::audit::RingAudit;
+use trusted_core::audit::{self, AuditEvent, AuditSink, RingAudit};
 use trusted_core::authz::SessionState;
 use trusted_core::backend::{
     AuthState, KeyAlg, KeyDescriptor, KeyOrigin, PublicKeyInfo, SignBackend,
@@ -171,6 +171,90 @@ fn terminal() -> (Terminal, Arc<AtomicU64>) {
 
 fn digest() -> Vec<u8> {
     vec![0xAB; 32]
+}
+
+/// A sink that keeps the lines the terminal writes, as a file would.
+#[derive(Clone, Default)]
+struct LineLog(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl AuditSink for LineLog {
+    fn record(&mut self, event: &AuditEvent) {
+        self.0.lock().unwrap().push(event.to_json_line());
+    }
+}
+
+#[test]
+fn every_record_carries_the_tag_of_the_one_before_it() {
+    let log = LineLog::default();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let mut t = Terminal::new(
+        vec![Box::new(DigestApplication)],
+        Box::new(TestBackend::new()),
+        Box::new(TestClock(Arc::clone(&clock))),
+        Box::new(SeqSource(0)),
+        Box::new(log.clone()),
+    );
+    // Nothing written: the head is zero, and no lines say otherwise.
+    assert_eq!(t.audit_head(), audit::GENESIS_TAG);
+    assert!(log.0.lock().unwrap().is_empty());
+
+    // A wrong PIN, a signature and a refusal: refusals are links too.
+    assert!(t.verify_pin(b"wrong").is_err());
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.approve().unwrap();
+    t.sign_and_result().unwrap();
+    t.cleanup();
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.reject("user-rejected").unwrap();
+    t.deauthenticate();
+
+    let lines = log.0.lock().unwrap().clone();
+    let refs = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    // The first record says zero before it.
+    let first: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(first["prev_tag"], "0".repeat(64));
+    // Every record follows from the one before it, and the log verifies
+    // to the terminal's own head: that is the tag an auditor keeps.
+    let head = audit::verify_chain(&refs).expect("the terminal's records form one chain");
+    assert_eq!(head, t.audit_head());
+    assert_ne!(head, audit::GENESIS_TAG);
+
+    // Each record says the tag of the line before it, which is the tag
+    // over that whole line.
+    for pair in lines.windows(2) {
+        let before = audit::chain_tag(&prev_tag_of(&pair[0]), &pair[0]);
+        assert_eq!(prev_tag_of(&pair[1]), before);
+    }
+    // A record changed on the way to the auditor is found, at the line
+    // after it; one cut from the end is not: the head tag is what tells.
+    // ...the wrong PIN, said afterwards to have been the right one.
+    let mut changed = lines.clone();
+    assert!(changed[0].contains("\"pin-wrong\""));
+    changed[0] = changed[0].replace("\"pin-wrong\"", "\"pin-ok\"");
+    let changed = changed.iter().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(
+        audit::verify_chain(&changed),
+        Err(audit::ChainBreak::Link(1))
+    );
+    assert_ne!(audit::verify_chain(&refs[..refs.len() - 1]), Ok(head));
+}
+
+/// The tag a record says comes before it, read as a reader without the
+/// terminal's own reader: the last field, in hexadecimal.
+fn prev_tag_of(line: &str) -> [u8; 32] {
+    let value: serde_json::Value = serde_json::from_str(line).unwrap();
+    let text = value["prev_tag"].as_str().unwrap();
+    let mut tag = [0u8; 32];
+    for (i, byte) in tag.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    tag
 }
 
 #[test]

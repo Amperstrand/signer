@@ -73,6 +73,7 @@ what the device showed, and every check with its result.
 | Refuse something | press **REJECT** on the device | nothing is signed, and the audit log records the refusal | [Review before signing](docs/stories/review-before-signing.md) |
 | Integrate it into your own tooling | speak the card protocol: a handful of APDUs | the same reviews | [Talk to the card directly](docs/stories/talk-to-the-card-directly.md) |
 | Check what a device holds | `signer-cli keys`, `signer-cli status` | two keys: the CA's (P-256) and the Nostr key (secp256k1) | [Inspect the signer](docs/stories/inspect-the-signer.md) |
+| Check that an audit log is whole | `signer-cli audit verify evidence/audit.jsonl` | nothing: an auditor's check of a log, made with no device | [Verify the audit log](docs/stories/verify-the-audit-log.md) |
 
 ## How it works
 
@@ -152,6 +153,19 @@ $ grep -c '"op":"approve"' /tmp/evidence/audit.jsonl
 1
 ```
 
+Each record carries the hash of the one before it, so the log can be
+checked later for a record changed, removed or reordered. The check needs
+no device:
+
+```console
+$ target/debug/signer-cli audit verify /tmp/evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <64 hex digits>
+```
+
+What that does and does not find is in
+[Verify the audit log](docs/stories/verify-the-audit-log.md).
+
 From there:
 
 ```console
@@ -181,15 +195,15 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 | The firmware boots on the board: on 2026-12-20 its image booted on an F469I-DISCO, the touch controller answered, and the 27 checks of the session that need no finger passed there ([what the board proves](docs/verification.md#what-the-board-proves)) | A second board: one was read |
 | Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
 | A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host and drawn by `trusted-display`, but no panel has shown them |
-| The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest (48 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
+| The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest, and its audit records form one chain (51 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
 | A device built without a PIN cannot sign: its image has no curve code in it, which the gate checks in the image's symbols | That the chip protects the key of a device built with one: its readout protection is not configured yet |
 | The device parses requests strictly and applies its policy (names, key usage, kinds, time) | A secure channel to the card: PINs travel in plain text on the simulator's socket |
-| Certificates, Nostr signatures and digest signatures verify with independent software (OpenSSL, libsecp256k1) | Tamper resistance, audit storage that cannot be rewritten, any certification |
+| Certificates, Nostr signatures and digest signatures verify with independent software (OpenSSL, libsecp256k1) | Tamper resistance, audit storage that cannot be rewritten (the chain in the records finds one changed, removed or reordered among those kept; it is not signed and nothing anchors its head, so a log cut short at its end verifies), any certification |
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
 | A client written from the protocol documentation alone works (the Python demonstration) | Performance, concurrency at scale, behaviour with other vendors' middleware |
 
-The gate is `./scripts/test.sh`: formatting, clippy, 130 Rust tests, 29 user
-stories (237 steps), the STM32 target check, the demonstration, and a check
+The gate is `./scripts/test.sh`: formatting, clippy, 149 Rust tests, 34 user
+stories (304 steps), the STM32 target check, the demonstration, and a check
 that the walkthrough pages match a fresh run.
 
 ## How it compares
@@ -262,7 +276,7 @@ crates/trusted-display/   the trusted display: layout, drawing, touch
 crates/trusted-card/      the card: state, APDU dispatcher, local actions
 crates/trusted-client/    host client for the simulator's card surface and console
 crates/trusted-sim/       the simulator: review screens, console, TCP card surface
-crates/signer-cli/        host CLI: digest, nostr, ca, keys, status
+crates/signer-cli/        host CLI: digest, nostr, ca, keys, status, audit verify
 crates/trusted-pkcs11/    read-only PKCS#11 2.40 module (built on native-pkcs11)
 crates/trusted-satochip/  optional Satochip Nostr APDU layer (secure-channel client pending)
 crates/signer-stories/    user stories: Gherkin features that run the real tools

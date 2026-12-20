@@ -10,7 +10,11 @@ production HSM or CA.
   touch controller answered, and the checks that need no finger passed.
   No finger has tapped it, and no eye has seen its screens on a panel.
   Before that it had run only under Renode.
-- No secure channel and no tamper-evident audit has been implemented.
+- No secure channel has been implemented. The audit log is hash-chained:
+  `signer-cli audit verify` finds a record changed, removed or reordered
+  among those kept. The chain is not signed and nothing anchors its head, so
+  a log cut short at its end, or rewritten whole, verifies; and the
+  firmware's records live only until they are read off its console.
 - The firmware's PIN is fixed when its image is built (for development it
   is `1234`, by the owner's rule of 2026-12-20; a PIN set on the device is
   a roadmap item) and its clock counts from boot: a certificate it issues

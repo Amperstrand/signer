@@ -36,6 +36,9 @@ fn a_thousand_rounds_leave_the_card_and_its_heap_as_they_began() {
     // grew would be counted, and it is not the card's.
     let mut heap = Vec::with_capacity(1000);
     let (mut signs, mut approvals) = (0, 0);
+    // The head of the audit chain, carried from round to round: the audit
+    // of each round must continue the chain of the one before.
+    let mut head = trusted_core::audit::GENESIS_TAG;
 
     for round in 0..1000u32 {
         // A digest, verified with the backend's own verifier.
@@ -93,9 +96,21 @@ fn a_thousand_rounds_leave_the_card_and_its_heap_as_they_began() {
             .iter()
             .filter(|line| line.contains(r#""op":"approve""#))
             .count();
+        let chain = lines.iter().map(String::as_str).collect::<Vec<_>>();
+        head = trusted_core::audit::verify_chain_from(&head, &chain)
+            .unwrap_or_else(|e| panic!("round {round}: the audit does not follow: {e:?}"));
+        drop(chain);
         drop(lines);
         heap.push(live());
     }
+
+    // The rounds are one chain, from zero, through every signature,
+    // refusal and logout; and the two last lines follow too.
+    assert_ne!(head, trusted_core::audit::GENESIS_TAG);
+    let chain = h.log.take();
+    let refs = chain.iter().map(String::as_str).collect::<Vec<_>>();
+    head = trusted_core::audit::verify_chain_from(&head, &refs).unwrap();
+    assert_eq!(head, h.card.terminal.audit_head());
 
     // As it began: idle and logged in, with nothing left to fetch.
     assert!(matches!(h.card.ui, Screen::Idle { .. }));

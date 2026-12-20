@@ -155,6 +155,12 @@ def main():
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
     audit_path = os.path.join(out, "trusted-audit.jsonl")
+    # A log is one device's, from its first record, and each run of this
+    # demonstration is a new device: the simulator refuses an audit path that
+    # already holds records. The evidence directory is kept between runs and
+    # its files overwritten, so the last run's log goes the same way.
+    if os.path.exists(audit_path):
+        os.remove(audit_path)
 
     proc = subprocess.Popen([args.sim_bin, "--card-port", str(args.port),
                              "--fixtures", os.path.join(out, "fixtures"),

@@ -21,6 +21,7 @@ use trusted_client::{
     Review, SimChild, APP_CA_ISSUANCE, APP_NOSTR_EVENT, MECH_ECDSA_SHA256, MECH_SCHNORR_BIP340,
     SIM_PIN,
 };
+use trusted_core::audit::{ChainBreak, GENESIS_TAG};
 use trusted_nostr::event::NostrEvent;
 
 #[derive(Parser)]
@@ -71,6 +72,26 @@ enum Cmd {
     Status {
         #[arg(long, default_value = "target/debug/trusted-sim")]
         sim_bin: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check a device audit log offline. No simulator is started.
+    Audit {
+        #[command(subcommand)]
+        cmd: AuditCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuditCmd {
+    /// Check an audit log's hash chain: each record carries the tag of the
+    /// one before it. Prints the head tag, or the first line that does not
+    /// follow from the one before it.
+    Verify {
+        /// The audit log: one record per line, as the device wrote them
+        /// (the `audit.jsonl` of an evidence directory).
+        #[arg(value_name = "FILE")]
+        log: PathBuf,
         #[arg(long)]
         json: bool,
     },
@@ -543,6 +564,67 @@ fn status(sim_bin: PathBuf, evidence_dir: Option<PathBuf>, json_out: bool) -> Re
     })
 }
 
+/// `audit verify`: check an audit log without the device.
+///
+/// Each record says the tag of the record before it, and its own tag is
+/// the hash of that and of its whole line. A record changed, removed or
+/// reordered among those kept no longer follows from the one before it,
+/// and the first such line is named. The chain does not see a log cut
+/// short at its end, nor one rewritten from its first line: both verify,
+/// to another head. The head tag is printed for an auditor to keep, and to
+/// hold the next export to.
+fn audit_verify(log: &Path, json_out: bool) -> Result<(), String> {
+    let text =
+        fs::read_to_string(log).map_err(|e| format!("cannot read {}: {e}", log.display()))?;
+    // As the device wrote them, without the line breaks. Nothing else is
+    // dropped: a line that is not a record is found, not skipped.
+    let lines: Vec<&str> = text.lines().collect();
+    let file = log.display();
+    let total = lines.len();
+    match trusted_core::audit::verify_chain(&lines) {
+        Ok(head) => {
+            let head_tag = hex_encode(&head);
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "verified": true,
+                        "records": total,
+                        "head_tag": head_tag,
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("audit chain OK ({total} records)");
+                println!("head tag: {head_tag}");
+                if head == GENESIS_TAG {
+                    eprintln!("signer-cli: the log holds no record, so its head tag is zero");
+                }
+            }
+            Ok(())
+        }
+        Err(ChainBreak::NotARecord(i)) => Err(format!(
+            "{file}: line {} of {total} is not an audit record",
+            i + 1
+        )),
+        Err(ChainBreak::Link(0)) => Err(format!(
+            "{file}: line 1 of {total} does not start the chain: {}",
+            concat!(
+                "the first record must say zero before it, ",
+                "so records are missing before it or it was rewritten"
+            )
+        )),
+        Err(ChainBreak::Link(i)) => Err(format!(
+            "{file}: line {} of {total} does not follow from line {i}: {}",
+            i + 1,
+            concat!(
+                "a record was changed, removed or reordered ",
+                "there or before it"
+            )
+        )),
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let evidence_dir = cli.evidence_dir;
@@ -593,6 +675,9 @@ fn main() -> ExitCode {
         } => digest_sign(hash, sim_bin, evidence_dir, json),
         Cmd::Keys { sim_bin, json } => keys(sim_bin, evidence_dir, json),
         Cmd::Status { sim_bin, json } => status(sim_bin, evidence_dir, json),
+        Cmd::Audit { cmd } => match cmd {
+            AuditCmd::Verify { log, json } => audit_verify(&log, json),
+        },
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
