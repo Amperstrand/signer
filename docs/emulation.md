@@ -40,7 +40,11 @@ the physical device. **A pass at one tier is not a pass at the next.**
   under it, no signature without approval, touches that are not a tap, a
   tap that is, a signature that verifies under the published key, a
   certificate issued for a request, a signed manifest, one `sign` record in
-  the audit per signature, and deauthentication. And
+  the audit per signature, and deauthentication. Then the same session
+  once more with nobody at the board (`--touch none`): the checks that
+  need a finger are skipped by name, nothing fails, and it ends cleanly —
+  the mode an unattended window runs in, proved here before a board
+  needs it. And
   `tests/hardware/renode/soak.py` signs through more rounds on the same
   device (ten in the lane), each verified on the host, each ending in a
   logout and a login.

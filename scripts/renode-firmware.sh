@@ -40,5 +40,11 @@ echo "renode-firmware: the image built with a PIN made for this run"
 build SIGNER_PIN="$SIGNER_PIN"
 python3 tests/hardware/renode/console.py "$image"
 
+echo "renode-firmware: the same session with nobody at the board (--touch none)"
+# The mode an unattended window runs in: the checks that need a finger are
+# skipped by name, nothing fails, and the session ends cleanly. Proved here
+# so that the board run that uses it is not the first time it runs.
+python3 tests/hardware/renode/console.py --touch none "$image"
+
 echo "renode-firmware: ten rounds of signing more on the same device"
 python3 tests/hardware/renode/soak.py "$image" 10

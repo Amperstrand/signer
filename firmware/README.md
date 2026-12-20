@@ -188,10 +188,13 @@ anything USB.
    ```
 
    It asks for each tap and waits. The checks that need touches nobody can
-   be asked to make are reported as skipped. Without a person at the board
-   the session still runs: every check that needs a finger then fails for
-   want of one, and the rest record what the board does (27 of them on
-   2026-12-20, [verification.md](../docs/verification.md#what-the-board-proves)).
+   be asked to make are reported as skipped. With nobody at the board, say
+   so: `--touch none` skips every check that needs a finger by name, ends
+   each request with a host's rejection, and ends cleanly after the ones
+   that need none (31 pass under Renode, 20 skipped by name;
+   [verification.md](../docs/verification.md#what-the-board-proves)).
+   The Renode lane runs that mode once too, so it is proved before a
+   board needs it.
 
    Give `SIGNER_PIN` the PIN the image was built with. A PIN the device
    refuses ends the session at once with the status word: `63C2`, then
