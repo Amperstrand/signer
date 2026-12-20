@@ -29,6 +29,11 @@ the panel, the touch hardware, the real random generator, or the board; on a
 board it proves what the checks say and no more (a passed check that needed
 a finger says a finger tapped; it does not say what the panel showed).
 
+A board with nobody at it is `--touch none`: every check that needs a finger
+is skipped by name ("no finger at the board"), and the session ends cleanly
+after the ones that need none. That is the mode for an unattended window;
+the Renode lane runs it once too, so the mode itself is proved.
+
 The console takes one line at a time: each request waits for the device to
 finish its answer (the firmware's README says why).
 """
@@ -45,6 +50,8 @@ import time
 APPROVE = (350, 740)
 NEXT = (412, 648)
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
+# Why a check that needs a finger was skipped: `--touch none`.
+NO_FINGER = "no finger at the board (--touch none)"
 # Set it to see every line of the console.
 TRACE = bool(os.environ.get("SIGNER_CONSOLE_TRACE"))
 
@@ -224,13 +231,23 @@ class Device:
             return self.line()
         # Asked up to three times: each answer is read until the device has
         # been quiet a moment, so a device that answers something else is
-        # reported at once and not waited for.
+        # reported at once and not waited for. A line that names the boot
+        # but does not parse lost a byte on the way (seen once on a board,
+        # 2026-12-20): it is asked for again, not parsed.
+        last = None
         for _ in range(3):
             said = self.settle("B", quiet=1.0)
             for line in said:
                 if line.startswith("{") and ('"event":"boot"' in line or '"event":"fatal"' in line):
                     self.events.remove(line)
+                    try:
+                        json.loads(line)
+                    except json.JSONDecodeError:
+                        last = line
+                        break
                     return line
+        if last is not None:
+            raise Ended(f"asked for its boot line three times, and each answer lost a byte: {last[:120]}")
         raise Ended(f"asked for its boot line, and the device said: {said[:4]}")
 
     def line(self, timeout=180):
@@ -381,6 +398,36 @@ class Finger:
     def able_to_miss(self):
         """Whether this finger can make the touches that must not count."""
         return True
+
+    # Whether nobody is at the board at all (NoFinger): the checks that
+    # need a finger are then skipped by name instead of being made.
+    absent = False
+
+
+class NoFinger(Finger):
+    """Nobody is at the board. Every check that needs a finger is skipped
+    by name, and the session ends cleanly after the ones that need none:
+    what a board answers without a hand — the boot, the touch controller,
+    the reviews, the refusals — is most of what the emulator cannot."""
+
+    absent = True
+
+    def able_to_miss(self):
+        return False
+
+    def press(self, device, at, ticks, what):
+        return []
+
+    def rest(self, device, at, what):
+        # No finger comes down, and nothing is asked of anyone.
+        return []
+
+    def held_for(self, device, ticks):
+        return []
+
+    def lift(self, device):
+        # Nothing lifts either; the device is left to say what it says.
+        return device.settle("", quiet=0.5)
 
 
 class ConsoleFinger(Finger):
@@ -648,7 +695,11 @@ class Session:
         # ---- a digest
         def lifts_approving_nothing(name):
             """Lift the finger: the screen must not change, and the request
-            must still be waiting for an approval."""
+            must still be waiting for an approval. With no finger down
+            there is nothing to test, and the check is skipped."""
+            if self.finger.absent:
+                self.skipped(name, NO_FINGER)
+                return
             said = " ".join(self.finger.lift(device))
             word, _ = device.apdu("80570000")
             self.check(name, '"screen"' not in said and word == 0x6982)
@@ -701,14 +752,50 @@ class Session:
                 "they need touches nobody can be asked to make in a controlled way",
             )
 
-        self.approve("the digest")
-        word, signature = self.commit_and_fetch("the digest")
-        self.check("the result is a raw r || s", word == 0x9000 and len(signature) == 64)
-        catches(
-            "the signature verifies under the published key",
-            lambda: self.verify_raw(public, digest, signature),
+        def signs(what, approved_name, attempt, names):
+            """The checks from the approval on: a finger's tap, the commit,
+            the signature and its audit record. They need a finger; with
+            nobody at the board each is skipped by name, and the host ends
+            the request the way a host may — it says no — so the next one
+            gets its own review."""
+            if self.finger.absent:
+                self.skipped(approved_name, NO_FINGER)
+                for name in names:
+                    self.skipped(name, NO_FINGER)
+                word, _ = device.apdu("80550000")
+                self.check(f"the host rejects {what}", word == 0x9000)
+                word, _ = device.apdu("80570000")
+                self.check(f"a rejected request signs nothing ({what})", word == 0x6985)
+                # What the device said since the request: no signature in it,
+                # and the queue of its lines is drained for the next request,
+                # as `audit_of` drains it after a signature.
+                said = device.json_events()
+                self.check(f"nothing was signed for {what}", not any(e.get("op") == "sign" for e in said))
+                return
+            self.approve(what)
+            attempt()
+
+        def the_digest():
+            word, signature = self.commit_and_fetch("the digest")
+            self.check("the result is a raw r || s", word == 0x9000 and len(signature) == 64)
+            catches(
+                "the signature verifies under the published key",
+                lambda: self.verify_raw(public, digest, signature),
+            )
+            self.audit_of("the digest")
+
+        signs(
+            "the digest",
+            "a tap on approve approves the digest",
+            the_digest,
+            [
+                "commits the digest",
+                "the result is a raw r || s",
+                "the signature verifies under the published key",
+                "the device signed the digest exactly once",
+                "every audit record of the digest says the clock is no wall clock",
+            ],
         )
-        self.audit_of("the digest")
 
         # ---- a certificate for a request
         with open(os.path.join(ROOT, "crates/trusted-ca/fixtures/csr_good.der"), "rb") as fixture:
@@ -723,18 +810,30 @@ class Session:
             self.check("a tap on NEXT turns the page", turned)
         else:
             self.skipped("a tap on NEXT turns the page", "one tap is asked per request")
-        self.approve("the certificate request")
-        word, certificate = self.commit_and_fetch("the certificate request")
+        def the_certificate():
+            word, certificate = self.commit_and_fetch("the certificate request")
 
-        def issued():
-            cert = x509.load_der_x509_certificate(certificate)
-            public.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(hashes.SHA256()))
-            subject = cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
-            if subject != "router-001.lab.invalid":
-                raise ValueError(f"the subject is {subject!r}")
+            def issued():
+                cert = x509.load_der_x509_certificate(certificate)
+                public.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(hashes.SHA256()))
+                subject = cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
+                if subject != "router-001.lab.invalid":
+                    raise ValueError(f"the subject is {subject!r}")
 
-        catches("the device signed a certificate for router-001.lab.invalid", issued)
-        self.audit_of("the certificate")
+            catches("the device signed a certificate for router-001.lab.invalid", issued)
+            self.audit_of("the certificate")
+
+        signs(
+            "the certificate request",
+            "a tap on approve approves the certificate request",
+            the_certificate,
+            [
+                "commits the certificate request",
+                "the device signed a certificate for router-001.lab.invalid",
+                "the device signed the certificate exactly once",
+                "every audit record of the certificate says the clock is no wall clock",
+            ],
+        )
 
         # ---- a firmware manifest
         manifest = (
@@ -749,13 +848,25 @@ class Session:
         self.opens_login("the manifest")
         word, review = device.submit(0x16, 0x01, manifest)
         self.check("reviews a firmware manifest", word == 0x9000)
-        self.approve("the manifest")
-        _, signature = self.commit_and_fetch("the manifest")
-        catches(
-            "the device signed the manifest",
-            lambda: public.verify(signature, manifest, ec.ECDSA(hashes.SHA256())),
+        def the_manifest():
+            _, signature = self.commit_and_fetch("the manifest")
+            catches(
+                "the device signed the manifest",
+                lambda: public.verify(signature, manifest, ec.ECDSA(hashes.SHA256())),
+            )
+            self.audit_of("the manifest")
+
+        signs(
+            "the manifest",
+            "a tap on approve approves the manifest",
+            the_manifest,
+            [
+                "commits the manifest",
+                "the device signed the manifest",
+                "the device signed the manifest exactly once",
+                "every audit record of the manifest says the clock is no wall clock",
+            ],
         )
-        self.audit_of("the manifest")
 
         # ---- no Nostr key on the device
         word, _ = device.apdu("805B0200")
@@ -776,8 +887,10 @@ def main():
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument(
         "--touch",
-        choices=("console", "human", "prompted-console"),
-        help="default: console under Renode, human on a board; prompted-console is for selftest_serial.py",
+        choices=("console", "human", "none", "prompted-console"),
+        help="default: console under Renode, human on a board; none is a board with nobody at "
+        "it (the checks that need a finger are skipped by name); prompted-console is for "
+        "selftest_serial.py",
     )
     args = parser.parse_args()
 
@@ -790,7 +903,7 @@ def main():
         touch = args.touch
     else:
         touch = "human" if on_board else "console"
-    if not on_board and touch != "console":
+    if not on_board and touch not in ("console", "none"):
         raise SystemExit("under Renode the finger is the console seam (--touch console)")
 
     renode = None
@@ -811,6 +924,7 @@ def main():
     fingers = {
         "console": ConsoleFinger,
         "human": HumanFinger,
+        "none": NoFinger,
         "prompted-console": PromptedConsoleFinger,
     }
     session = Session(device, fingers[touch](), pin)

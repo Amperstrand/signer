@@ -282,10 +282,15 @@ touch controller answered; says its boot line again when asked; selects
 the applet; publishes a P-256 key; refuses a request before the PIN;
 takes the PIN, and logs it; reviews a digest request, a certificate
 request and a firmware manifest; the display signal shows the review, of
-more than one page; a finger at rest before the review appeared approves
-nothing; the host replaces the request under the finger, and its release
-does not approve it; **no signature without approval**; deauthenticates
-on request, and the PIN is needed again.
+more than one page; the host replaces the request; **no signature
+without approval**; deauthenticates on request, and the PIN is needed
+again. Two more passed with no finger down at all ("a finger at rest
+before the review appeared approves nothing", "a request replaced under
+a finger is not approved by its release"): the harness was in its human
+mode with Enter fed at each prompt, so they say the device changed no
+screen and signed nothing while nobody touched it — true, and less than
+their names say. The run was made before `--touch none` existed; that
+mode skips them.
 
 The serial question is answered too: twenty pairs of boot-line requests
 sent in one write, the second landing while the device answered the
@@ -295,8 +300,17 @@ the device is transmitting is received; the loss is the emulator's.
 One thing was seen once and is not explained: the first run's answer to
 the boot-line request arrived garbled (a byte lost around the 82nd
 character) and the session ended on it; the two runs since, and the
-forty answers above, were whole. The harness retries a request whose
-answer is missing, not one that arrives whole but malformed.
+forty answers above, were whole. The harness now asks again when an
+answer names the boot but does not parse, up to three times.
+
+A window without a person runs `console.py --touch none`: the checks
+that need a finger are skipped by name ("no finger at the board"), and
+the host ends each request the way a host may, by rejecting it — which
+adds a check a person's run has not: that a rejected request signs
+nothing and that nothing was signed for it. Read from the lane's run of
+2026-12-20: 31 checks pass, 20 are skipped by name, `all_passed: true`.
+The Renode lane runs that mode once on every push, so the mode is proved
+before a board needs it.
 
 ## What is not proven
 
