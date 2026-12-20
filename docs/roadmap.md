@@ -73,8 +73,15 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 - **Decide what carries the USB transport.** `ccid-firmware-rs` has CCID,
   pcscd recognition and a Renode USB/IP lane, on `stm32f4xx-hal`; this
   firmware is on embassy, on the board support package specte-rs runs on,
-  and the two HALs cannot share the chip. Either the USB device stack is
-  written on embassy, or the signer moves behind the CCID firmware.
+  and the two HALs cannot share the chip. **Decided on the facts of
+  2026-12-20**
+  ([research](research/2026-12-20-usb-ccid-transport.md))**: the CCID
+  device class is in `embassy-usb` 0.7.0 itself (MIT OR Apache-2.0), not
+  in the 0.6.0 the board stack pins — so the board support package moves
+  to 0.7.0 first, the Renode USB/IP lane proves the class against pcscd
+  with no board, and the firmware gains its third shape: the card behind
+  the CCID class. `usbd-ccid` speaks `usb-device`, which embassy-usb does
+  not; moving behind the CCID firmware puts two HALs on one chip.
 - **The panel and the touch controller** are wired to `trusted-display`,
   which is tested on the host and draws the simulator's pictures. What is
   untested is the board's part: the frame buffer, the display controller,
