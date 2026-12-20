@@ -91,6 +91,11 @@ from a run.
 - `stm32-ccid` is the F469 CCID/ST-Link seat; `f469-specter-film` is the
   display/camera seat and may be held by another bench. See
   `docs/labgrid.md`.
+- When a window is given: the bring-up order is in `firmware/README.md`, and
+  the session to run on the board is `tests/hardware/renode/console.py
+  --no-renode --port <the ST-Link's serial port>`, with the taps made by a
+  person. Record what it printed in `docs/verification.md`, with the board
+  revision and the image's hash.
 
 ## Claims
 

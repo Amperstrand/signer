@@ -35,6 +35,17 @@ to use for the display/touch review once the boltcard bench releases it.
   firmware would use the ST-Link for flashing/console and the USB interface
   for CCID. The trusted display path needs `f469-specter-film` or a board
   with the LCD.
+- The signer firmware's console is on the ST-Link serial port (USART3,
+  115200 8N1). With a window on a seat that has the display, the session to
+  run is the one the Renode lane runs, over that port:
+
+  ```console
+  SIGNER_PIN=<the PIN> python3 tests/hardware/renode/console.py --no-renode \
+    --port /dev/serial/by-id/<the ST-Link's port> <the image>
+  ```
+
+  It asks for each tap and waits for a finger. Its bring-up order is in
+  `firmware/README.md`.
 
 ## Dry-run lanes with specte-rs / Renode
 

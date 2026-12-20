@@ -52,6 +52,10 @@ Optional, on a host with Renode (it is not installed in CI):
   program counter is in the flash.
 - `./scripts/renode-firmware.sh` builds the signer image without the panel
   and plays a session over its console: 44 checks, below.
+- `tests/hardware/renode/selftest_serial.py <image>` runs the same session
+  through the serial-port code, over a pseudo-terminal bridged to Renode,
+  with the taps asked for as a person would be asked: the board's way,
+  as far as it goes without a board.
 
 ## What the user stories prove
 
