@@ -119,12 +119,14 @@ $ signer-cli nostr sign --event <tmp>/event.json --set-pubkey --json --evidence-
 
 **And** the device showed the review:
 
+- ✓ the device showed Kind: 1
 - ✓ the device showed Content 1/1: Hello from the signer
 - ✓ the device showed Event ID matching /^[0-9a-f]{64}$/
 - ✓ the device showed Policy: default
 
 **And** the JSON has:
 
+- ✓ verified is true
 - ✓ npub matches /^npub1[02-9ac-hj-np-z]{58}$/
 - ✓ note matches /^note1[02-9ac-hj-np-z]{58}$/
 
@@ -182,6 +184,8 @@ $ signer-cli nostr verify --event <tmp>/signed.json --json
 - ✓ exit status 0
 
 **And** the JSON has:
+
+- ✓ verified is true
 
 **And** the device audit log shows 1 approved signing operation
 

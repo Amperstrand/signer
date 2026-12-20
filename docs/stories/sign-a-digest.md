@@ -74,11 +74,13 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 **And** the device showed the review:
 
+- ✓ the device showed Operation: Sign a 32-byte digest (digest approval)
 - ✓ the device showed Digest (hex) matching /^[0-9a-f]{64}$/
 - ✓ the device showed Coverage: DIGEST ONLY - the terminal has NOT seen any content
 
 **And** the JSON has:
 
+- ✓ signature matches /^[0-9a-f]{128}$/
 - ✓ signature_len is 64
 - ✓ verified is true
 

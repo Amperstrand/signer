@@ -80,14 +80,17 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The rows of a step's two-column table, without the header.
+/// The rows of a step's two-column table. A Gherkin data table has no
+/// header row: every row is data. This used to skip the first row as if it
+/// were one, so in every story the first thing each table said went
+/// unchecked, and the walkthrough showed one check fewer than the table
+/// had rows, without saying so.
 fn rows(step: &cucumber::gherkin::Step) -> impl Iterator<Item = (&str, &str)> {
     step.table
         .as_ref()
         .expect("the step has a table")
         .rows
         .iter()
-        .skip(1)
         .map(|row| {
             (
                 row[0].as_str(),
@@ -1017,4 +1020,32 @@ async fn evidence_audit(
     let audit = Audit::read(std::path::Path::new(&w.expand(&audit_log))).unwrap();
     assert_eq!(audit.sign, expected, "{}", audit.describe());
     w.check(format!("`{audit_log}` holds {}.", audit.describe()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cucumber::gherkin::{Feature, GherkinEnv};
+
+    /// A step with a table, as the parser hands it to the step functions.
+    fn table_step(table: &str) -> cucumber::gherkin::Step {
+        let text = format!("Feature: t\n  Scenario: s\n    Then a step:\n{table}");
+        let feature = Feature::parse(&text, GherkinEnv::default()).unwrap();
+        feature.scenarios[0].steps[0].clone()
+    }
+
+    #[test]
+    fn every_row_of_a_table_is_checked_including_the_first() {
+        let step = table_step("      | Operation | Sign a 32-byte digest |\n      | Coverage  | DIGEST ONLY         |\n");
+        assert_eq!(
+            rows(&step).collect::<Vec<_>>(),
+            [
+                ("Operation", "Sign a 32-byte digest"),
+                ("Coverage", "DIGEST ONLY")
+            ]
+        );
+        // A table of one row is checked: it is not a header.
+        let step = table_step("      | verified | true |\n");
+        assert_eq!(rows(&step).collect::<Vec<_>>(), [("verified", "true")]);
+    }
 }

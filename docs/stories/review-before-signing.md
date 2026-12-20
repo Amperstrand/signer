@@ -97,6 +97,7 @@ Type: End-entity certificate (CA:FALSE)
 
 **Then** the display shows the review:
 
+- ✓ the display shows CA (issuer): Trusted Terminal Test CA
 - ✓ the display shows Subject CN: router-001.lab.invalid
 - ✓ the display shows SANs (DNS): router-001.lab.invalid
 - ✓ the display shows Public key: EC P-256 (secp256r1)
@@ -201,6 +202,7 @@ Policy: default
 
 **Then** the display shows the review:
 
+- ✓ the display shows Kind: 1
 - ✓ the display shows Tag 1: t: signer
 - ✓ the display shows Content 1/1: Hello from the card protocol
 - ✓ the display shows Policy: default
@@ -270,6 +272,7 @@ Coverage: DIGEST ONLY - the terminal has NOT seen any content
 
 **Then** the display shows the review:
 
+- ✓ the display shows Operation: Sign a 32-byte digest (digest approval)
 - ✓ the display shows Coverage: DIGEST ONLY - the terminal has NOT seen any content
 
 **And** I keep a picture of the display
