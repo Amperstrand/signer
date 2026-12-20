@@ -9,6 +9,26 @@ use std::time::Duration;
 
 use trusted_sim::{spawn_card_surface, Sim, PROFILE_AID, SIM_PIN};
 
+/// A directory for a test's fixtures and audit log, removed on the way out
+/// whether the test passed or panicked. It is what `tempfile` does, in a
+/// few lines: two tests need it, and nothing more of it.
+struct Work(std::path::PathBuf);
+
+impl Work {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("signer-surface-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn connect(port: u16) -> TcpStream {
     let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream
@@ -54,12 +74,11 @@ fn verify(pin: &str) -> Vec<u8> {
 /// far less than the two seconds that cost.
 #[test]
 fn an_apdu_is_answered_at_once() {
-    let dir = std::env::temp_dir().join(format!("signer-surface-prompt-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Work::new("prompt");
     let sim = Arc::new(Mutex::new(
         Sim::new(
-            dir.join("fixtures").to_str().unwrap(),
-            dir.join("audit.jsonl").to_str().unwrap(),
+            dir.0.join("fixtures").to_str().unwrap(),
+            dir.0.join("audit.jsonl").to_str().unwrap(),
         )
         .unwrap(),
     ));
@@ -77,19 +96,15 @@ fn an_apdu_is_answered_at_once() {
         took < Duration::from_millis(500),
         "fifty APDUs took {took:?}"
     );
-
-    drop(host);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn an_idle_connection_does_not_block_another() {
-    let dir = std::env::temp_dir().join(format!("signer-surface-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Work::new("idle");
     let sim = Arc::new(Mutex::new(
         Sim::new(
-            dir.join("fixtures").to_str().unwrap(),
-            dir.join("audit.jsonl").to_str().unwrap(),
+            dir.0.join("fixtures").to_str().unwrap(),
+            dir.0.join("audit.jsonl").to_str().unwrap(),
         )
         .unwrap(),
     ));
@@ -112,5 +127,4 @@ fn an_idle_connection_does_not_block_another() {
 
     drop(active);
     drop(idle);
-    let _ = std::fs::remove_dir_all(&dir);
 }
