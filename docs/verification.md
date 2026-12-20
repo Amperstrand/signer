@@ -193,9 +193,10 @@ uncontrolled touches as skipped. It has not been run against a board.
   shows anything, or that its touch controller answers: the firmware has
   run only under Renode, which models none of the three.
 - Whether a line sent to the device's console while it is transmitting is
-  received. Under Renode it is not (the firmware's README has the
-  reproduction); the HAL takes one received byte per interrupt, and a board
-  has not been tried.
+  received. Under Renode it is not, even with its characters 60 ms apart,
+  and it is when the device is idle (the firmware's README has the
+  measurements). That points at the emulator's model; a board has not been
+  tried.
 - USB/CCID enumeration; a wall clock on the device; a PIN set on the device;
   a hardware-backed key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).

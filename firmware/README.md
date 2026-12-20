@@ -73,14 +73,22 @@ The device's side of the console is `signer_firmware::protocol`. It has no
 hardware in it and is tested on the host; the console approves nothing.
 
 **One line at a time.** A host sends a line and waits for the device to
-finish answering before it sends the next. Lines that arrive while the
-device is still transmitting are not reliably received: under Renode, a
-76-byte line sent the instant the previous reply began lost its first 37
-bytes. The same line sent byte by byte, or once the device was quiet,
-arrived whole, and a burst that arrived while the device was busy without
-transmitting arrived whole too. The HAL's interrupt handler takes one
-received byte per interrupt; whether a board behaves the same has not been
-tested. This is an open question for the bench, listed in
+finish answering before it sends the next. Under Renode, what arrives while
+the device is transmitting is not received reliably, and it is not known
+whether a board does the same:
+
+- a 76-byte line sent the instant the previous reply began lost its first
+  37 bytes, four times out four;
+- a command sent one character at a time *during* a reply was lost or
+  corrupted even with the characters 60 ms apart (seven character times,
+  far too slow for an overrun on a real line), and arrived whole when the
+  device was idle;
+- a burst that arrived while the device was busy without transmitting
+  arrived whole.
+
+That last pair points at the emulator: a real USART raises its receive flag
+for every byte, and its controller re-enters the handler while the flag
+stands. It is still the first thing to try on a board, and it is listed in
 [verification.md](../docs/verification.md).
 
 ## Building

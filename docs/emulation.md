@@ -45,8 +45,11 @@ before reading too much into a run:
   The firmware's clock runs slow as a result: what it counts as two seconds
   took 3.2 seconds of emulated time.
 - A line that arrives while the device is transmitting is not reliably
-  received (see [the firmware's README](../firmware/README.md)). The lane
-  sends one line and waits for the answer.
+  received, even when its characters are 60 ms apart, while the same
+  characters arrive whole when the device is idle (see
+  [the firmware's README](../firmware/README.md)). That points at the
+  emulator's model, not at the firmware; it is to be confirmed on a board.
+  The lane sends one line and waits for the answer.
 
 ## What exists for tier D
 
