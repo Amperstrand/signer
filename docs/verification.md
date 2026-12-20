@@ -43,7 +43,12 @@ This runs, in order:
 11. `scripts/test-count.py`: the "Total" line of this page is the number of
     Rust tests the builds above run
 12. A check that neither test feature (`test-touch`,
-    `trusted-card/test-auto-approve`) reaches the board image
+    `trusted-card/test-auto-approve`) reaches the board image. Then
+    `scripts/test-gate-checks.sh`: the gate's own checks, proved to fail on
+    what they refuse — an image with curve symbols where there should be
+    none and one without where there should be some, a features listing
+    with a test feature, a page that lies about the count of tests, and a
+    walkthrough page edited by hand
 13. A check on the image built without a PIN: it carries no curve code,
     no function or data symbol in a loaded section named for a curve crate
     (`readelf`, or `llvm-readelf`; skipped with a notice when neither is
