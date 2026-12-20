@@ -21,8 +21,14 @@ ca` against it; `cargo test -p trusted-pkcs11` covers the login rules
 through the `cryptoki` client, and the
 [HSM-tooling story](stories/use-standard-hsm-tooling.md) runs it all in CI
 and renders the walkthrough. This is the poor-man's-HSM surface for
-learning/testing. Next: `pkcs11-tool --test` coverage, a fork-safe story, and
-the small gaps offered upstream to `native-pkcs11`.
+learning/testing. The module is fork-safe: a forked child forgets what it
+inherited, answers `CKR_CRYPTOKI_NOT_INITIALIZED` until its own
+`C_Initialize`, and can no longer stop its parent's simulator;
+`pkcs11-tool --test-fork` runs in the HSM-tooling story. `pkcs11-tool
+--test` cannot test this token (its signature test is RSA-only, and it
+wants a read/write session), so the clients' own suites are the coverage.
+Next: offer the two small gaps upstream to `native-pkcs11` rather than
+carry more replacements ([pkcs11.md](pkcs11.md) lists what remains).
 
 ## 2. Hardware-backed key storage — next
 
@@ -47,12 +53,18 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
   display on the panel, approval on the touch controller. Its console
   protocol is tested on the host, and the signer image passes 44 checks
   under Renode (`scripts/renode-firmware.sh`), where it makes a key,
-  answers the card protocol, approves on a tap and signs once.
+  answers the card protocol, approves on a tap and signs a digest, a
+  certificate and a manifest.
 - **Run it on the board.** It has never been flashed. The bring-up order is
-  in `firmware/README.md`; that needs an owner-authorized hardware window.
-- **Settle the receive question.** Under Renode, a line that arrives while
-  the device is transmitting is not received whole. Whether a board does
-  the same is the first thing to try there.
+  in `firmware/README.md`, and the session to run is the one the Renode
+  lane runs, over the ST-Link's serial port with the taps made by a person
+  (`tests/hardware/renode/console.py --no-renode --port ...`). Both need an
+  owner-authorized hardware window.
+- **Settle the receive question.** Under Renode, what arrives while the
+  device is transmitting is lost even with its characters 60 ms apart, and
+  arrives whole when the device is idle. That points at the emulator's
+  model rather than at the firmware; whether a board does the same is the
+  first thing to try there.
 - **Decide what carries the USB transport.** `ccid-firmware-rs` has CCID,
   pcscd recognition and a Renode USB/IP lane, on `stm32f4xx-hal`; this
   firmware is on embassy, on the board support package specte-rs runs on,

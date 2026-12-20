@@ -50,9 +50,12 @@ wallets. Three rules make it work:
 
 ![A certificate request under review on the device's display](docs/stories/images/review-before-signing-a-certificate-request-is-shown-in-full-before-anything-is-signed-1.png)
 
-_The simulator's display while a certificate request waits for approval: the
-key, the issuer, the subject, the names, the public key and its fingerprint,
-the validity the policy allows, and three choices._
+_The simulator's display while a certificate request waits for approval (the
+first of two pages): the key, the issuer, the subject, the names, the public
+key and its fingerprint, the validity the policy allows. The second page
+holds the type of certificate. The footer names the page and the start of the
+hash of the bytes that would be signed; REJECT and APPROVE are at the
+bottom, and nothing is signed until one of them is touched._
 
 ## What you can do with it
 
@@ -124,14 +127,16 @@ $ cargo build -p trusted-sim -p signer-cli
 $ target/debug/signer-cli digest \
     --hash 0000000000000000000000000000000000000000000000000000000000000001 \
     --evidence-dir /tmp/evidence
-Signing key: id 1 · sha256 bc15f1c35f2e4782…
+Signing key: id 1, sha256 b42d8cb9dd9e02f6 (8 of 32 bytes)
 Operation: Sign a 32-byte digest (digest approval)
 Digest (hex): 0000000000000000000000000000000000000000000000000000000000000001
 Coverage: DIGEST ONLY - the terminal has NOT seen any content
-af53a56e1e584d5e952bbd89b4708b721a309846b0f944b910b6a1528f541cc…
+4013145788452e63d95146997cfa2072d7440a561fe0e6ae36d002fc20b66bd34d9883da25709d250d4f3b595fd2024dc86734ec2d9ed83f888d2727133c3064
 ```
 
-The lines before the signature are what the device shows. In the simulator
+The lines before the signature are what the device shows. The key's
+fingerprint and the signature differ in every run: each run makes a fresh
+key. In the simulator
 the device approves itself (it has no screen to touch), so **every run signs**;
 on hardware this is the moment you would accept or refuse.
 
@@ -251,9 +256,6 @@ crates/trusted-firmware/  firmware-release manifest
 crates/trusted-ui/        the view model: which screen the device shows
 crates/trusted-display/   the trusted display: layout, drawing, touch
 crates/trusted-card/      the card: state, APDU dispatcher, local actions
-crates/trusted-ui/        renderer-agnostic review view model
-crates/trusted-display/   the trusted display: layout, drawing, touch
-crates/trusted-card/      the card: state, APDU dispatcher, local actions
 crates/trusted-client/    host client for the simulator's card surface and console
 crates/trusted-sim/       the simulator: review screens, console, TCP card surface
 crates/signer-cli/        host CLI: digest, nostr, ca, keys, status
@@ -269,9 +271,10 @@ firmware/                 the STM32F469 firmware: console, panel, touch; and its
 
 ## Roadmap
 
-1. Keys in hardware on the STM32F469, behind a real display and touch.
-2. The signer as firmware on the board, behind USB CCID, validated under
-   Renode and then on the bench.
+1. Run the firmware on the board. It exists and passes under Renode; it has
+   never been flashed. Then a real display and touch, and USB CCID.
+2. Keys in hardware on the STM32F469, behind a storage path that is
+   independently reviewed.
 3. A bootloader that verifies firmware manifests: image hash, rollback
    counter, signature.
 4. A NIP-46 bridge so Nostr clients can use the device remotely; OpenPGP as
