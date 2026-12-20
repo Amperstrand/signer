@@ -11,7 +11,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding, the card without a simulator, the display's layout, the firmware's console | green |
 | B | `trusted-sim` integration tests, the user stories, the TCP demo | whole flows with the real tools (`signer-cli`, `pkcs11-tool`, OpenSSL): the APDU contract, local approval, refusal, result binding, independent verification | green |
-| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 44 checks over its console; the panel, the touch controller and USB are not modelled** |
+| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 47 checks over its console; the panel, the touch controller and USB are not modelled** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not run on a board** |
 
 ## Tier C: what runs under Renode
@@ -26,9 +26,11 @@ the physical device. **A pass at one tier is not a pass at the next.**
   its own proves nothing: a wait loop that never ends has one too.
 - `scripts/renode-firmware.sh` builds the signer image without the panel
   and with `test-touch`, and `tests/hardware/renode/console.py` plays a
-  session over the console socket (44 checks): boot, the published key, the
-  PIN, a digest request, no signature without approval, touches that are
-  not a tap, a tap that is, a signature that verifies under the published
+  session over the console socket (47 checks): boot, the published key, the
+  PIN, a digest request, a finger that went down before the review appeared
+  or that the host's replacement of the request left under it, no signature
+  without approval, touches that are not a tap, a tap that is, a signature
+  that verifies under the published
   key, a certificate issued for a request, a signed manifest, one `sign`
   record in the audit per signature, and deauthentication.
 - Neither lane is in CI: Renode is not installed there.

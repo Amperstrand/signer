@@ -110,7 +110,7 @@ finds the package's first.
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
-./scripts/renode-firmware.sh   # the signer image answers its console: 44 checks
+./scripts/renode-firmware.sh   # the signer image answers its console: 47 checks
 python3 tests/hardware/renode/selftest_serial.py <image>   # the board's way, without a board
 ```
 
@@ -123,7 +123,7 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
 | proven (by the gate, on the host) | not proven |
 |---|---|
 | the console protocol around the card, including the session timeout and the touch seam | that the image boots on the board |
-| the display's layout, paging and touch zones (`trusted-display`) | that the panel shows anything, or that the touch controller answers |
+| the display's layout, paging and touch zones (`trusted-display`), and that a tap is made on the page the finger went down on | that the panel shows anything, or that the touch controller answers |
 | both images compile, link and pass clippy for the target | the real random generator, the real UART, the SDRAM |
 | under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
 

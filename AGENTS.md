@@ -35,6 +35,10 @@ from a run.
 - Everything a user must read goes through `trusted-display`. It wraps and
   pages text; never clip a review value or drop a field to make it fit.
   A character outside printable ASCII is shown as `?`, never dropped.
+- A tap is made on the page the finger went down on (`trusted-display`'s
+  `Pointer`): the host can change the page at any moment, and a finger that
+  was down when it changed taps nothing until it is lifted. Never feed an
+  action to the card from a touch by another route.
 - Nostr: the device computes the event ID; `id` and `sig` are rejected in
   the input; the event `pubkey` must equal the device key; the policy is
   device configuration, not a host parameter.

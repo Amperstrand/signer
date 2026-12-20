@@ -51,6 +51,7 @@ it, parses strictly, and rejects what it does not fully understand.
 | A14 | silently truncate malformed APDUs | strict `Lc`/length checks return `6700` | `trusted-card::apdu` |
 | A15 | learn a secret or a signature through `TT_PUBKEY`, which needs no PIN | it returns public points only, changes no state and reaches no backend method that signs; signing still needs `VERIFY` | `trusted-card::apdu` |
 | A16 | keep using a login after the host that owns it has finished | `TT_DEAUTH` ends the session, the result and the PIN state on the device, and is recorded; the PKCS#11 module sends it at logout | `Terminal::deauthenticate`, `trusted-pkcs11` |
+| A17 | have a request approved that the person never saw, by changing the display while a finger is on approve | a tap is made on one page: the finger must go down on the page it comes up on, and a finger that was down when the page changed taps nothing until it is lifted | `trusted-display::Pointer` |
 
 ## 4. Explicit gaps
 
@@ -84,6 +85,12 @@ it, parses strictly, and rejects what it does not fully understand.
 - The simulator's pictures come from `trusted-display`, the code that will
   drive the panel. They prove the layout, the paging and the touch zones;
   that the panel shows them is not proven until it runs on the board.
+- The host chooses when to send a request, so it can change what the
+  display shows in the moment before a person begins a tap: the tap is then
+  an answer to the new page (A17 covers only a finger that is already
+  down). A changed page is redrawn from its title, and a person is expected
+  to read the page they tap on; nothing measures how long a page was shown
+  before it was approved, and nothing can force a person to look.
 
 ## 5. Design invariants
 
@@ -97,6 +104,9 @@ it, parses strictly, and rejects what it does not fully understand.
    fed from request bytes.
 6. Never let a result outlive its session.
 7. Never let a host instruction open the terminal. `TT_DEAUTH` closes it.
+8. A tap is made on the page the finger went down on. The host can change
+   the page at any moment; it cannot make a finger that went down on one
+   page approve another.
 
 ## 6. Hardware hardening backlog
 

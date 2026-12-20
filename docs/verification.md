@@ -51,7 +51,7 @@ Optional, on a host with Renode (it is not installed in CI):
   says it is up on the console, that it says so again later, and that the
   program counter is in the flash.
 - `./scripts/renode-firmware.sh` builds the signer image without the panel
-  and plays a session over its console: 44 checks, below.
+  and plays a session over its console: 47 checks, below.
 - `tests/hardware/renode/selftest_serial.py <image>` runs the same session
   through the serial-port code, over a pseudo-terminal bridged to Renode,
   with the taps asked for as a person would be asked: the board's way,
@@ -95,7 +95,7 @@ simulator matches hardware, or anything about performance.
 | `trusted-nostr` | 13 | NIP-01 parse/ID vector, malformed input, control/bidi rejection, policy matrix, policy JSON roundtrip and example config, device-pubkey binding, Schnorr sign/verify, PIN lockout |
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` unit | 1 | the display turns to the next page of a review and no further, and stays put without a layout |
-| `trusted-display` unit | 9 | a review is shown in full: every field's value lines join back to its value, a page never ends on a field's name, and a 600-character value ends on screen; characters outside printable ASCII are a `?`; a wrap drops nothing and breaks prose after a space; titles, bands and every failure code take one line; only the buttons take a touch, not the edges of the panel nor the gap between them; a tap is a finger that stays on one button for several samples; ink lands where the layout says and nowhere in the margins |
+| `trusted-display` unit | 10 | a review is shown in full: every field's value lines join back to its value, a page never ends on a field's name, and a 600-character value ends on screen; characters outside printable ASCII are a `?`; a wrap drops nothing and breaks prose after a space; titles, bands and every failure code take one line; only the buttons take a touch, not the edges of the panel nor the gap between them; a tap is a finger that stays on one button for several samples, made on the page it went down on: a finger at rest across a change of page taps nothing, and nor does one that goes down on one review and comes up on another; ink lands where the layout says and nowhere in the margins |
 | `trusted-card` integration | 12 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on; the display opens a review on its first page and does not follow the host's page reads |
 | `trusted-sim` integration | 3 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session; the documented defaults |
 | `trusted-sim` card surface | 1 | an idle connection does not block another; both reach the same card |
@@ -103,12 +103,12 @@ simulator matches hardware, or anything about performance.
 | `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
 | `trusted-pkcs11` fork | 1 | with the module started by the process, as a host that loads it has it: a child that only finalizes, and one that signs with the session it inherited, leave the parent's simulator, its files and its login alone; a child that initializes gets a module of its own. Each child that fails turns the test's failure (a panic in a forked child would otherwise be swallowed by its copy of the test harness), and with either check removed the test fails |
 | `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; a listing in a stable order; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature, also for a 20-byte and a 64-byte hash; the public key is the device's and a certificate of another key is refused; logout and last-session logout, which end the login on the device too |
-| `signer-firmware` unit | 10 | the firmware's console around a card, with no hardware. Nine run in each of two builds, with and without `test-touch`, and one belongs to each build: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), and without the feature the console takes no touch |
+| `signer-firmware` unit | 12 | the firmware's console around a card, with no hardware. Ten run in each of two builds, with and without `test-touch`, and one belongs to each build: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), a finger resting where approve will be before the review appears approves nothing when it is lifted, and a request the host replaces under a finger is not approved by its release; and without the feature the console takes no touch |
 | `signer-stories` unit | 8 | the walkthrough renderer: placeholders replace per-run values; OpenSSL's names read the same whichever version printed them, and so does `pkcs11-tool`'s listing; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 119 Rust tests, plus the 29 story scenarios (237 steps).
+Total: 122 Rust tests, plus the 29 story scenarios (237 steps).
 
 ## What the demo proves
 
@@ -154,6 +154,11 @@ On a host with Renode 1.16.1, `./scripts/renode-smoke.sh` passes and
 - it makes a key and publishes a P-256 point that the host accepts as one;
 - it refuses a request before the PIN, takes the PIN, and logs it;
 - it reviews a digest request and says that the display should show it;
+- a finger resting where approve will be before the request arrives, and
+  lifted after the review appeared, approves nothing;
+- a finger down on approve, with the request replaced by the host under it,
+  approves the replacement not when it is lifted; the request signed from
+  here is that replacement;
 - it signs nothing without approval: committing is `6982`;
 - touches that are not a tap approve nothing: one down and up between two
   ticks, the edges of the panel, the gap between the buttons, the pixel
@@ -172,8 +177,9 @@ On a host with Renode 1.16.1, `./scripts/renode-smoke.sh` passes and
 - deauthentication ends the login, and the PIN is needed again.
 
 The lane fails where it should: against an image with the PIN but without
-the touch seam it passes the 30 checks that need no tap and fails the 14
-that do. What the lanes do not model is listed in
+the touch seam it passes the 33 checks that need no tap and fails the 14
+that do, and against an image built before a tap was tied to its page it
+fails the two checks above that say so. What the lanes do not model is listed in
 [emulation.md](emulation.md): the panel, the touch controller, the SDRAM
 controller, USB. They prove the firmware's own logic on an emulated chip,
 not the board.
@@ -184,7 +190,7 @@ the firmware's README has the command). That path has been exercised here
 only as far as it can be without a board:
 `selftest_serial.py` runs the session over a pseudo-terminal bridged to
 Renode, with the taps asked for as a person would be asked and then made
-through the console. It passes 36 checks and reports the two that need
+through the console. It passes 39 checks and reports the two that need
 uncontrolled touches as skipped. It has not been run against a board.
 
 ## What is not proven

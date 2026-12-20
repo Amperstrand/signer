@@ -338,12 +338,23 @@ class Device:
 
 
 class Finger:
-    """How a tap is made. `ticks` are the device's ticks a finger is held."""
+    """How a tap is made. `ticks` are the device's ticks a finger is held.
+
+    A tap is `press` (the finger goes down and stays `ticks` or more), then
+    `lift`. A finger can also be left down across what the host does: `rest`
+    puts it down, `held_for` lets ticks pass, and `lift` lifts it.
+    """
 
     def press(self, device, at, ticks, what):
         raise NotImplementedError
 
     def lift(self, device):
+        raise NotImplementedError
+
+    def rest(self, device, at, what):
+        raise NotImplementedError
+
+    def held_for(self, device, ticks):
         raise NotImplementedError
 
     def able_to_miss(self):
@@ -363,19 +374,36 @@ class ConsoleFinger(Finger):
     cases are pinned on the host, in `signer_firmware::protocol`'s tests.
     """
 
-    def press(self, device, at, ticks, what):
+    # The console I/O, with nothing said to anybody: the methods that
+    # name themselves `_` are what a tap is made of, and the others may
+    # add a prompt around them (as `PromptedConsoleFinger` does).
+
+    def _down(self, device, at):
         x, y = at
-        if ticks == 0:
-            # Down and up between two ticks.
-            device.transport.write(f"T {x} {y}\nT\n".encode())
-            return []
-        said = device.settle(f"T {x} {y}", quiet=0.05)
+        return device.settle(f"T {x} {y}", quiet=0.05)
+
+    def _up(self, device):
+        return device.settle("T", quiet=0.3)
+
+    def rest(self, device, at, what):
+        return self._down(device, at)
+
+    def held_for(self, device, ticks):
         # Three times the ticks asked for, and more: enough of them pass.
         time.sleep(0.1 + ticks * 0.06)
-        return said
+        return []
+
+    def press(self, device, at, ticks, what):
+        if ticks == 0:
+            # Down and up between two ticks.
+            x, y = at
+            device.transport.write(f"T {x} {y}\nT\n".encode())
+            return []
+        said = self._down(device, at)
+        return said + self.held_for(device, ticks)
 
     def lift(self, device):
-        return device.settle("T", quiet=0.3)
+        return self._up(device)
 
 
 class HumanFinger(Finger):
@@ -384,12 +412,35 @@ class HumanFinger(Finger):
     def __init__(self):
         self.what = "APPROVE"
         self.explained = False
+        self.resting = False
 
     def press(self, device, at, ticks, what):
         self.what = what
         return []
 
+    def rest(self, device, at, what):
+        self.explain()
+        self.what = what
+        self.resting = True
+        input(f"  ...rest a finger on {what} and keep it there; press Enter here while "
+              "it stays down: ")
+        return []
+
+    def held_for(self, device, ticks):
+        # How long a person holds a finger is theirs; the checks that ask
+        # for a resting finger do not depend on it.
+        return []
+
     def lift(self, device):
+        self.explain()
+        if self.resting:
+            self.resting = False
+            input("  ...lift your finger, then press Enter: ")
+        else:
+            input(f"  ...tap {self.what}, then press Enter: ")
+        return device.settle("", quiet=1.0)
+
+    def explain(self):
         if not self.explained:
             print(
                 "\nThe checks that follow need taps on the panel. At the bottom are "
@@ -399,8 +450,6 @@ class HumanFinger(Finger):
                 flush=True,
             )
             self.explained = True
-        input(f"  ...tap {self.what}, then press Enter: ")
-        return device.settle("", quiet=1.0)
 
     def able_to_miss(self):
         # A person cannot be asked to tap "wrongly" in a controlled way.
@@ -415,10 +464,31 @@ class PromptedConsoleFinger(ConsoleFinger):
         super().__init__()
         self.what = "APPROVE"
 
+    def __init__(self):
+        super().__init__()
+        self.what = "APPROVE"
+        self.resting = False
+
     def press(self, device, at, ticks, what):
+        # One prompt for the whole tap, as a person is asked once.
         self.what = what
         input(f"  ...tap {what}, then press Enter: ")
-        return super().press(device, at, ticks, what)
+        return ConsoleFinger.press(self, device, at, ticks, what)
+
+    def rest(self, device, at, what):
+        self.what = what
+        self.resting = True
+        input(
+            f"  ...rest a finger on {what} and keep it there; press Enter here while "
+            "it stays down: "
+        )
+        return self._down(device, at)
+
+    def lift(self, device):
+        if self.resting:
+            self.resting = False
+            input("  ...lift your finger, then press Enter: ")
+        return self._up(device)
 
     def able_to_miss(self):
         return False
@@ -543,13 +613,39 @@ class Session:
         self.check("logs the PIN", any(e.get("op") == "auth" for e in device.json_events()))
 
         # ---- a digest
-        digest = bytes(range(32))
-        word, review = device.submit(0x02, 0x02, digest)
+        def lifts_approving_nothing(name):
+            """Lift the finger: the screen must not change, and the request
+            must still be waiting for an approval."""
+            said = " ".join(self.finger.lift(device))
+            word, _ = device.apdu("80570000")
+            self.check(name, '"screen"' not in said and word == 0x6982)
+
+        # A finger resting where approve will be before the request arrives
+        # is no tap on the review that appears under it.
+        self.finger.rest(device, APPROVE, "APPROVE")
+        word, review = device.submit(0x02, 0x02, bytes(range(32)))
         self.check("reviews a digest request", word == 0x9000 and review[:1] == b"\x01")
         self.check(
             "the display signal shows the review",
             device.screen("review").get("page") == 1,
         )
+        self.finger.held_for(device, 10)
+        lifts_approving_nothing("a finger at rest before the review appeared approves nothing")
+
+        # A finger on approve, and the host replaces the request under it:
+        # its lifting approves the replacement not. What is signed from here
+        # is the replacement.
+        self.finger.rest(device, APPROVE, "APPROVE")
+        self.finger.held_for(device, 6)
+        digest = bytes(range(1, 33))
+        word, review = device.submit(0x02, 0x02, digest)
+        self.check(
+            "the host replaces the request under the finger",
+            word == 0x9000 and review[:1] == b"\x01",
+        )
+        self.finger.held_for(device, 10)
+        lifts_approving_nothing("a request replaced under a finger is not approved by its release")
+
         word, _ = device.apdu("80570000")
         self.check("no signature without approval", word == 0x6982)
 

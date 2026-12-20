@@ -730,6 +730,71 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "test-touch")]
+    fn a_finger_that_went_down_before_the_review_is_not_a_tap_on_it() {
+        let (mut console, _, _) = console();
+        open(&mut console);
+        // The finger rests where approve will be while the idle screen is up.
+        console.host("T 350 740");
+        for _ in 0..5 {
+            assert_eq!(console.tick(None), "");
+        }
+        // The request arrives under it. The finger stays, then lifts:
+        // nothing.
+        console.host("A 805002020400000020");
+        let mut request = String::from("A 8051000020");
+        request.push_str(&"ab".repeat(32));
+        console.host(&request);
+        assert!(console.host("A 80520000").starts_with("R 9000 01"));
+        assert_eq!(console.redraw().unwrap()[0].title, "Digest signing request");
+        for _ in 0..10 {
+            assert_eq!(console.tick(None), "");
+        }
+        console.host("T");
+        assert_eq!(console.tick(None), "");
+        assert_eq!(console.host("A 80570000"), "R 6982\n");
+        assert!(console.redraw().is_none(), "the review is still shown");
+
+        // Lifted once: a tap made on the review approves it.
+        let out = tap(&mut console, "350 740", 3);
+        assert!(out.ends_with("\"screen\":\"approved\"}\n"), "{out:?}");
+    }
+
+    #[test]
+    #[cfg(feature = "test-touch")]
+    fn a_review_that_changes_under_a_finger_is_not_approved_by_its_release() {
+        let (mut console, _, _) = console();
+        digest(&mut console, 0xab);
+        console.redraw();
+        // The finger comes down on approve...
+        console.host("T 350 740");
+        for _ in 0..3 {
+            assert_eq!(console.tick(None), "");
+        }
+        // ...and while it is down the host replaces the request.
+        console.host("A 805002020400000020");
+        let mut request = String::from("A 8051000020");
+        request.push_str(&"cd".repeat(32));
+        console.host(&request);
+        assert!(console.host("A 80520000").starts_with("R 9000 01"));
+        let pages = console
+            .redraw()
+            .expect("the other review is on the display");
+        assert!(pages[0].lines.iter().any(|line| line.text.contains("cdcd")));
+
+        // The finger stays, then lifts: the other request is not approved.
+        for _ in 0..10 {
+            assert_eq!(console.tick(None), "");
+        }
+        console.host("T");
+        assert_eq!(console.tick(None), "");
+        assert_eq!(console.host("A 80570000"), "R 6982\n");
+        // A tap made on it is.
+        let out = tap(&mut console, "350 740", 3);
+        assert!(out.ends_with("\"screen\":\"approved\"}\n"), "{out:?}");
+    }
+
+    #[test]
     #[cfg(not(feature = "test-touch"))]
     fn without_the_feature_the_console_takes_no_touch() {
         let (mut console, _, _) = console();

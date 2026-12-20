@@ -21,7 +21,10 @@
 //! finger that comes down and goes up on the same button without crossing
 //! the panel, and that stayed down for a few samples: the FT6X06 controller
 //! of the board reports phantom touches at the edges of the screen, and a
-//! single spurious sample must not approve anything.
+//! single spurious sample must not approve anything. And a tap is made on
+//! one page: the finger goes down on the page it comes up on. The host can
+//! change what the display shows at any moment, so a finger that went down
+//! on another page approves nothing, even if it comes up on approve.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -425,28 +428,47 @@ pub fn hit(page: &Page, x: u16, y: u16) -> Option<Action> {
 ///
 /// Feed it each sample, `Some((x, y))` while a finger is down and `None`
 /// while none is, about every 20 ms. It answers when a tap completes.
+///
+/// A tap is made on one page: the finger goes down on a button of the page
+/// shown, stays on it for [`MIN_SAMPLES`] samples, and comes up on it while
+/// that page is still shown. A finger that went down on another page taps
+/// nothing, however long it stays or wherever it comes up, and it has to be
+/// lifted before it can tap at all: the host can change what the display
+/// shows at any moment, and a tap must be an answer to what is on it.
 #[derive(Debug, Default)]
 pub struct Pointer {
     press: Option<Press>,
+    /// Cleared when the display changed under a finger: nothing counts
+    /// until it is lifted.
+    lifted: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Press {
     down: (i32, i32),
     last: (i32, i32),
     samples: u32,
+    /// The page the finger went down on.
+    page: Page,
 }
 
 impl Pointer {
     pub const fn new() -> Self {
-        Self { press: None }
+        Self {
+            press: None,
+            lifted: true,
+        }
     }
 
     /// One touch sample. The action of the tap that completed with it, if
     /// a tap did.
     pub fn sample(&mut self, point: Option<(u16, u16)>, page: &Page) -> Option<Action> {
         let Some((x, y)) = point else {
+            self.lifted = true;
             let press = self.press.take()?;
+            if page != &press.page {
+                return None;
+            }
             let far = |a: (i32, i32), b: (i32, i32)| {
                 (a.0 - b.0).abs() > MOVE_PX || (a.1 - b.1).abs() > MOVE_PX
             };
@@ -465,17 +487,27 @@ impl Pointer {
             ) == Some(action))
             .then_some(action);
         };
+        if !self.lifted {
+            return None;
+        }
         let at = (i32::from(x), i32::from(y));
         match &mut self.press {
-            Some(press) => {
+            Some(press) if press.page == *page => {
                 press.last = at;
                 press.samples += 1;
+            }
+            Some(_) => {
+                // The display changed under the finger: what is shown now
+                // was not pressed.
+                self.press = None;
+                self.lifted = false;
             }
             None => {
                 self.press = Some(Press {
                     down: at,
                     last: at,
                     samples: 1,
+                    page: page.clone(),
                 })
             }
         }
@@ -1015,6 +1047,76 @@ mod tests {
         assert_eq!(pointer.sample(Some(center(PREV)), page), None);
         assert_eq!(pointer.sample(Some(center(PREV)), page), None);
         assert_eq!(pointer.sample(None, page), None, "no page before the first");
+    }
+
+    #[test]
+    fn a_tap_is_made_on_the_page_the_finger_went_down_on() {
+        let mut pointer = Pointer::new();
+        let idle = layout(&Screen::Idle {
+            ca: "Trusted Terminal Test CA".into(),
+            keys: vec![],
+        });
+        let first = layout(&review(vec![Field::new(
+            "Subject CN",
+            "router-001.lab.invalid",
+        )]));
+        let other = layout(&review(vec![Field::new("Subject CN", "attacker.example")]));
+        let on = Some(center(APPROVE));
+
+        // A finger resting on the idle screen, where approve will be, is
+        // no tap on the review that appears under it, however long it stays.
+        for _ in 0..4 {
+            assert_eq!(pointer.sample(on, &idle[0]), None);
+        }
+        for _ in 0..20 {
+            assert_eq!(pointer.sample(on, &first[0]), None);
+        }
+        assert_eq!(pointer.sample(None, &first[0]), None);
+
+        // Lifted, then put down on the review: a tap.
+        for _ in 0..MIN_SAMPLES {
+            assert_eq!(pointer.sample(on, &first[0]), None);
+        }
+        assert_eq!(pointer.sample(None, &first[0]), Some(Action::Approve));
+
+        // Down on one review and up on another approves the other one not,
+        // whether the finger was seen on it or not.
+        for _ in 0..MIN_SAMPLES {
+            assert_eq!(pointer.sample(on, &first[0]), None);
+        }
+        for _ in 0..20 {
+            assert_eq!(pointer.sample(on, &other[0]), None);
+        }
+        assert_eq!(pointer.sample(None, &other[0]), None);
+        for _ in 0..MIN_SAMPLES {
+            assert_eq!(pointer.sample(on, &first[0]), None);
+        }
+        assert_eq!(pointer.sample(None, &other[0]), None);
+
+        // Nor does it come up as a tap on the page it went down on, if the
+        // display goes there and back while the finger stays down.
+        for _ in 0..MIN_SAMPLES {
+            assert_eq!(pointer.sample(on, &first[0]), None);
+        }
+        assert_eq!(pointer.sample(on, &other[0]), None);
+        for _ in 0..MIN_SAMPLES {
+            assert_eq!(pointer.sample(on, &first[0]), None);
+        }
+        assert_eq!(pointer.sample(None, &first[0]), None);
+
+        // A page is turned by a tap made on it, and the finger being up
+        // between two taps is what makes the second one count.
+        let many = layout(&review(fields(30)));
+        for page in &many {
+            assert_eq!(pointer.sample(Some(center(NEXT)), page), None);
+            for _ in 0..MIN_SAMPLES {
+                assert_eq!(pointer.sample(Some(center(NEXT)), page), None);
+            }
+            if let Some(action) = pointer.sample(None, page) {
+                assert_eq!(action, Action::NextPage);
+            }
+        }
+        assert_eq!(pointer.sample(None, &many[many.len() - 1]), None);
     }
 
     #[test]
