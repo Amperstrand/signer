@@ -97,6 +97,7 @@ $ signer-cli ca issue --csr <tmp>/request.csr --out <tmp>/router.der --json --ev
 
 **And** the device showed the review:
 
+- ✓ the device showed CA (issuer): Trusted Terminal Test CA
 - ✓ the device showed Subject CN: router-001.lab.invalid
 - ✓ the device showed SANs (DNS): router-001.lab.invalid
 - ✓ the device showed Public key: EC P-256 (secp256r1)
@@ -104,6 +105,8 @@ $ signer-cli ca issue --csr <tmp>/request.csr --out <tmp>/router.der --json --ev
 - ✓ the device showed Type: End-entity certificate (CA:FALSE)
 
 **And** the JSON has:
+
+- ✓ certificate_len matches /^[0-9]+$/
 
 **When** I run "openssl x509 -inform DER -in <tmp>/router.der -out <tmp>/router.pem"
 
@@ -138,6 +141,7 @@ X509v3 Subject Alternative Name:
     DNS:router-001.lab.invalid
 ```
 
+- ✓ the certificate says `subject=CN=router-001.lab.invalid`
 - ✓ the certificate says `issuer=O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA`
 - ✓ the certificate says `CA:FALSE`
 - ✓ the certificate says `Digital Signature`

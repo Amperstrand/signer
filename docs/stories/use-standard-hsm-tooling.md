@@ -491,6 +491,7 @@ X509v3 Key Usage:
     Digital Signature
 ```
 
+- ✓ the certificate says `subject=CN=web-01.lab.invalid`
 - ✓ the certificate says `CA:FALSE`
 - ✓ the certificate says `Digital Signature`
 

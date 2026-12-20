@@ -45,6 +45,7 @@ $ signer-cli keys --json
 
 **And** the JSON has:
 
+- ✓ keys[0].key_id is 1
 - ✓ keys[0].label is ca-root
 - ✓ keys[0].algorithm is EC P-256 (secp256r1)
 - ✓ keys[1].key_id is 2
@@ -80,5 +81,6 @@ $ signer-cli status --json
 
 **And** the JSON has:
 
+- ✓ card_sw is 0x9000
 - ✓ console.event is state
 - ✓ console.data.screen is idle
