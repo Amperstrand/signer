@@ -48,7 +48,8 @@ This runs, in order:
     what they refuse — an image with curve symbols where there should be
     none and one without where there should be some, a features listing
     with a test feature, a page that lies about the count of tests, and a
-    walkthrough page edited by hand
+    walkthrough page edited by hand (that last only where every tool the
+    stories run is installed; elsewhere the script says it was not tested)
 13. A check on the image built without a PIN: it carries no curve code,
     no function or data symbol in a loaded section named for a curve crate
     (`readelf`, or `llvm-readelf`; skipped with a notice when neither is
@@ -63,9 +64,13 @@ CI runs this same script. It keeps the registry and `target/` between
 runs (`Swatinem/rust-cache`), so its gate step takes under two minutes
 once warm; a cold build is nine.
 
-Step 16 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
-Python `cryptography` are installed, because their scenarios are part of the
-pages. CI installs them.
+Step 16 compares only where every tool the stories run is installed:
+`pkcs11-tool`, OpenSSL's `pkcs11-provider` and Python `cryptography`, whose
+scenarios a run leaves out without them, and `nak`, whose step the Nostr
+page records as skipped. Where one is missing the pages are neither
+compared nor rewritten, and the gate says which is missing
+(`scripts/gate-checks.sh` names them, once, for both scripts). CI installs
+them all.
 
 On any host with Renode 1.16.1 on the `PATH`; CI runs them too, in its
 `renode` job, under the self-contained build of that version fetched from
