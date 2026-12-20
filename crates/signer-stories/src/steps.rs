@@ -797,11 +797,11 @@ async fn certificate_says(w: &mut Story, step: &cucumber::gherkin::Step, certifi
          -ext keyUsage,subjectAltName,basicConstraints"
     ));
     expect_status(w, 0);
+    let said = crate::transcript::openssl_names(&w.last().stdout);
     for expected in rows(step).map(|(expected, _)| expected) {
         assert!(
-            w.last().stdout.contains(expected.trim()),
-            "the certificate does not say {expected:?}:\n{}",
-            w.last().stdout
+            said.contains(expected.trim()),
+            "the certificate does not say {expected:?}:\n{said}"
         );
         w.check(format!("the certificate says `{expected}`"));
     }

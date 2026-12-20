@@ -23,8 +23,8 @@ Feature: Issue a certificate
     Then it succeeds
     And OpenSSL verifies the certificate "<tmp>/router.pem" against the CA root
     And the certificate "<tmp>/router.pem" says:
-      | subject=CN = router-001.lab.invalid                              |
-      | issuer=O = Trusted Terminal Test CA, CN = Trusted Terminal Test CA |
+      | subject=CN=router-001.lab.invalid                             |
+      | issuer=O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA |
       | CA:FALSE                                                         |
       | Digital Signature                                                |
       | DNS:router-001.lab.invalid                                       |

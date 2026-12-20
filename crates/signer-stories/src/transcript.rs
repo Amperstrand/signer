@@ -187,6 +187,30 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| Patterns {
 /// A private-use pair that shields kept literals from the other rules.
 const SHIELD: (char, char) = ('\u{E000}', '\u{E001}');
 
+/// OpenSSL's one-line names, as its current versions print them.
+///
+/// Up to 3.0 it put spaces around the `=` inside a name (`CN = router`);
+/// later versions do not (`CN=router`). A page must not depend on which
+/// one ran, so a line that starts with `subject=` or `issuer=` is written
+/// the new way. A step that looks for a name in OpenSSL's output looks
+/// through this too.
+pub fn openssl_names(text: &str) -> String {
+    static ATTRIBUTE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b([A-Za-z]+) *= *").unwrap());
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let named = trimmed.starts_with("subject=") || trimmed.starts_with("issuer=");
+        let line = if named {
+            ATTRIBUTE.replace_all(line, "$1=").into_owned()
+        } else {
+            line.to_string()
+        };
+        out.push_str(&line);
+    }
+    out
+}
+
 /// Replace per-run values with placeholders.
 pub fn normalize(
     text: &str,
@@ -228,6 +252,7 @@ pub fn normalize(
     out = p.certificate_time.replace_all(&out, "<time>").into_owned();
     out = p.iso_time.replace_all(&out, "<time>").into_owned();
     out = p.created_at.replace_all(&out, "${1}<now>").into_owned();
+    out = openssl_names(&out);
     out = p.epoch_ms.replace_all(&out, "<ms>").into_owned();
     out = p
         .serial
@@ -473,6 +498,19 @@ mod tests {
 
     fn normalize_plain(text: &str) -> String {
         normalize(text, &[], None, &[])
+    }
+
+    #[test]
+    fn openssl_names_read_the_same_whichever_version_printed_them() {
+        let old = "subject=CN = router-001.lab.invalid\nissuer=O = Trusted Terminal Test CA, CN = Trusted Terminal Test CA\nnotBefore=Dec 19 17:52:03 2026 GMT\n";
+        let new = "subject=CN=router-001.lab.invalid\nissuer=O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA\nnotBefore=Dec 19 17:52:03 2026 GMT\n";
+        assert_eq!(openssl_names(old), new);
+        assert_eq!(openssl_names(new), new);
+        // Only OpenSSL's name lines: other text keeps its spacing.
+        let other = "O = the letter O, and x = y\nissuer: not this form\n";
+        assert_eq!(openssl_names(other), other);
+        assert_eq!(openssl_names(""), "");
+        assert!(openssl_names("issuer=CN = a\n").ends_with('\n'));
     }
 
     #[test]

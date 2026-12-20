@@ -179,7 +179,7 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
 | A client written from the protocol documentation alone works (the Python demonstration) | Performance, concurrency at scale, behaviour with other vendors' middleware |
 
-The gate is `./scripts/test.sh`: formatting, clippy, 116 Rust tests, 28 user
+The gate is `./scripts/test.sh`: formatting, clippy, 117 Rust tests, 28 user
 stories (231 steps), the STM32 target check, the demonstration, and a check
 that the walkthrough pages match a fresh run.
 

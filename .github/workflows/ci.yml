@@ -29,31 +29,13 @@ jobs:
           python -m pip install --disable-pip-version-check cryptography secp256k1 bech32
           sudo apt-get update -qq
           sudo apt-get install -y -qq opensc pkcs11-provider
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy -p trusted-satochip --features mock --all-targets --locked -- -D warnings
-      - name: Tests
-        run: |
-          # The PKCS#11 client test and the user stories load the built module
-          # and start the built simulator and CLI.
-          cargo build --locked -p trusted-sim -p signer-cli -p trusted-pkcs11
-          cargo test --workspace --locked
-          cargo test --locked -p trusted-satochip --features mock
-      - name: STM32F469 target check
-        run: cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui --target thumbv7em-none-eabihf
-      - name: Build STM32F469 bring-up binary
-        run: cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf
-      - name: Clippy STM32F469 bring-up binary
-        run: cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings
-      - name: Build simulator
-        run: cargo build --locked -p trusted-sim
-      - name: Protocol demonstration (an independent client of the card protocol)
-        run: python3 scripts/trusted/demo_cert_issue.py
-      - name: User story walkthroughs are up to date
-        run: ./scripts/story-docs.sh --check
+      # The same script a developer runs before pushing (AGENTS.md): format,
+      # clippy, every host test, the user stories, the target check, the
+      # firmware images, the demonstration, and the walkthrough pages. CI
+      # runs the gate itself rather than a copy of its steps, so the two
+      # cannot drift apart.
+      - name: Gate
+        run: ./scripts/test.sh
       # Demo evidence is intentionally not uploaded: it contains a
       # disposable private key and artifact storage is not a release path.
       - name: Show demonstration evidence

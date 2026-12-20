@@ -99,11 +99,11 @@ simulator matches hardware, or anything about performance.
 | `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
 | `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; a listing in a stable order; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature, also for a 20-byte and a 64-byte hash; the public key is the device's and a certificate of another key is refused; logout and last-session logout, which end the login on the device too |
 | `signer-firmware` unit | 10 | the firmware's console around a card, with no hardware. Nine run in each of two builds, with and without `test-touch`, and one belongs to each build: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), and without the feature the console takes no touch |
-| `signer-stories` unit | 6 | the walkthrough renderer: placeholders replace per-run values; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
+| `signer-stories` unit | 7 | the walkthrough renderer: placeholders replace per-run values; OpenSSL's names read the same whichever version printed them; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 116 Rust tests, plus the 28 story scenarios (231 steps).
+Total: 117 Rust tests, plus the 28 story scenarios (231 steps).
 
 ## What the demo proves
 

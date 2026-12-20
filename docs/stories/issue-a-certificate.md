@@ -30,7 +30,7 @@ $ openssl req -in <tmp>/request.pem -outform DER -out <tmp>/request.csr
 
 ```console
 $ openssl req -in <tmp>/request.pem -noout -subject
-subject=CN = router-001.lab.invalid
+subject=CN=router-001.lab.invalid
 ```
 
 ## Issue a certificate for a device on the lab network
@@ -126,8 +126,8 @@ $ openssl verify -CAfile <ca-root> <tmp>/router.pem
 
 ```console
 $ openssl x509 -in <tmp>/router.pem -noout -subject -issuer -dates -ext keyUsage,subjectAltName,basicConstraints
-subject=CN = router-001.lab.invalid
-issuer=O = Trusted Terminal Test CA, CN = Trusted Terminal Test CA
+subject=CN=router-001.lab.invalid
+issuer=O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA
 notBefore=<time>
 notAfter=<time>
 X509v3 Basic Constraints: critical
@@ -138,7 +138,7 @@ X509v3 Subject Alternative Name:
     DNS:router-001.lab.invalid
 ```
 
-- ✓ the certificate says `issuer=O = Trusted Terminal Test CA, CN = Trusted Terminal Test CA`
+- ✓ the certificate says `issuer=O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA`
 - ✓ the certificate says `CA:FALSE`
 - ✓ the certificate says `Digital Signature`
 - ✓ the certificate says `DNS:router-001.lab.invalid`
@@ -163,7 +163,7 @@ $ openssl req -in <tmp>/request.pem -outform DER -out <tmp>/request.csr
 
 ```console
 $ openssl req -in <tmp>/request.pem -noout -subject
-subject=CN = host.example.com
+subject=CN=host.example.com
 ```
 
 **When** I run "signer-cli ca issue --csr <tmp>/request.csr --out <tmp>/host.der --json --evidence-dir <tmp>/evidence"

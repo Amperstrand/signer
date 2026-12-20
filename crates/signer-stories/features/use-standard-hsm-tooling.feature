@@ -76,7 +76,7 @@ Feature: Use standard HSM tooling
     Then it succeeds
     And OpenSSL verifies the certificate "<tmp>/web-01.pem" against the CA root
     And the certificate "<tmp>/web-01.pem" says:
-      | subject=CN = web-01.lab.invalid |
+      | subject=CN=web-01.lab.invalid |
       | CA:FALSE                        |
       | Digital Signature               |
     And the device audit log shows 1 approved signing operation

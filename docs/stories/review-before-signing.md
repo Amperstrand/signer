@@ -50,7 +50,7 @@ The request is committed with the stories, so that what goes over the wire is al
 
 ```console
 $ openssl req -inform DER -in <tmp>/request.csr -noout -subject
-subject=CN = router-001.lab.invalid
+subject=CN=router-001.lab.invalid
 ```
 
 **And** the host submits the certificate request for review

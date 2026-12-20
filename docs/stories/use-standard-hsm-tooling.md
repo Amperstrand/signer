@@ -427,7 +427,7 @@ $ openssl req -in <tmp>/request.pem -outform DER -out <tmp>/request.csr
 
 ```console
 $ openssl req -in <tmp>/request.pem -noout -subject
-subject=CN = web-01.lab.invalid
+subject=CN=web-01.lab.invalid
 ```
 
 **When** I run "OPENSSL_CONF=<tmp>/openssl.cnf openssl ca -config <tmp>/ca.cnf -provider pkcs11 -batch -notext -in <tmp>/request.pem -out <tmp>/web-01.pem -days 30 2>/dev/null"
@@ -451,8 +451,8 @@ $ openssl verify -CAfile <ca-root> <tmp>/web-01.pem
 
 ```console
 $ openssl x509 -in <tmp>/web-01.pem -noout -subject -issuer -dates -ext keyUsage,subjectAltName,basicConstraints
-subject=CN = web-01.lab.invalid
-issuer=O = Trusted Terminal Test CA, CN = Trusted Terminal Test CA
+subject=CN=web-01.lab.invalid
+issuer=O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA
 notBefore=<time>
 notAfter=<time>
 X509v3 Basic Constraints: 
