@@ -202,6 +202,7 @@ device refused, its status word.
 | login state, token-wide login, last-session logout, raw signature | `cargo test -p trusted-pkcs11` (`cryptoki` client) |
 | a forked child initializes the module, and its finalize and its signing never reach the parent's simulator, its files or its login | `pkcs11-tool --test-fork`; `cargo test -p trusted-pkcs11` (the fork test) |
 | the public key is the device's, read with `TT_PUBKEY` | start-up check against the certificate, the [card-protocol story](stories/talk-to-the-card-directly.md) |
+| thirty cycles of loading, using and unloading the module in one process each start one simulator and end it, and leave none behind | `cargo test -p trusted-pkcs11` (the cycles test) |
 
 The [HSM-tooling story](stories/use-standard-hsm-tooling.md) runs every
 shell row and shows the output; its OpenSSL provider scenarios are left out
@@ -240,6 +241,13 @@ touching it. It answers `CKR_CRYPTOKI_NOT_INITIALIZED` until it calls
 `pkcs11-tool --test-fork` checks that, and the fork test checks that a child
 which only finalizes, or which signs with an inherited session, leaves the
 parent's simulator, files and login alone.
+
+A process may also load and unload the module again and again, as a CA
+that re-reads its configuration does. The module signs on the one
+connection of a login, so a signature leaves nothing behind; and each
+`C_Initialize` starts one simulator and its `C_Finalize` ends it: the
+cycles test does this thirty times over and asks the kernel, after each,
+how many children the process has.
 
 ## Ecosystem and Thales mapping
 
