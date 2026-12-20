@@ -68,6 +68,12 @@ Optional, on a host with Renode (it is not installed in CI):
   through the serial-port code, over a pseudo-terminal bridged to Renode,
   with the taps asked for as a person would be asked: the board's way,
   as far as it goes without a board.
+- `scripts/trusted/soak_sim.py [signatures]` runs the simulator on the host
+  (no Renode) and watches its resident size while it signs 20,000 digests
+  through the TCP card surface, with the demonstration's client. Measured:
+  18.8 s, and 3908 kB a tenth of the way in and at the end. It is the
+  simulator's own parts that are looked at this way (the card surface, the
+  audit file); the card's heap is counted by the host soaks above.
 - `tests/hardware/renode/soak.py <image> <rounds>` signs again and again on
   one emulated device (the lane runs ten rounds): each round a digest, every
   third round also a certificate and a manifest, each verified on the host
