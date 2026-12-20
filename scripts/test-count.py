@@ -15,8 +15,10 @@ than one build is counted once. The builds are those of the gate:
 
     scripts/test-count.py                 # the count and the page's, and 1 if they differ
     scripts/test-count.py --by-suite      # the same, with every target's count
+    scripts/test-count.py --page FILE     # hold another page's "Total" line to the build
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -83,7 +85,16 @@ def names(executable):
 
 
 def main():
-    by_suite = "--by-suite" in sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--by-suite", action="store_true", help="also print every target's count")
+    parser.add_argument(
+        "--page",
+        default=PAGE,
+        help="the page whose 'Total: N Rust tests' line is held to the build "
+        "(default: docs/verification.md)",
+    )
+    args = parser.parse_args()
+    by_suite = args.by_suite
     tests = {}
     for selection in BUILDS:
         for package, target, executable in test_executables(selection):
@@ -91,7 +102,7 @@ def main():
     counted = sum(len(each) for each in tests.values())
 
     stated = None
-    with open(PAGE, encoding="utf-8") as page:
+    with open(args.page, encoding="utf-8") as page:
         for line in page:
             if line.startswith("Total: "):
                 stated = int(line.split()[1])
@@ -99,7 +110,7 @@ def main():
     if by_suite:
         for (package, target), each in sorted(tests.items()):
             print(f"{len(each):4d}  {package} {target}")
-    print(f"Rust tests the gate runs: {counted}; {os.path.relpath(PAGE)} states: {stated}")
+    print(f"Rust tests the gate runs: {counted}; {os.path.relpath(args.page)} states: {stated}")
     if stated != counted:
         print("test-count: the page's total is not the number the gate runs", file=sys.stderr)
         return 1

@@ -77,3 +77,39 @@ pass "the checks refuse what they should"
 [ "$(gate_curve_code "$work/without_curve.o")" -eq 0 ] \
   || fail "plain symbols were counted"
 pass "the count sees function and data symbols, and only those"
+
+# The count tool (scripts/test-count.py): a page that states another number
+# than the build's fails it, for that reason and no other. The real page is
+# held by the gate's own run of the tool; this is the half that had no test.
+# The builds are the gate's, already made: the tool only reads them.
+sed 's/^Total: [0-9][0-9]* Rust tests/Total: 999999 Rust tests/' docs/verification.md \
+  > "$work/lying-page.md"
+grep -q '^Total: 999999 Rust tests' "$work/lying-page.md" \
+  || fail "the fixture was not made: docs/verification.md has no 'Total: N Rust tests' line"
+if python3 scripts/test-count.py --page "$work/lying-page.md" > "$work/count.log" 2>&1; then
+  fail "test-count accepted a page that states another number than the build's"
+fi
+grep -q "the page's total is not the number the gate runs" "$work/count.log" \
+  || fail "test-count failed for another reason than the lying page: $(tail -3 "$work/count.log")"
+pass "the count tool refuses a page that lies"
+
+# The walkthrough check (scripts/story-docs.sh --check): a page edited by
+# hand and committed fails it. The check diffs the fresh render against the
+# index, so the hand edit is staged, not committed, and unstaged after. A
+# developer's own staged pages under docs/stories are left alone: then the
+# test says it did not run rather than touch them.
+if git diff --cached --quiet -- docs/stories; then
+  page=docs/stories/sign-a-digest.md
+  printf '\nA line no story wrote.\n' >> "$page"
+  git add -- "$page"
+  if bash scripts/story-docs.sh --check > "$work/story-docs.log" 2>&1; then
+    git reset -q -- docs/stories && git checkout -- docs/stories
+    fail "story-docs --check accepted a page edited by hand"
+  fi
+  git reset -q -- docs/stories && git checkout -- docs/stories
+  grep -q "docs/stories is out of date" "$work/story-docs.log" \
+    || fail "story-docs --check failed for another reason than the edited page: $(tail -3 "$work/story-docs.log")"
+  pass "the walkthrough check refuses a page edited by hand"
+else
+  echo "test-gate-checks: docs/stories has staged changes of its own; the walkthrough check was not tested" >&2
+fi
