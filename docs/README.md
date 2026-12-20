@@ -46,8 +46,9 @@ pick by what you need.
 - **[Security status](../SECURITY.md)** and
   **[verification](verification.md)**.
 - **[Prior art](prior-art.md)**, the
-  **[2026-12-19 research notes](research/2026-12-19-signer-prior-art.md)** and
-  the **[review of a parallel session's work](research/2026-12-20-parallel-session-review.md)**:
+  **[2026-12-19 research notes](research/2026-12-19-signer-prior-art.md)**,
+  the **[review of a parallel session's work](research/2026-12-20-parallel-session-review.md)**
+  and the **[USB CCID transport decision](research/2026-12-20-usb-ccid-transport.md)**:
   what was studied, what was chosen and why, with licences.
 
 ## I want to build on it
