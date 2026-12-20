@@ -51,8 +51,12 @@ the board image.
 ## The console
 
 The console is on the ST-LINK virtual COM port: USART3, PB10 sends and PB11
-receives, 115200 8N1. It stands in for the card transport that is still to
-come (USB CCID) and carries the card protocol of [apdu.md](../docs/apdu.md).
+receives, 115200 8N1. That is the port ST wires to the kit's ST-LINK/V2-1
+(UM1932, the user manual of the STM32F469I-DISCO, section 4.11: USART3,
+115200 bit/s, 8 data bits, no parity, one stop bit, no flow control; the
+pins are as Zephyr's board page for the kit lists them, PB10 and PB11).
+It stands in for the card transport that is still to come (USB CCID) and
+carries the card protocol of [apdu.md](../docs/apdu.md).
 
 | the host sends | the device answers |
 |---|---|
