@@ -11,7 +11,10 @@ true.
 - `openssl` command line tools.
 - Optional, and they unlock more of the stories: `pkcs11-tool` from OpenSC,
   OpenSSL's `pkcs11-provider` (`apt install opensc pkcs11-provider` on
-  Debian or Ubuntu), and `nak` to add a third-party check of Nostr signatures.
+  Debian or Ubuntu), and `nak` (`go install github.com/fiatjaf/nak@latest`)
+  to add a third-party check of Nostr signatures. CI installs all three:
+  the walkthrough pages record what ran, so the runner needs the same tools
+  as the machine the pages were rendered on.
 
 ## Build and run
 

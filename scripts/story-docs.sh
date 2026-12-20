@@ -38,6 +38,8 @@ if [ "$check" = 1 ]; then
   if ! git diff --quiet -- docs/stories; then
     echo "story-docs: docs/stories is out of date; run scripts/story-docs.sh and commit the result" >&2
     git --no-pager diff --stat -- docs/stories >&2
+    # What differs, so that it can be read in a CI log.
+    git --no-pager diff -- docs/stories >&2
     exit 1
   fi
   echo "story-docs: the walkthrough pages match a fresh run"
