@@ -149,8 +149,11 @@ code over a pseudo-terminal bridged to Renode. CI runs all three under the
 Renode it fetches for itself.
 
 The platform file is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
-generic STM32F4 plus the upper 64 KiB of SRAM. Not modelled, so not run: the
-DSI display, the SDRAM controller, the touch controller, anything USB.
+generic STM32F4 plus the upper 64 KiB of SRAM. It is a pinned copy of the
+board support package's `renode/stm32f469i-disco.repl`, which owns it; the
+CI's Renode job diffs the copy against the owner's file. Not modelled, so
+not run: the DSI display, the SDRAM controller, the touch controller,
+anything USB.
 
 ## What is proven, and what is not
 

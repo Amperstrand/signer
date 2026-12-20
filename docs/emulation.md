@@ -19,7 +19,11 @@ the physical device. **A pass at one tier is not a pass at the next.**
 - The platform is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
   generic STM32F4, which has the flash, 256 KiB of SRAM, the UARTs, the GPIO
   ports, the clock controller, the random generator, the timers and the I2C
-  ports, plus the upper 64 KiB of the chip's SRAM.
+  ports, plus the upper 64 KiB of the chip's SRAM. The file is a copy of
+  the board support package's `renode/stm32f469i-disco.repl`
+  (Amperstrand/embassy-stm32f469i-disco, commit `806f56c2`), which owns
+  it; the Renode job in CI diffs the copy against the owner's file and
+  fails when they differ, so a change there is a decision taken here.
 - `scripts/renode-smoke.sh` boots the blink image and requires three things:
   that it says it is up on the console, that it says so again later (time
   passes for it), and that the program counter is in the flash. The last on
