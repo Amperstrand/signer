@@ -47,7 +47,11 @@ the board image.
   chip; the SDRAM behind the panel is only the frame buffer. The stack is
   32 KiB. A release build with a PIN is 142 KiB of flash with the panel and
   122 KiB with the console only, and 196 KiB of RAM besides the stack, of
-  the chip's 2 MiB and 320 KiB. (An earlier revision of this page quoted
+  the chip's 2 MiB and 320 KiB. (The 320 KiB is one run of addresses on
+  this chip: RM0386, the reference manual of the STM32F469, section 2.3.1
+  has SRAM1 and SRAM2 at `0x2000 0000` and SRAM3, 128 KiB, at
+  `0x2003 0000`, so the stack at `0x2005 0000` is in SRAM. The 64 KiB of
+  CCM at `0x1000 0000` are not used.) (An earlier revision of this page quoted
   79 and 58 KiB: those were images built without a PIN, in which the card
   is not there to take the space.)
 - **No PIN, no card.** The PIN is fixed when the image is built. Built

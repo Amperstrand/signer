@@ -52,6 +52,10 @@ This runs, in order:
 15. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
     are rendered again and must match what is committed
 
+CI runs this same script. It keeps the registry and `target/` between
+runs (`Swatinem/rust-cache`), so its gate step takes under two minutes
+once warm; a cold build is nine.
+
 Step 15 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
 Python `cryptography` are installed, because their scenarios are part of the
 pages. CI installs them.
