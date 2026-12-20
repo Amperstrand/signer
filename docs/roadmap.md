@@ -82,6 +82,25 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 - **A wall clock** from the RTC, **a PIN set on the device** (today it is
   fixed when the image is built), and a hardware-backed key. The serial
   source already is the hardware RNG.
+- **The PIN: development and deployment.** The owner's rule of 2026-12-20:
+  for all development the PIN is `1234`, on every project — one value,
+  nobody carries a made-for-the-run number to the board; the gate still
+  builds its own images with a PIN made for the run, because that is what
+  proves the knob. Deployment is the other shape, and it is a roadmap item
+  because it moves the PIN out of the build: today `SIGNER_PIN` is a
+  build-time knob that puts the PIN in the image and in the build's
+  environment, which is right for a development board and wrong for a
+  device a user owns. A deployed device takes a PIN the user sets, on the
+  device, at personalization — stored where the key is stored (milestone 2,
+  [key-storage.md](key-storage.md)), with the try counter that locks — and
+  the knob goes away: the image is built with no PIN at all, and what the
+  gate proves changes with it, from "an image built without a PIN has no
+  card in it" to "the shipped image carries no PIN and refuses to sign
+  until one is set on the device". The console session then takes the PIN
+  from the person at the board (a prompt, never an environment variable),
+  and the threat model gains the line "the image does not contain the
+  PIN" next to A17. Until milestone 2 exists there is no deployment image:
+  every image is a development image.
 - **A Nostr key on the device**: needs a secp256k1 backend that is not
   host-only.
 

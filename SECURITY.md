@@ -11,8 +11,10 @@ production HSM or CA.
   No finger has tapped it, and no eye has seen its screens on a panel.
   Before that it had run only under Renode.
 - No secure channel and no tamper-evident audit has been implemented.
-- The firmware's PIN is fixed when its image is built and its clock counts
-  from boot: a certificate it issues is dated from that clock.
+- The firmware's PIN is fixed when its image is built (for development it
+  is `1234`, by the owner's rule of 2026-12-20; a PIN set on the device is
+  a roadmap item) and its clock counts from boot: a certificate it issues
+  is dated from that clock.
 - The PKCS#11 module is a read-only simulator surface: signing needs the
   simulator PIN and approvals are automatic (`--auto-approve`). It is for
   learning/testing, not production HSM use.
