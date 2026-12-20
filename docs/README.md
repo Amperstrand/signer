@@ -5,7 +5,7 @@ pick by what you need.
 
 ## I want to see it work
 
-- **[Walkthroughs](stories/README.md)**: six user stories as they ran, with
+- **[Walkthroughs](stories/README.md)**: seven user stories as they ran, with
   the commands, what the device showed, and every check. Begin with
   [Review before signing](stories/review-before-signing.md), which has
   pictures of the display.
@@ -45,8 +45,9 @@ pick by what you need.
   and what is missing.
 - **[Security status](../SECURITY.md)** and
   **[verification](verification.md)**.
-- **[Prior art](prior-art.md)** and the
-  **[2026-12-19 research notes](research/2026-12-19-signer-prior-art.md)**:
+- **[Prior art](prior-art.md)**, the
+  **[2026-12-19 research notes](research/2026-12-19-signer-prior-art.md)** and
+  the **[review of a parallel session's work](research/2026-12-20-parallel-session-review.md)**:
   what was studied, what was chosen and why, with licences.
 
 ## I want to build on it
@@ -56,6 +57,9 @@ pick by what you need.
 - **[Roadmap](roadmap.md)**: the order of work and the reasons.
 - **[Key storage](key-storage.md)**: the options for keys in hardware on the
   STM32F469.
+- **[The firmware](../firmware/README.md)**: what runs on the STM32F469,
+  its console, the two images, the Renode lanes, and the bring-up order for
+  a board.
 - **[Board bring-up](board-bringup.md)** and **[Labgrid](labgrid.md)**: the
   state of the hardware work and the read-only bench tools.
 - **[NIP-46 bridge](nip46.md)**, **[OpenPGP](openpgp.md)**,

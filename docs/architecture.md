@@ -1,8 +1,10 @@
 # Architecture
 
-Status: implemented as described for the host prototype. The STM32F469
-firmware integration and hardware-backed key storage are not implemented
-yet; see [roadmap.md](roadmap.md) and [board-bringup.md](board-bringup.md).
+Status: implemented as described. The firmware for the STM32F469 exists
+and runs under Renode but has not run on a board; hardware-backed key
+storage, USB CCID and a wall clock on the device are not implemented. See
+[roadmap.md](roadmap.md), [emulation.md](emulation.md) and the
+[firmware's README](../firmware/README.md).
 
 ## 1. Trust boundary
 
@@ -228,8 +230,8 @@ wall clock and labels it `host-sim-wall`.
 
 - Unit and integration tests per crate, including negative paths and
   property-style mutation loops.
-- `trusted-sim` integration tests drive the same `apdu()` function the
-  firmware seam will call, without TCP.
+- `trusted-card` integration tests drive `apdu()`, the one dispatcher the
+  simulator and the firmware both use, with no simulator, TCP or files.
 - The Python demo drives the TCP card surface, generates a disposable CA and
   CSR, captures PNG screens, exercises reject/cancel/duplicate/malformed/
   oversized/digest/firmware-manifest/Nostr/lockout paths, and verifies the
@@ -240,17 +242,31 @@ wall clock and labels it `host-sim-wall`.
   tools, the card protocol, OpenSSL and `pkcs11-tool`, and renders each run
   into the walkthroughs under `docs/stories/`. Every story asserts on the
   device's audit log, not only on what the software prints.
+- `trusted-display`'s tests lay reviews out for the panel and check that
+  nothing is dropped and that only the buttons take a touch; its `preview`
+  example writes the screens as PNGs to look at.
+- `signer-firmware`'s console is tested on the host with no hardware,
+  including the session timeout and the touch seam.
 - `cargo check --target thumbv7em-none-eabihf` proves the no_std crates
-  compile for the STM32F469 target. It does not prove the board runs.
+  compile for the STM32F469 target, and the gate builds the firmware's two
+  images. Neither proves the board runs.
+- Under Renode (`scripts/renode-smoke.sh`, `scripts/renode-firmware.sh`), on
+  a host that has it: the blink image boots, speaks and keeps time, and the
+  signer image without the panel answers its console through a whole session.
 
 See [verification.md](verification.md) for the current evidence and the
 exact boundary between host proof and hardware proof.
 
 ## 9. Current limits
 
-- No physical STM32F469 run and no LCD/touch approval path. A blink-only
-  bring-up binary links and boots under Renode (`scripts/renode-smoke.sh`),
-  but the signer transport and UI are not built.
+- No physical STM32F469 run. The firmware (console, panel, touch) is built
+  and runs under Renode without its panel; whether it boots on the board,
+  whether the panel shows anything and whether the touch controller answers
+  are not known. Its card transport is a serial console; USB CCID is not
+  built, and which of the two HALs in the owner's projects carries it is an
+  open decision.
+- The firmware's device has no wall clock, no PIN set on the device (it is
+  fixed when the image is built) and no Nostr key.
 - The Nostr key is a host software key in the simulator. The optional
   Satochip adapter is implemented as an APDU layer plus a card trait, but the
   real secure-channel client is not wired yet.
@@ -258,7 +274,9 @@ exact boundary between host proof and hardware proof.
   extractable.
 - No secure channel on the APDU surface; PIN and APDUs are plaintext.
 - Audit records are not authenticated.
-- PKCS#11 is a read-only simulator module; it has not been run against production middleware or hardware.
+- PKCS#11 is a read-only module for the simulator: it signs only after the
+  device verifies the PIN, approves automatically in the simulator, and has
+  not run against production middleware or hardware.
 - OpenPGP is not implemented; Nostr and the firmware manifest are host-side
   applications only.
 
