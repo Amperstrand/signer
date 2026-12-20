@@ -165,6 +165,12 @@ struct Patterns {
     certificate_len: Regex,
     epoch: Regex,
     hex: Regex,
+    // Later versions of `pkcs11-tool` print the token's URI, and each
+    // object's; earlier ones print none.
+    pkcs11_uri: Regex,
+    // ... and name the curve of a public key where earlier ones gave only
+    // its OID.
+    pkcs11_curve: Regex,
 }
 
 static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| Patterns {
@@ -182,6 +188,8 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| Patterns {
     // Seconds since the epoch, as the device reports `created_at`.
     epoch: Regex::new(r"\b1[6-9]\d{8}\b").unwrap(),
     hex: Regex::new(r"\b(?:0x)?[0-9a-fA-F]{16,}\b").unwrap(),
+    pkcs11_uri: Regex::new(r"(?m)^[ \t]*uri[ \t]*:[ \t]*pkcs11:[^\n]*\n?").unwrap(),
+    pkcs11_curve: Regex::new(r#"\("[^"]*" OID:"([0-9.]+)"\)"#).unwrap(),
 });
 
 /// A private-use pair that shields kept literals from the other rules.
@@ -209,6 +217,31 @@ pub fn openssl_names(text: &str) -> String {
         out.push_str(&line);
     }
     out
+}
+
+/// `pkcs11-tool`'s name of a certificate's subject or issuer, whichever of
+/// its versions printed it.
+///
+/// Up to 0.25 it printed the parts of the name in the order the certificate
+/// has them and with spaces (`O = Trusted Terminal Test CA, CN = ...`);
+/// later versions print them reversed and without the spaces. A page must
+/// not depend on the version, and the two orders cannot be told apart once
+/// printed, so the parts are written without spaces and sorted:
+/// `CN=Trusted Terminal Test CA,O=Trusted Terminal Test CA`.
+pub fn pkcs11_names(text: &str) -> String {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^(?P<head>\s*(?:subject|issuer):\s+DN:\s*)(?P<name>[^\n]+)$").unwrap()
+    });
+    static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*=\s*").unwrap());
+    NAME.replace_all(text, |groups: &regex::Captures<'_>| {
+        let mut parts = groups["name"]
+            .split(',')
+            .map(|part| SPACES.replace_all(part.trim(), "="))
+            .collect::<Vec<_>>();
+        parts.sort();
+        format!("{}{}", &groups["head"], parts.join(","))
+    })
+    .into_owned()
 }
 
 /// Replace per-run values with placeholders.
@@ -253,6 +286,9 @@ pub fn normalize(
     out = p.iso_time.replace_all(&out, "<time>").into_owned();
     out = p.created_at.replace_all(&out, "${1}<now>").into_owned();
     out = openssl_names(&out);
+    out = p.pkcs11_uri.replace_all(&out, "").into_owned();
+    out = pkcs11_names(&out);
+    out = p.pkcs11_curve.replace_all(&out, "(OID $1)").into_owned();
     out = p.epoch_ms.replace_all(&out, "<ms>").into_owned();
     out = p
         .serial
@@ -511,6 +547,43 @@ mod tests {
         assert_eq!(openssl_names(other), other);
         assert_eq!(openssl_names(""), "");
         assert!(openssl_names("issuer=CN = a\n").ends_with('\n'));
+    }
+
+    #[test]
+    fn pkcs11_tool_reads_the_same_whichever_version_printed_it() {
+        let old = concat!(
+            "  serial num         : SIM1\n",
+            "  pin min/max        : 4/8\n",
+            "Certificate Object; type = X.509 cert\n",
+            "  subject:    DN: O = Trusted Terminal Test CA, CN = Trusted Terminal Test CA\n",
+            "  ID:         01\n",
+            "  EC_PARAMS:  06082a8648ce3d030107 (OID 1.2.840.10045.3.1.7)\n",
+        );
+        let new = concat!(
+            "  serial num         : SIM1\n",
+            "  pin min/max        : 4/8\n",
+            "  uri                : pkcs11:model=trusted-sim;manufacturer=Amperstrand;serial=SIM1\n",
+            "Certificate Object; type = X.509 cert\n",
+            "  subject:    DN: CN=Trusted Terminal Test CA,O=Trusted Terminal Test CA\n",
+            "  ID:         01\n",
+            "  uri:        pkcs11:model=trusted-sim;manufacturer=Amperstrand;serial=SIM1\n",
+            "  EC_PARAMS:  06082a8648ce3d030107 (\"prime256v1\" OID:\"1.2.840.10045.3.1.7\")\n",
+        );
+        let expected = concat!(
+            "  serial num         : SIM1\n",
+            "  pin min/max        : 4/8\n",
+            "Certificate Object; type = X.509 cert\n",
+            "  subject:    DN: CN=Trusted Terminal Test CA,O=Trusted Terminal Test CA\n",
+            "  ID:         01\n",
+            "  EC_PARAMS:  <hex> (OID 1.2.840.10045.3.1.7)\n",
+        );
+        assert_eq!(normalize_plain(old), expected);
+        assert_eq!(normalize_plain(new), expected);
+        // A URI that is not pkcs11-tool's listing is left alone.
+        assert_eq!(
+            normalize_plain("uri: https://example.com\n"),
+            "uri: https://example.com\n"
+        );
     }
 
     #[test]

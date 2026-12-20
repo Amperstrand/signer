@@ -101,7 +101,8 @@ finds the package's first.
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
-./scripts/renode-firmware.sh   # the signer image answers its console: 29 checks
+./scripts/renode-firmware.sh   # the signer image answers its console: 44 checks
+python3 tests/hardware/renode/selftest_serial.py <image>   # the board's way, without a board
 ```
 
 The platform file is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
@@ -115,15 +116,30 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
 | the console protocol around the card, including the session timeout and the touch seam | that the image boots on the board |
 | the display's layout, paging and touch zones (`trusted-display`) | that the panel shows anything, or that the touch controller answers |
 | both images compile, link and pass clippy for the target | the real random generator, the real UART, the SDRAM |
-| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs once, and the signature verifies | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
+| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
 
 ## Bring-up on the board
 
-1. Build with a PIN made for the session and flash over ST-Link. Read the
-   boot line on the console: it says whether the SDRAM passed its test and
-   whether the touch controller answered.
-2. Drive the session from the console as `tests/hardware/renode/console.py`
-   does, and approve with a finger. Check that a line sent while the device
-   is answering is received or not (the open question above).
+1. Build the image with the panel and with a PIN made for the session, and
+   flash it over ST-Link. Read the boot line on the console: it says whether
+   the SDRAM passed its test and whether the touch controller answered.
+2. Run the same session the Renode lane runs, over the ST-LINK serial port,
+   with the taps made with a finger:
+
+   ```console
+   SIGNER_PIN=<the PIN> python3 tests/hardware/renode/console.py --no-renode \
+     --port /dev/serial/by-id/<the ST-Link's port> \
+     target/thumbv7em-none-eabihf/release/signer-firmware
+   ```
+
+   It asks for each tap and waits. The checks that need touches nobody can
+   be asked to make are reported as skipped. Check whether a line sent while
+   the device is answering is received (the open question above).
 3. Record the result in [verification.md](../docs/verification.md) with the
    board revision and the image's hash. A Renode pass is not a board pass.
+
+The serial path has been exercised here only as far as it can be without a
+board: `selftest_serial.py` in the same directory runs the session over a
+pseudo-terminal bridged to Renode, with the taps asked for as a person
+would be asked and then made through the console. It proves the serial
+transport and the prompts work, nothing about a board.

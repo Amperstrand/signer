@@ -11,7 +11,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 |---|---|---|---|
 | A | `cargo test` | parsers, policy, state machine, signature encoding, the card without a simulator, the display's layout, the firmware's console | green |
 | B | `trusted-sim` integration tests, the user stories, the TCP demo | whole flows with the real tools (`signer-cli`, `pkcs11-tool`, OpenSSL): the APDU contract, local approval, refusal, result binding, independent verification | green |
-| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 29 checks over its console; the panel, the touch controller and USB are not modelled** |
+| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 44 checks over its console; the panel, the touch controller and USB are not modelled** |
 | D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not run on a board** |
 
 ## Tier C: what runs under Renode
@@ -26,10 +26,11 @@ the physical device. **A pass at one tier is not a pass at the next.**
   its own proves nothing: a wait loop that never ends has one too.
 - `scripts/renode-firmware.sh` builds the signer image without the panel
   and with `test-touch`, and `tests/hardware/renode/console.py` plays a
-  session over the console socket: boot, the published key, the PIN, a
-  digest request, no signature without approval, touches that are not a
-  tap, a tap that is, a signature that verifies under the published key, one
-  `sign` record in the audit, and deauthentication.
+  session over the console socket (44 checks): boot, the published key, the
+  PIN, a digest request, no signature without approval, touches that are
+  not a tap, a tap that is, a signature that verifies under the published
+  key, a certificate issued for a request, a signed manifest, one `sign`
+  record in the audit per signature, and deauthentication.
 - Neither lane is in CI: Renode is not installed there.
 
 What they do not model: the DSI display, the SDRAM controller behind it,
@@ -76,10 +77,26 @@ owner-authorized hardware window.
 
 ## For the bench
 
-1. Build with a PIN made for the session and flash over ST-Link. Read the
-   boot line on the console.
-2. Drive the session from the console as `console.py` does, and approve
-   with a finger. Check whether a line sent while the device is answering
-   is received.
+1. Build the image with the panel and with a PIN made for the session, and
+   flash it over ST-Link. Read the boot line on the console: it says whether
+   the SDRAM passed its test and whether the touch controller answered.
+2. Run the same session over the ST-LINK serial port, with the taps made
+   with a finger:
+
+   ```console
+   SIGNER_PIN=<the PIN> python3 tests/hardware/renode/console.py --no-renode \
+     --port /dev/serial/by-id/<the ST-Link's port> \
+     target/thumbv7em-none-eabihf/release/signer-firmware
+   ```
+
+   It asks for each tap and waits; the checks that need touches nobody can
+   be asked to make are reported as skipped. Check whether a line sent
+   while the device is answering is received (the firmware's README has the
+   question).
 3. Record the result in [verification.md](verification.md) with the board
    revision and the image's hash. Do not mark tier D from a Renode pass.
+
+The serial path has been exercised only as far as it can be without a board:
+`tests/hardware/renode/selftest_serial.py` runs the session over a
+pseudo-terminal bridged to Renode, with the taps asked for as a person would
+be asked and then made through the console.

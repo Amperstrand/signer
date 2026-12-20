@@ -106,7 +106,7 @@ Profile object 1
   profile_id:          CKP_BASELINE_PROVIDER (1)
 Certificate Object; type = X.509 cert
   label:      ca-root-cert
-  subject:    DN: O=Trusted Terminal Test CA, CN=Trusted Terminal Test CA
+  subject:    DN: CN=Trusted Terminal Test CA,O=Trusted Terminal Test CA
   serial: <serial>
   ID:         01
 Public Key Object; EC  EC_POINT 256 bits

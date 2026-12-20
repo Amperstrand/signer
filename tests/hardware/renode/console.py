@@ -1,25 +1,39 @@
 #!/usr/bin/env python3
-"""Drive the signer firmware under Renode, through its console.
+"""Drive the signer firmware through its console: under Renode, or on a board.
 
-This is the virtualized firmware lane: the image the board would run, on an
-emulated Cortex-M4, with the chip's clock controller, random generator,
-timer and UART modelled, and nothing else. The display, the SDRAM and the
-touch controller are not modelled, so the image is built without the panel
-and with `test-touch`: the test feeds touch samples over the console, into
-the same tap recognition the touch controller feeds on a board.
+One session, and two places to run it.
 
-What it proves: that the firmware boots, makes a key from the random
-generator, answers the card protocol through its console, shows on its
-display signal what it should, approves only on a tap that is a tap, and
-signs with the key it published. What it does not prove: anything about the
-panel, the touch hardware, the real random generator, or the board.
+Under Renode (the default), this is the virtualized firmware lane: the image
+the board would run, on an emulated Cortex-M4, with the chip's clock
+controller, random generator, timer and UART modelled, and nothing else.
+The display, the SDRAM and the touch controller are not modelled, so the
+image is built without the panel and with `test-touch`: the test feeds touch
+samples over the console, into the same tap recognition the touch controller
+feeds on a board.
 
-    SIGNER_PIN=246810 cargo build --release -p signer-firmware \\
-        --target thumbv7em-none-eabihf --no-default-features --features test-touch
-    python3 tests/hardware/renode/console.py \\
-        target/thumbv7em-none-eabihf/release/signer-firmware
+    ./scripts/renode-firmware.sh
+
+On a board, the same session runs over the ST-LINK virtual COM port, with the
+image that has the panel, and the taps are made with a finger:
+
+    SIGNER_PIN=<the PIN the image was built with> python3 \\
+        tests/hardware/renode/console.py --port /dev/serial/by-id/<ST-Link> \\
+        --no-renode target/thumbv7em-none-eabihf/release/signer-firmware
+
+What the session proves, wherever it runs: that the firmware boots, makes a
+key from the random generator, answers the card protocol through its
+console, shows on its display signal what it should, approves only on a tap
+that is a tap, and signs with the key it published: a digest, a certificate
+for a request, and a firmware manifest. Under Renode it proves nothing about
+the panel, the touch hardware, the real random generator, or the board; on a
+board it proves what the checks say and no more (a passed check that needed
+a finger says a finger tapped; it does not say what the panel showed).
+
+The console takes one line at a time: each request waits for the device to
+finish its answer (the firmware's README says why).
 """
 
+import argparse
 import json
 import os
 import socket
@@ -29,13 +43,106 @@ import tempfile
 import time
 
 APPROVE = (350, 740)
+NEXT = (412, 648)
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
 # Set it to see every line of the console.
 TRACE = bool(os.environ.get("SIGNER_CONSOLE_TRACE"))
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
 
 
-class Device:
-    """The firmware's console, as a socket Renode serves."""
+class Ended(Exception):
+    """The session cannot go on; `args[0]` says why."""
+
+
+class Transport:
+    """Bytes both ways. `read` returns what arrived until `timeout` passes."""
+
+    def read(self, timeout):
+        raise NotImplementedError
+
+    def write(self, data):
+        raise NotImplementedError
+
+    def close(self):
+        pass
+
+
+class Socket(Transport):
+    def __init__(self, port):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+
+    def read(self, timeout):
+        self.sock.settimeout(max(0.01, timeout))
+        try:
+            return self.sock.recv(4096)
+        except socket.timeout:
+            return b""
+
+    def write(self, data):
+        self.sock.sendall(data)
+
+    def close(self):
+        self.sock.close()
+
+
+class Serial(Transport):
+    """A serial port in raw mode, with the standard library alone."""
+
+    def __init__(self, port, baud):
+        import fcntl
+        import termios
+
+        rates = {
+            115200: termios.B115200,
+            230400: termios.B230400,
+            57600: termios.B57600,
+        }
+        if baud not in rates:
+            raise Ended(f"baud rate {baud} is not one of {sorted(rates)}")
+        self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        attrs = termios.tcgetattr(self.fd)
+        iflag, oflag, cflag, lflag, ispeed, ospeed, cc = attrs
+        iflag &= ~(
+            termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP
+            | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON
+        )
+        oflag &= ~termios.OPOST
+        lflag &= ~(termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN)
+        cflag &= ~(termios.CSIZE | termios.PARENB)
+        cflag |= termios.CS8 | termios.CREAD | termios.CLOCAL
+        # Wake up after a tenth of a second with whatever arrived.
+        cc[termios.VMIN] = 0
+        cc[termios.VTIME] = 1
+        termios.tcsetattr(
+            self.fd, termios.TCSANOW, [iflag, oflag, cflag, lflag, rates[baud], rates[baud], cc]
+        )
+        fcntl.fcntl(self.fd, fcntl.F_SETFL, os.O_NONBLOCK)
+
+    def read(self, timeout):
+        end = time.time() + timeout
+        data = b""
+        while True:
+            try:
+                data += os.read(self.fd, 4096)
+                end = time.time() + 0.02
+            except BlockingIOError:
+                pass
+            if time.time() >= end:
+                return data
+            time.sleep(0.005)
+
+    def write(self, data):
+        while data:
+            try:
+                data = data[os.write(self.fd, data) :]
+            except BlockingIOError:
+                time.sleep(0.01)
+
+    def close(self):
+        os.close(self.fd)
+
+
+class Renode:
+    """Renode running the image, with the console on a socket."""
 
     def __init__(self, image, port):
         self.resc = tempfile.NamedTemporaryFile("w", suffix=".resc", delete=False)
@@ -44,7 +151,8 @@ class Device:
                 [
                     "using sysbus",
                     "mach create",
-                    f"machine LoadPlatformDescription @{os.path.join(ROOT, 'tests/hardware/renode/stm32f469i-disco.repl')}",
+                    "machine LoadPlatformDescription @"
+                    + os.path.join(ROOT, "tests/hardware/renode/stm32f469i-disco.repl"),
                     f"sysbus LoadELF @{os.path.abspath(image)}",
                     f'emulation CreateServerSocketTerminal {port} "console" false',
                     "connector Connect sysbus.usart3 console",
@@ -66,28 +174,24 @@ class Device:
         deadline = time.time() + 60
         while True:
             try:
-                self.sock = socket.create_connection(("127.0.0.1", port), timeout=1)
-                break
+                self.transport = Socket(port)
+                return
             except OSError:
                 if time.time() > deadline or self.renode.poll() is not None:
-                    raise SystemExit(f"Renode did not serve the console: {self.read_log()}")
+                    raise Ended(f"Renode did not serve the console: {self.tail()}")
                 time.sleep(0.2)
-        self.sock.settimeout(180)
-        self.buffer = b""
-        self.events = []
-        self.started = False
 
-    def read_log(self):
+    def tail(self):
         """The last of what Renode printed."""
-        if self.renode.poll() is not None or not self.log.closed:
-            self.log.flush()
         try:
+            self.log.flush()
             with open(self.log.name) as log:
                 return log.read()[-3000:]
         except OSError:
             return ""
 
-    def stop(self):
+    def close(self):
+        self.transport.close()
         self.renode.stdin.close()
         self.renode.terminate()
         try:
@@ -97,44 +201,40 @@ class Device:
         for path in (self.resc.name, self.log.name):
             os.unlink(path)
 
+
+class Device:
+    """The firmware's console, as lines."""
+
+    def __init__(self, transport, tail=str):
+        self.transport = transport
+        self.tail = tail
+        self.buffer = b""
+        self.events = []
+        self.started = False
+
     def line(self, timeout=180):
         """One line of what the device said."""
         end = time.time() + timeout
         while b"\n" not in self.buffer:
-            self.sock.settimeout(max(0.01, end - time.time()))
-            try:
-                more = self.sock.recv(4096)
-            except socket.timeout:
-                if timeout <= 1:
-                    raise TimeoutError
-                raise SystemExit(f"the device said nothing for {timeout}s: {self.read_log()}")
+            more = self.transport.read(max(0.01, end - time.time()))
+            end_of_wait = time.time() >= end
             if not more:
-                raise SystemExit(f"the console closed: {self.read_log()}")
+                if end_of_wait:
+                    if timeout <= 1:
+                        raise TimeoutError
+                    raise Ended(f"the device said nothing for {timeout}s: {self.tail()}")
+                continue
             self.buffer += more
         line, _, self.buffer = self.buffer.partition(b"\n")
         text = line.decode(errors="replace").rstrip("\r")
-        if TRACE:
-            print(f"    << {text[:150]}")
         if not self.started:
-            # The socket terminal opens with its telnet negotiation, glued
-            # to the device's first line.
+            # A socket terminal opens with its telnet negotiation, glued to
+            # the device's first line.
             text = text[text.find("{") :]
             self.started = True
-        return text
-
-    def reply(self, request):
-        """Send an APDU and return the device's `R` line. The JSON lines it
-        says before that are kept in `self.events`."""
         if TRACE:
-            print(f">> {request[:60]}")
-        self.sock.sendall(request.encode() + b"\n")
-        while True:
-            line = self.line()
-            if line.startswith("R "):
-                return line[2:]
-            if line.startswith("E ") and not request.startswith("A"):
-                raise SystemExit(f"{request!r} was refused: {line}")
-            self.events.append(line)
+            print(f"    << {text[:150]}")
+        return text
 
     def settle(self, request, quiet=0.6):
         """Send a line that may answer nothing, and keep what the device says
@@ -142,7 +242,7 @@ class Device:
         only a newline, which the device ignores: a way to wait."""
         if TRACE and request:
             print(f">> {request[:60]}")
-        self.sock.sendall(request.encode() + b"\n")
+        self.transport.write(request.encode() + b"\n")
         said = []
         end = time.time() + quiet
         while True:
@@ -154,6 +254,21 @@ class Device:
                 self.events.append(line)
             said.append(line)
             end = time.time() + quiet
+
+    def reply(self, request):
+        """Send an APDU and return the device's `R` line. The JSON lines it
+        says before that are kept in `self.events`."""
+        if TRACE:
+            print(f">> {request[:60]}")
+        self.transport.write(request.encode() + b"\n")
+        while True:
+            line = self.line()
+            if line.startswith("R "):
+                return line[2:]
+            if line.startswith("E ") and not request.startswith("A"):
+                raise Ended(f"{request!r} was refused: {line}")
+            if line.startswith("{"):
+                self.events.append(line)
 
     def apdu(self, hex_request):
         """One APDU, as the console protocol has it: the host sends a line
@@ -184,129 +299,402 @@ class Device:
                     return event
             self.events.append(line)
 
+    def submit(self, app, mech, payload):
+        """`TT_BEGIN`, the payload in `TT_CHUNK`s, and every page of
+        `TT_REVIEW`. Returns the review pages."""
+        word, _ = self.apdu(f"8050{app:02x}{mech:02x}04" + len(payload).to_bytes(4, "big").hex())
+        if word != 0x9000:
+            return word, b""
+        for at in range(0, len(payload), 255):
+            chunk = payload[at : at + 255]
+            word, _ = self.apdu(f"80510000{len(chunk):02x}" + chunk.hex())
+            if word != 0x9000:
+                return word, b""
+        word, page = self.apdu("80520000")
+        if word != 0x9000:
+            return word, b""
+        pages = page[:1]
+        review = page
+        for index in range(1, page[0]):
+            word, page = self.apdu(f"8052{index:02x}00")
+            if word != 0x9000:
+                return word, b""
+            review += page[33:]
+        return word, review
 
-def unhex(text):
-    return bytes.fromhex(text)
+    def result(self):
+        """`TT_RESULT_LEN`, then the result in `TT_RESULT_CHUNK`s."""
+        word, said = self.apdu("80580000")
+        if word != 0x9000:
+            return word, b""
+        length = int.from_bytes(said[1:5], "big")
+        out = b""
+        while len(out) < length:
+            word, chunk = self.apdu(f"8059{len(out) >> 8:02x}{len(out) & 0xff:02x}")
+            if word != 0x9000 or not chunk:
+                break
+            out += chunk
+        return word, out
 
 
-def hexlify(data):
-    return data.hex()
+class Finger:
+    """How a tap is made. `ticks` are the device's ticks a finger is held."""
+
+    def press(self, device, at, ticks, what):
+        raise NotImplementedError
+
+    def lift(self, device):
+        raise NotImplementedError
+
+    def able_to_miss(self):
+        """Whether this finger can make the touches that must not count."""
+        return True
 
 
-def tap(device, at, held):
-    """Put a finger down at a point for `held` of the device's ticks (20 ms
-    each), then lift it. What the device said while that happened."""
-    x, y = at
-    said = device.settle(f"T {x} {y}", quiet=0.05)
-    time.sleep(held * 0.02)
-    said += device.settle("T", quiet=0.3)
-    return said
+class ConsoleFinger(Finger):
+    """The `test-touch` seam: the finger is put down over the console and
+    the device reads it on its own tick, every 20 ms.
+
+    The device's tick is not synchronised with anything here, so a finger
+    cannot be held for an exact number of ticks from outside. It can be
+    held for certainly enough of them (the wait is generous), or for none
+    at all: `ticks` 0 puts the finger down and lifts it in one write, and
+    the device never sees it down at a tick. The exact one- and two-tick
+    cases are pinned on the host, in `signer_firmware::protocol`'s tests.
+    """
+
+    def press(self, device, at, ticks, what):
+        x, y = at
+        if ticks == 0:
+            # Down and up between two ticks.
+            device.transport.write(f"T {x} {y}\nT\n".encode())
+            return []
+        said = device.settle(f"T {x} {y}", quiet=0.05)
+        # Three times the ticks asked for, and more: enough of them pass.
+        time.sleep(0.1 + ticks * 0.06)
+        return said
+
+    def lift(self, device):
+        return device.settle("T", quiet=0.3)
 
 
-def main():
-    image = sys.argv[1]
-    pin = os.environ.get("SIGNER_PIN", "")
-    if len(pin) < 4:
-        raise SystemExit("set SIGNER_PIN to the PIN the image was built with")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    device = Device(image, port)
-    device.events = []
-    results = {}
+class HumanFinger(Finger):
+    """A person at the bench: told which button to tap, and waited for."""
 
-    def check(name, ok):
-        results[name] = bool(ok)
-        print(f"[{'ok' if ok else 'FAIL'}] {name}")
+    def __init__(self):
+        self.what = "APPROVE"
+        self.explained = False
 
-    try:
-        boot = json.loads(device.line())
-        check("boots and reports", boot.get("event") == "boot")
-        check("built with the PIN", boot.get("pin") is True)
-        check("the heap answered", boot.get("heap") is True)
+    def press(self, device, at, ticks, what):
+        self.what = what
+        return []
 
-        word, _ = device.apdu("00A4040005F054545001")
-        check("selects the applet", word == 0x9000)
-
-        word, point = device.apdu("805B0100")
-        check("publishes a P-256 key", word == 0x9000 and point[:1] == b"\x01" and len(point) == 66)
-        from cryptography.hazmat.primitives.asymmetric import ec
-        from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
-        from cryptography.hazmat.primitives import hashes
-
-        public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point[1:])
-
-        word, _ = device.apdu("805002020400000020")
-        check("refuses a request before the PIN", word == 0x6982)
-
-        word, _ = device.apdu("8020000008" + pin.encode().hex().ljust(16, "f"))
-        check("takes the PIN", word == 0x9000)
-        check("logs the PIN", any(e.get("op") == "auth" for e in device.json_events()))
-
-        digest = bytes(range(32))
-        word, _ = device.apdu("805002020400000020")
-        check("begins a digest request", word == 0x9000)
-        word, _ = device.apdu("8051000020" + digest.hex())
-        check("takes the digest", word == 0x9000)
-        word, review = device.apdu("80520000")
-        check("reviews it", word == 0x9000 and review[:1] == b"\x01")
-        shown = device.screen("review")
-        check("the display signal shows the review", shown.get("page") == 1)
-
-        word, _ = device.apdu("80570000")
-        check("no signature without approval", word == 0x6982)
-
-        # Touches that are not a tap on approve.
-        check("a single sample is not a tap", not any("screen" in s for s in tap(device, APPROVE, 1)))
-        for at in [(0, 767), (479, 767), (239, 740), (350, 699), (0, 0)]:
-            said = tap(device, at, 8)
-            check(f"touches at {at} change nothing", not any("screen" in s for s in said))
-        word, _ = device.apdu("80570000")
-        check("stray touches approve nothing", word == 0x6982)
-
-        # A tap: held for a few samples, then lifted.
-        said = tap(device, APPROVE, 6)
-        check(
-            "a tap on approve approves",
-            any('"screen":"approved"' in s for s in said),
-        )
-
-        word, _ = device.apdu("80570000")
-        check("commits", word == 0x9000)
-        word, length = device.apdu("80580000")
-        check("has a result", word == 0x9000 and length == b"\x01\x00\x00\x00\x40")
-        word, signature = device.apdu("80590000")
-        check("the result is a raw r || s", word == 0x9000 and len(signature) == 64)
-        r = int.from_bytes(signature[:32], "big")
-        s = int.from_bytes(signature[32:], "big")
-        try:
-            from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
-
-            public.verify(
-                encode_dss_signature(r, s), digest, ec.ECDSA(Prehashed(hashes.SHA256()))
+    def lift(self, device):
+        if not self.explained:
+            print(
+                "\nThe checks that follow need taps on the panel. At the bottom are "
+                "REJECT on the left (red)\nand APPROVE on the right (green); the page "
+                "buttons are just above them. Each time, do what\nthe line says, "
+                "then press Enter here.",
+                flush=True,
             )
-            check("the signature verifies under the published key", True)
-        except Exception as error:  # noqa: BLE001
-            check("the signature verifies under the published key", False)
-            print(error)
+            self.explained = True
+        input(f"  ...tap {self.what}, then press Enter: ")
+        return device.settle("", quiet=1.0)
 
-        audit = [json.loads(line) for line in device.events if line.startswith("{")]
-        device.events = []
-        check("the device signed exactly once", sum(e.get("op") == "sign" for e in audit) == 1)
-        check(
-            "every audit record says the clock is no wall clock",
+    def able_to_miss(self):
+        # A person cannot be asked to tap "wrongly" in a controlled way.
+        return False
+
+
+class PromptedConsoleFinger(ConsoleFinger):
+    """The console finger, but asked for the way a person is: it waits for
+    an Enter, then taps. For `selftest_serial.py`, which has no person."""
+
+    def __init__(self):
+        super().__init__()
+        self.what = "APPROVE"
+
+    def press(self, device, at, ticks, what):
+        self.what = what
+        input(f"  ...tap {what}, then press Enter: ")
+        return super().press(device, at, ticks, what)
+
+    def able_to_miss(self):
+        return False
+
+
+class Session:
+    """The checks, in order. Each is recorded with its own name."""
+
+    def __init__(self, device, finger, pin):
+        self.device = device
+        self.finger = finger
+        self.pin = pin
+        # Every check: (name, True, False, or None when it was skipped).
+        self.results = []
+
+    def check(self, name, ok):
+        self.results.append((name, bool(ok)))
+        print(f"[{'ok' if ok else 'FAIL'}] {name}", flush=True)
+
+    def skipped(self, name, why):
+        self.results.append((name, None))
+        print(f"[skip] {name}: {why}", flush=True)
+
+    def tap(self, at, ticks, what):
+        said = self.finger.press(self.device, at, ticks, what)
+        return said + self.finger.lift(self.device)
+
+    def approve(self, what):
+        """Approve the request on the display. What the device said."""
+        said = " ".join(self.tap(APPROVE, 6, "APPROVE"))
+        self.check(f"a tap on approve approves {what}", '"screen":"approved"' in said)
+
+    def commit_and_fetch(self, what):
+        """Commit, then fetch the result."""
+        word, _ = self.device.apdu("80570000")
+        self.check(f"commits {what}", word == 0x9000)
+        return self.device.result()
+
+    def audit_of(self, what):
+        audit = [json.loads(e) for e in self.device.events if e.startswith("{")]
+        self.device.events = []
+        self.check(
+            f"the device signed {what} exactly once",
+            sum(e.get("op") == "sign" for e in audit) == 1,
+        )
+        self.check(
+            f"every audit record of {what} says the clock is no wall clock",
             all(e.get("ts_provenance") == "firmware-uptime-no-rtc" for e in audit if "op" in e),
         )
 
-        word, _ = device.apdu("805C0000")
-        check("deauthenticates on request", word == 0x9000)
-        word, _ = device.apdu("805002020400000020")
-        check("and the PIN is needed again", word == 0x6982)
-    finally:
-        device.stop()
+    def verify_raw(self, public, digest, signature):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import (
+            Prehashed,
+            encode_dss_signature,
+        )
 
-    passed = all(results.values())
-    print(json.dumps({"all_passed": passed, "checks": len(results)}))
+        r = int.from_bytes(signature[:32], "big")
+        s = int.from_bytes(signature[32:], "big")
+        public.verify(encode_dss_signature(r, s), digest, ec.ECDSA(Prehashed(hashes.SHA256())))
+
+    def opens_login(self, name):
+        """Select and verify the PIN again."""
+        self.device.apdu("00A4040005F054545001")
+        word, _ = self.device.apdu("8020000008" + self.pin.encode().hex().ljust(16, "f"))
+        self.check(f"the PIN is taken again for {name}", word == 0x9000)
+
+    def run(self):
+        device = self.device
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        def catches(name, attempt):
+            """Record `attempt()` as check `name`, with its error printed."""
+            try:
+                attempt()
+                self.check(name, True)
+            except Exception as error:  # noqa: BLE001
+                print(error)
+                self.check(name, False)
+
+        # What the image says of itself decides what may be asked of it.
+        boot = json.loads(device.line())
+        self.check("boots and reports", boot.get("event") == "boot")
+        self.check("built with the PIN", boot.get("pin") is True)
+        self.check("the heap answered", boot.get("heap") is True)
+        if boot.get("panel"):
+            self.check("the SDRAM behind the display passed its test", boot.get("sdram") is True)
+            self.check("the touch controller answered", boot.get("touch") is True)
+        else:
+            self.check("built without the panel", boot.get("panel") is False)
+
+        word, _ = device.apdu("00A4040005F054545001")
+        self.check("selects the applet", word == 0x9000)
+
+        word, point = device.apdu("805B0100")
+        self.check(
+            "publishes a P-256 key",
+            word == 0x9000 and point[:1] == b"\x01" and len(point) == 66,
+        )
+        public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point[1:])
+
+        word, _ = device.apdu("805002020400000020")
+        self.check("refuses a request before the PIN", word == 0x6982)
+
+        word, _ = device.apdu("8020000008" + self.pin.encode().hex().ljust(16, "f"))
+        self.check("takes the PIN", word == 0x9000)
+        self.check("logs the PIN", any(e.get("op") == "auth" for e in device.json_events()))
+
+        # ---- a digest
+        digest = bytes(range(32))
+        word, review = device.submit(0x02, 0x02, digest)
+        self.check("reviews a digest request", word == 0x9000 and review[:1] == b"\x01")
+        self.check(
+            "the display signal shows the review",
+            device.screen("review").get("page") == 1,
+        )
+        word, _ = device.apdu("80570000")
+        self.check("no signature without approval", word == 0x6982)
+
+        if self.finger.able_to_miss():
+
+            def changes_nothing(name, said):
+                self.check(name, not any('"screen"' in s for s in said))
+
+            changes_nothing("a touch shorter than a tick is not a tap", self.tap(APPROVE, 0, "APPROVE"))
+
+            for at in [(0, 767), (479, 767), (239, 740), (350, 699), (0, 0)]:
+                changes_nothing(
+                    f"touches at {at} change nothing", self.tap(at, 8, "nowhere in particular")
+                )
+            word, _ = device.apdu("80570000")
+            self.check("stray touches approve nothing", word == 0x6982)
+        else:
+            self.skipped(
+                "a touch shorter than a tick is not a tap; stray touches approve nothing",
+                "they need touches nobody can be asked to make in a controlled way",
+            )
+
+        self.approve("the digest")
+        word, signature = self.commit_and_fetch("the digest")
+        self.check("the result is a raw r || s", word == 0x9000 and len(signature) == 64)
+        catches(
+            "the signature verifies under the published key",
+            lambda: self.verify_raw(public, digest, signature),
+        )
+        self.audit_of("the digest")
+
+        # ---- a certificate for a request
+        with open(os.path.join(ROOT, "crates/trusted-ca/fixtures/csr_good.der"), "rb") as fixture:
+            request = fixture.read()
+        self.opens_login("the certificate request")
+        word, review = device.submit(0x01, 0x01, request)
+        self.check("reviews a certificate request", word == 0x9000 and review[:1] >= b"\x01")
+        pages = device.screen("review").get("pages", 0)
+        self.check("the display signal shows a review of more than one page", pages >= 2)
+        if self.finger.able_to_miss():
+            turned = '"screen":"review","page":2' in " ".join(self.tap(NEXT, 6, "NEXT"))
+            self.check("a tap on NEXT turns the page", turned)
+        else:
+            self.skipped("a tap on NEXT turns the page", "one tap is asked per request")
+        self.approve("the certificate request")
+        word, certificate = self.commit_and_fetch("the certificate request")
+
+        def issued():
+            cert = x509.load_der_x509_certificate(certificate)
+            public.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(hashes.SHA256()))
+            subject = cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value
+            if subject != "router-001.lab.invalid":
+                raise ValueError(f"the subject is {subject!r}")
+
+        catches("the device signed a certificate for router-001.lab.invalid", issued)
+        self.audit_of("the certificate")
+
+        # ---- a firmware manifest
+        manifest = (
+            b"SGNFW1"
+            + (1).to_bytes(2, "big")
+            + bytes([9]) + b"stm32f469"
+            + bytes([10]) + b"2026.12.19"
+            + (1024).to_bytes(8, "big")
+            + bytes([0xCD]) * 32
+            + (7).to_bytes(8, "big")
+        )
+        self.opens_login("the manifest")
+        word, review = device.submit(0x16, 0x01, manifest)
+        self.check("reviews a firmware manifest", word == 0x9000)
+        self.approve("the manifest")
+        _, signature = self.commit_and_fetch("the manifest")
+        catches(
+            "the device signed the manifest",
+            lambda: public.verify(signature, manifest, ec.ECDSA(hashes.SHA256())),
+        )
+        self.audit_of("the manifest")
+
+        # ---- no Nostr key on the device
+        word, _ = device.apdu("805B0200")
+        self.check("has no Nostr key to publish", word == 0x6A86)
+
+        # ---- leaving
+        word, _ = device.apdu("805C0000")
+        self.check("deauthenticates on request", word == 0x9000)
+        word, _ = device.apdu("805002020400000020")
+        self.check("and the PIN is needed again", word == 0x6982)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("image", nargs="?", help="the firmware image for Renode")
+    parser.add_argument("--no-renode", action="store_true", help="the firmware is already running on a board")
+    parser.add_argument("--port", help="the serial port of the board's console")
+    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument(
+        "--touch",
+        choices=("console", "human", "prompted-console"),
+        help="default: console under Renode, human on a board; prompted-console is for selftest_serial.py",
+    )
+    args = parser.parse_args()
+
+    pin = os.environ.get("SIGNER_PIN", "")
+    if len(pin) < 4:
+        raise SystemExit("set SIGNER_PIN to the PIN the image was built with")
+
+    on_board = args.no_renode or bool(args.port)
+    if args.touch:
+        touch = args.touch
+    else:
+        touch = "human" if on_board else "console"
+    if not on_board and touch != "console":
+        raise SystemExit("under Renode the finger is the console seam (--touch console)")
+
+    renode = None
+    if on_board:
+        if not args.port:
+            raise SystemExit("on a board, --port is the serial port of the console")
+        transport = Serial(args.port, args.baud)
+        device = Device(transport)
+    else:
+        if not args.image:
+            raise SystemExit("under Renode, give the image (or --no-renode --port ... for a board)")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        renode = Renode(args.image, port)
+        device = Device(renode.transport, tail=renode.tail)
+
+    fingers = {
+        "console": ConsoleFinger,
+        "human": HumanFinger,
+        "prompted-console": PromptedConsoleFinger,
+    }
+    session = Session(device, fingers[touch](), pin)
+    try:
+        session.run()
+    except Ended as error:
+        print(f"ENDED: {error.args[0]}", file=sys.stderr)
+        session.results.append(("the session ran to the end", False))
+    finally:
+        if renode:
+            renode.close()
+        else:
+            transport.close()
+
+    passed = all(result is not False for _, result in session.results)
+    print(
+        json.dumps(
+            {
+                "all_passed": passed,
+                "checks": sum(result is not None for _, result in session.results),
+                "failed": [name for name, result in session.results if result is False],
+                "skipped": [name for name, result in session.results if result is None],
+            }
+        )
+    )
     sys.exit(0 if passed else 1)
 
 
