@@ -55,7 +55,12 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
   under Renode (`scripts/renode-firmware.sh`), where it makes a key,
   answers the card protocol, approves on a tap and signs a digest, a
   certificate and a manifest.
-- **Run it on the board.** It has never been flashed. The bring-up order is
+- **Run it on the board.** First done 2026-12-20: flashed, booted, its
+  boot line said the touch controller answered, and the session's 27
+  finger-free checks passed with nobody at the board
+  ([verification.md](verification.md#what-the-board-proves)). What remains
+  of this step: a person's taps approving on the panel, and eyes on what
+  the panel shows. The bring-up order is
   in `firmware/README.md`, and the session to run is the one the Renode
   lane runs, over the ST-Link's serial port with the taps made by a person
   (`tests/hardware/renode/console.py --no-renode --port ...`). Both need an

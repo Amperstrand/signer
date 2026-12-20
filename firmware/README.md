@@ -4,10 +4,14 @@
 the card (`trusted-card`) behind a serial console, its display on the
 board's panel, and approval on the touch controller.
 
-> **It has run only under Renode**, on an emulated Cortex-M4 with the chip's
-> clock controller, random generator, timer and one UART, and none of the
-> board's own parts. It has not run on a board. What the emulator proves is
-> listed below.
+> **It ran on a board on 2026-12-20**: the image booted, its boot line said
+> the touch controller answered, and the checks of the session that need no
+> finger passed there; no finger has tapped and no eye has seen the panel.
+> Before that it had run only under Renode, on an emulated Cortex-M4 with
+> the chip's clock controller, random generator, timer and one UART, and
+> none of the board's own parts. What the board proves, and what it does
+> not, is in [the verification page](../docs/verification.md#what-the-board-proves);
+> what the emulator proves is listed below.
 
 ## Two shapes
 
@@ -96,8 +100,10 @@ nothing.
 
 **One line at a time.** A host sends a line and waits for the device to
 finish answering before it sends the next. Under Renode, what arrives while
-the device is transmitting is not received reliably, and it is not known
-whether a board does the same:
+the device is transmitting is not received reliably. A board does not do
+the same: on 2026-12-20, forty boot-line requests sent in pairs (the second
+landing while the device answered the first) brought forty answers back.
+The measurements that isolate the emulator:
 
 - a 76-byte line sent the instant the previous reply began lost its first
   37 bytes, four times out four;
@@ -110,7 +116,8 @@ whether a board does the same:
 
 That last pair points at the emulator: a real USART raises its receive flag
 for every byte, and its controller re-enters the handler while the flag
-stands. It is still the first thing to try on a board, and it is listed in
+stands. The board confirmed it (above). The rule stays for hosts: one line
+in, the answer out, then the next; it is listed in
 [verification.md](../docs/verification.md).
 
 ## Building
@@ -181,8 +188,10 @@ anything USB.
    ```
 
    It asks for each tap and waits. The checks that need touches nobody can
-   be asked to make are reported as skipped. Check whether a line sent while
-   the device is answering is received (the open question above).
+   be asked to make are reported as skipped. Without a person at the board
+   the session still runs: every check that needs a finger then fails for
+   want of one, and the rest record what the board does (27 of them on
+   2026-12-20, [verification.md](../docs/verification.md#what-the-board-proves)).
 
    Give `SIGNER_PIN` the PIN the image was built with. A PIN the device
    refuses ends the session at once with the status word: `63C2`, then

@@ -1,8 +1,9 @@
 # Architecture
 
-Status: implemented as described. The firmware for the STM32F469 exists
-and runs under Renode but has not run on a board; hardware-backed key
-storage, USB CCID and a wall clock on the device are not implemented. See
+Status: implemented as described. The firmware for the STM32F469 exists,
+runs under Renode and, since 2026-12-20, boots on a board; hardware-backed
+key storage, USB CCID and a wall clock on the device are not implemented.
+See
 [roadmap.md](roadmap.md), [emulation.md](emulation.md) and the
 [firmware's README](../firmware/README.md).
 

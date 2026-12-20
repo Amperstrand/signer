@@ -244,18 +244,69 @@ the two that need uncontrolled touches as skipped. A PIN the device refuses
 ends the session at once with the reason. It has not been run against a
 board.
 
+## What the board proves
+
+Run on 2026-12-20, under a window the owner granted, on the F469I-DISCO of
+the `f469-specter-film` seat (ST-Link `066FFF505567494867224125`; the device
+says `STM32F469I-DISCO` in its boot line; the PCB revision was not read,
+nobody being at the board). The image: the panel shape, release, built with
+a development PIN, flashed over ST-Link; 142 KiB of flash; its SHA-256:
+
+```text
+5715f1d81fd73328d23a4ecfc8076cff5321e138951d6d67aa3920a69c2b19a5  signer-firmware (ELF)
+4857f34904b7537f97b178921756b5aa3a8ecf28456ac6336f0c3926cf5cafe6  signer-firmware.bin (flashed)
+```
+
+The session ran over the ST-LINK's console at 115200 with nobody at the
+board.
+
+What the device said at boot, asked for after the port was opened:
+
+```json
+{"event":"boot","board":"STM32F469I-DISCO","version":"0.1.0","profile":"release","heap":true,"panel":true,"pin":true,"touch":true}
+```
+
+That line answers three questions the emulator could not: the image boots
+on the chip, the SDRAM behind the panel passed its test (no fatal line),
+and the touch controller answered.
+
+The session (`console.py --no-renode --port ...`) ran to its end: 40
+checks, 27 passed, 13 failed and 2 skipped. Every one of the 13 needs a
+finger on the panel ("a tap on approve approves the digest", "commits the
+digest", "the signature verifies under the published key", and the same
+for the certificate and the manifest): nobody tapped, so nothing was
+approved and nothing was signed. The 27 that passed are the ones that
+need no finger, and among them the ones that matter most on real
+hardware: boots and reports; built with the PIN; the heap answered; the
+touch controller answered; says its boot line again when asked; selects
+the applet; publishes a P-256 key; refuses a request before the PIN;
+takes the PIN, and logs it; reviews a digest request, a certificate
+request and a firmware manifest; the display signal shows the review, of
+more than one page; a finger at rest before the review appeared approves
+nothing; the host replaces the request under the finger, and its release
+does not approve it; **no signature without approval**; deauthenticates
+on request, and the PIN is needed again.
+
+The serial question is answered too: twenty pairs of boot-line requests
+sent in one write, the second landing while the device answered the
+first, and forty boot lines came back. On this board a line sent while
+the device is transmitting is received; the loss is the emulator's.
+
+One thing was seen once and is not explained: the first run's answer to
+the boot-line request arrived garbled (a byte lost around the 82nd
+character) and the session ended on it; the two runs since, and the
+forty answers above, were whole. The harness retries a request whose
+answer is missing, not one that arrives whole but malformed.
+
 ## What is not proven
 
-- That the firmware boots on a physical STM32F469I-DISCO, that its panel
-  shows anything, or that its touch controller answers: the firmware has
-  run only under Renode, which models none of the three.
-- Whether a line sent to the device's console while it is transmitting is
-  received. Under Renode it is not, even with its characters 60 ms apart,
-  and it is when the device is idle (the firmware's README has the
-  measurements). That points at the emulator's model; a board has not been
-  tried.
-- USB/CCID enumeration; a wall clock on the device; a PIN set on the device;
-  a hardware-backed key.
+- That a finger's tap approves on the board, and that the panel shows the
+  review: the touch controller answers and the session's tap-free checks
+  pass there, but nobody has tapped, and no eye has seen the panel. Taps
+  and the panel are tested where their primitives live, in the board
+  support package's own HIL; the signer uses those primitives.
+- USB/CCID enumeration; a wall clock on the device; a PIN set on the device
+  (the board ran a development PIN fixed at build); a hardware-backed key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
 - Tamper-evident audit storage.
