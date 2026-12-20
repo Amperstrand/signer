@@ -20,7 +20,8 @@ under the Renode it fetches for itself. Quote their result only from a
 run.
 
 A change to what judges the work (`scripts/test.sh`,
-`scripts/story-docs.sh`, `scripts/test-count.py`) is a commit of its own,
+`scripts/gate-checks.sh`, `scripts/story-docs.sh`,
+`scripts/test-count.py`) is a commit of its own,
 saying what it now catches and how that was seen: not a line slipped in
 with the change it is meant to catch. Numbers that a page states about the
 build come from a tool, never from a note; the count of tests does.
