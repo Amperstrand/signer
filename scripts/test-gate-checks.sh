@@ -97,8 +97,13 @@ pass "the count tool refuses a page that lies"
 # hand and committed fails it. The check diffs the fresh render against the
 # index, so the hand edit is staged, not committed, and unstaged after. A
 # developer's own staged pages under docs/stories are left alone: then the
-# test says it did not run rather than touch them.
-if git diff --cached --quiet -- docs/stories; then
+# test says it did not run rather than touch them. The same where a tool
+# the stories need is not installed: the check refuses the pages before it
+# diffs them, so the edited page is not what would fail it.
+missing=$(gate_missing_story_tools | paste -sd' ')
+if [ -n "$missing" ]; then
+  echo "test-gate-checks: $missing not installed; the walkthrough check was not tested" >&2
+elif git diff --cached --quiet -- docs/stories; then
   page=docs/stories/sign-a-digest.md
   printf '\nA line no story wrote.\n' >> "$page"
   git add -- "$page"

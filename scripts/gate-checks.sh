@@ -49,3 +49,28 @@ gate_refuse_test_features() {
     return 1
   fi
 }
+
+# The tools the user stories run that a host may not have: those their tags
+# name (the table is in crates/signer-stories/src/world.rs) and nak, whose
+# step is skipped with a note that the Nostr page records. The walkthrough
+# pages can be rendered whole, and so compared, only where all of them are
+# installed. Prints the ones that are missing, one per line.
+gate_missing_story_tools() {
+  local tool dir provider=
+  for tool in pkcs11-tool nak; do
+    command -v "$tool" > /dev/null 2>&1 || echo "$tool"
+  done
+  for dir in \
+    "$(openssl version -modulesdir 2> /dev/null || true)" \
+    "$(openssl version -d 2> /dev/null | sed -n 's/^OPENSSLDIR: "\(.*\)"$/\1/p')/ossl-modules" \
+    "/usr/lib/$(uname -m)-linux-gnu/ossl-modules" \
+    /usr/lib64/ossl-modules /usr/lib/ossl-modules
+  do
+    if [ -n "$dir" ] && [ -e "$dir/pkcs11.so" ]; then
+      provider=$dir/pkcs11.so
+      break
+    fi
+  done
+  [ -n "$provider" ] || echo "OpenSSL's pkcs11-provider"
+  python3 -c 'import cryptography' 2> /dev/null || echo "Python cryptography"
+}
