@@ -179,6 +179,7 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 | Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
 | A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host and drawn by `trusted-display`, but no panel has shown them |
 | The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest (48 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
+| A device built without a PIN cannot sign: its image has no curve code in it, which the gate checks in the image's symbols | That the chip protects the key of a device built with one: its readout protection is not configured yet |
 | The device parses requests strictly and applies its policy (names, key usage, kinds, time) | A secure channel to the card: PINs travel in plain text on the simulator's socket |
 | Certificates, Nostr signatures and digest signatures verify with independent software (OpenSSL, libsecp256k1) | Tamper resistance, audit storage that cannot be rewritten, any certification |
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
