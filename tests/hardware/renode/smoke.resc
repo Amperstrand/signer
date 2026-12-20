@@ -1,11 +1,12 @@
-:name: signer-firmware Renode smoke
-:description: Load the blink-only STM32F469 image and verify it leaves the reset handler.
+:name: signer-blink Renode smoke
+:description: Boot the blink image and check that it speaks, and keeps speaking.
 
 using sysbus
 mach create
-machine LoadPlatformDescription @platforms/cpus/stm32f4.repl
-sysbus LoadELF @target/thumbv7em-none-eabihf/debug/signer-firmware
+machine LoadPlatformDescription @tests/hardware/renode/stm32f469i-disco.repl
+sysbus LoadELF @target/thumbv7em-none-eabihf/debug/signer-blink
+showAnalyzer sysbus.usart3
 start
-sleep 1
+sleep 5
 sysbus.cpu PC
 quit

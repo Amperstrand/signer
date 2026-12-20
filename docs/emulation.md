@@ -9,12 +9,45 @@ the physical device. **A pass at one tier is not a pass at the next.**
 
 | tier | where | what it proves | status |
 |---|---|---|---|
-| A | `cargo test` | parsers, policy, state machine, signature encoding | green |
+| A | `cargo test` | parsers, policy, state machine, signature encoding, the card without a simulator, the display's layout, the firmware's console | green |
 | B | `trusted-sim` integration tests, the user stories, the TCP demo | whole flows with the real tools (`signer-cli`, `pkcs11-tool`, OpenSSL): the APDU contract, local approval, refusal, result binding, independent verification | green |
-| C | Renode with the STM32F469 board image | the firmware boots, USB/CCID enumerates, APDUs reach the terminal | **blink image boots in Renode; signer transport not built** |
-| D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not built** |
+| C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 29 checks over its console; the panel, the touch controller and USB are not modelled** |
+| D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not run on a board** |
 
-## What exists for tier C/D
+## Tier C: what runs under Renode
+
+- The platform is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
+  generic STM32F4, which has the flash, 256 KiB of SRAM, the UARTs, the GPIO
+  ports, the clock controller, the random generator, the timers and the I2C
+  ports, plus the upper 64 KiB of the chip's SRAM.
+- `scripts/renode-smoke.sh` boots the blink image and requires three things:
+  that it says it is up on the console, that it says so again later (time
+  passes for it), and that the program counter is in the flash. The last on
+  its own proves nothing: a wait loop that never ends has one too.
+- `scripts/renode-firmware.sh` builds the signer image without the panel
+  and with `test-touch`, and `tests/hardware/renode/console.py` plays a
+  session over the console socket: boot, the published key, the PIN, a
+  digest request, no signature without approval, touches that are not a
+  tap, a tap that is, a signature that verifies under the published key, one
+  `sign` record in the audit, and deauthentication.
+- Neither lane is in CI: Renode is not installed there.
+
+What they do not model: the DSI display, the SDRAM controller behind it,
+the touch controller, and anything USB. So they say nothing about the panel
+or about CCID.
+
+Two things were learned about Renode on the way, and are worth knowing
+before reading too much into a run:
+
+- Its timers run at the frequency the platform file gives (10 MHz for the
+  generic F4), where the firmware's default clock makes it expect 16 MHz.
+  The firmware's clock runs slow as a result: what it counts as two seconds
+  took 3.2 seconds of emulated time.
+- A line that arrives while the device is transmitting is not reliably
+  received (see [the firmware's README](../firmware/README.md)). The lane
+  sends one line and waits for the answer.
+
+## What exists for tier D
 
 - Upstream `ccid-firmware-rs` (at or after the signer's base `f42d94e`) has a
   Renode lane: `tests/hardware/renode/run_f469_usbip.py`,
@@ -22,38 +55,31 @@ the physical device. **A pass at one tier is not a pass at the next.**
   `test_f469_renode_usbip.py`. The local clone in this workspace
   (`deef391`, 2026-11-02) predates that, so fetch the upstream ref before
   reusing it. It builds the firmware for `thumbv7em-none-eabihf`, boots
-  Renode with a USB/IP socket, and speaks CCID over it.
-- `specte-rs` uses a host loopback (the real device application with a card
-  image and a console) before the board; its gate records which tier each
-  story reached.
+  Renode with a USB/IP socket, and speaks CCID over it. That firmware is on
+  `stm32f4xx-hal`; this one is on embassy, and the two cannot share the
+  chip. Which of them carries the USB transport is a decision still to make
+  ([roadmap.md](roadmap.md)).
+- `specte-rs` runs on this board with the same embassy board support package
+  this firmware uses, and was followed for the order of bring-up.
 - The signer's APDU contract is implemented once, in `trusted-card`, and
-  exercised without TCP or files in `crates/trusted-card/tests/card.rs`. A
-  firmware does not reimplement it; it puts its transport in front of it.
+  exercised without TCP or files in `crates/trusted-card/tests/card.rs`. The
+  firmware does not reimplement it; it puts its console in front of it.
 
 ## Labgrid availability
 
 The STM32F469 is available through the labgrid coordinator. `stm32-ccid`
-(F469 CCID stamp, ST-Link + USB) is free; `f469-specter-film`
-(F469I-DISCO, VCP + camera) is currently held by the boltcard bench. See
-[labgrid.md](labgrid.md) for the read-only commands and the rules. No
-hardware was flashed in this session.
+(F469 CCID stamp, ST-Link + USB) was free at the last query;
+`f469-specter-film` (F469I-DISCO, VCP + camera) is held by the boltcard
+bench by the owner's decision. See [labgrid.md](labgrid.md) for the
+read-only commands and the rules. No hardware was flashed: there has been no
+owner-authorized hardware window.
 
-## Suggested Renode lane
+## For the bench
 
-1. Add `firmware/stm32f469` with a board transport that routes the profile
-   AID to `Terminal` and leaves all other APDUs untouched.
-2. Build `--target thumbv7em-none-eabihf`.
-3. Reuse the ccid Renode scripts for USB/IP; replace the CCID card with the
-   profile surface (or run the profile behind the same reader firmware).
-4. Replay the card tests' APDU vectors through the Renode USB/IP socket.
-5. Record the result in `docs/verification.md` with the Renode version,
-   board revision, and image hash. Do not mark tier D from a Renode pass.
-
-## Why not claim Renode now
-
-There is a blink-only `firmware/stm32f469` binary that links for the
-target and boots under Renode: `scripts/renode-smoke.sh` loads the ELF,
-runs it for a second, and checks that the PC is in flash past the reset
-handler. That proves the image executes in the generic STM32F4 model; it
-does not prove USB enumeration, the signer transport, or a working
-display/touch path. The roadmap keeps those as explicit milestones.
+1. Build with a PIN made for the session and flash over ST-Link. Read the
+   boot line on the console.
+2. Drive the session from the console as `console.py` does, and approve
+   with a finger. Check whether a line sent while the device is answering
+   is received.
+3. Record the result in [verification.md](verification.md) with the board
+   revision and the image's hash. Do not mark tier D from a Renode pass.

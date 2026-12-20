@@ -49,7 +49,7 @@ It runs, in order:
 
 1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
    the firmware target.
-2. The Rust tests: 106 unit and integration tests.
+2. The Rust tests: 116 unit and integration tests.
 3. The user stories: 28 scenarios, 231 steps, which run the real tools.
 4. A check that the STM32F469 target still compiles for the `no_std` crates
    and that the bring-up binary links.
@@ -68,7 +68,7 @@ slower:
 |---|---|---|---|
 | Unit | `cargo test` in each crate | the rules: parsing, policy, approval binding, error codes | `crates/*/src`, `crates/*/tests` |
 | Simulator | user stories and integration tests against `trusted-sim` | whole flows, with real tools, against a faithful device model | `crates/signer-stories`, `tests/` |
-| Emulation | the firmware image under Renode | the firmware starts on an emulated board | `scripts/renode-smoke.sh` |
+| Emulation | the firmware images under Renode | the blink image boots, speaks and keeps time; the signer image answers its console and signs once | `scripts/renode-smoke.sh`, `scripts/renode-firmware.sh` |
 | Bench | the board on the lab bench | it runs on silicon | not yet reached |
 
 A claim belongs to the lowest tier that supports it, and no higher. See
@@ -170,6 +170,7 @@ its documentation drift apart, this script is what fails.
 | `trusted-pkcs11` | A read-only PKCS#11 module built on `native-pkcs11`. |
 | `signer-stories` | The user stories and the walkthrough renderer. |
 | `trusted-satochip` | Optional APDU layer for a Satochip card as a Nostr key. |
+| `signer-firmware` (`firmware/stm32f469`) | The board: its console protocol (tested on the host), and for the firmware target the UART, the panel, the touch controller and the hardware RNG of the STM32F469I-DISCO. |
 
 The contracts between them are described in
 [architecture.md](architecture.md); the wire protocol in [apdu.md](apdu.md).

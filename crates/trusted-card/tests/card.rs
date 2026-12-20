@@ -96,8 +96,7 @@ impl Harness {
         let terminal = standard_terminal(
             Box::new(backend),
             identity,
-            NostrPolicy::default(),
-            nostr_pubkey,
+            Some((NostrPolicy::default(), nostr_pubkey)),
             Box::new(Clock),
             Box::new(Serial(1)),
             Box::new(log.clone()),

@@ -212,8 +212,7 @@ impl Sim {
                 key_id: 1,
                 ski,
             },
-            nostr_policy,
-            nostr_pubkey,
+            Some((nostr_policy, nostr_pubkey)),
             Box::new(WallClock),
             Box::new(OsSerial),
             Box::new(FileAudit {
@@ -267,7 +266,7 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
         "status" => {
             let data = alloc::format!(
                 "{{\"screen\":\"{}\",\"session\":\"{}\"}}",
-                screen_name(&sim.ui),
+                sim.ui.name(),
                 fmt_session(&sim.terminal)
             );
             json_ev("state", None, Some(alloc::format!("\"data\":{data}")))
@@ -393,18 +392,6 @@ fn pager(ui: &Screen, pages: usize, before: usize) -> String {
             ui.page() != before
         )),
     )
-}
-
-fn screen_name(s: &Screen) -> &'static str {
-    match s {
-        Screen::Idle { .. } => "idle",
-        Screen::Review { .. } => "review",
-        Screen::Approved { .. } => "approved",
-        Screen::Completed { .. } => "completed",
-        Screen::Rejected { .. } => "rejected",
-        Screen::Cancelled => "cancelled",
-        Screen::Failed { .. } => "failed",
-    }
 }
 
 fn fmt_session(t: &Terminal) -> String {

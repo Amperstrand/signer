@@ -1,0 +1,11 @@
+// The STM32F469I-DISCO for Renode, as far as Renode models it.
+//
+// Renode's generic STM32F4 has the flash, 256 KiB of SRAM, the UARTs, the
+// GPIO ports, the clock controller, the random generator, the timers and the
+// I2C ports. The F469 has 320 KiB of SRAM, so the upper 64 KiB are added
+// next to them. What is not modelled, and so cannot run here: the DSI/LTDC
+// display, the FMC SDRAM controller behind it, and anything USB.
+using "platforms/cpus/stm32f4.repl"
+
+sram_upper: Memory.MappedMemory @ sysbus 0x20040000
+    size: 0x00010000

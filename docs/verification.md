@@ -27,20 +27,31 @@ This runs, in order:
 5. `cargo test --workspace --locked`, which includes the user stories
 6. `cargo test --locked -p trusted-satochip --features mock`
 7. `cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui -p trusted-card -p trusted-display --target thumbv7em-none-eabihf`
-8. `cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf`
-9. `cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings`
-10. `cargo build --locked -p trusted-sim`
-11. `python3 scripts/trusted/demo_cert_issue.py`
-12. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
+8. `cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins`,
+   and the same with `--no-default-features`: the firmware with the panel,
+   and with the console only
+9. `cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins -- -D warnings`,
+   and the same without default features
+10. `cargo test --locked -p signer-firmware --features test-touch`: the
+    firmware's console on the host, with the touch seam it is tested with
+11. A check that neither test feature (`test-touch`,
+    `trusted-card/test-auto-approve`) reaches the board image
+12. `cargo build --locked -p trusted-sim`
+13. `python3 scripts/trusted/demo_cert_issue.py`
+14. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
     are rendered again and must match what is committed
 
-Step 12 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
+Step 14 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
 Python `cryptography` are installed, because their scenarios are part of the
 pages. CI installs them.
 
-Optional (Renode installed): `./scripts/renode-smoke.sh` loads the blink
-image, runs it for a second, and checks the PC is in flash past the reset
-handler. It is not part of CI because Renode is not installed there.
+Optional, on a host with Renode (it is not installed in CI):
+
+- `./scripts/renode-smoke.sh` boots the blink image and requires that it
+  says it is up on the console, that it says so again later, and that the
+  program counter is in the flash.
+- `./scripts/renode-firmware.sh` builds the signer image without the panel
+  and plays a session over its console: 29 checks, below.
 
 ## What the user stories prove
 
@@ -87,11 +98,12 @@ simulator matches hardware, or anything about performance.
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
 | `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
 | `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; a listing in a stable order; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature, also for a 20-byte and a 64-byte hash; the public key is the device's and a certificate of another key is refused; logout and last-session logout, which end the login on the device too |
+| `signer-firmware` unit | 10 | the firmware's console around a card, with no hardware. Nine run in each of two builds, with and without `test-touch`, and one belongs to each build: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), and without the feature the console takes no touch |
 | `signer-stories` unit | 6 | the walkthrough renderer: placeholders replace per-run values; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 106 Rust tests, plus the 28 story scenarios (231 steps).
+Total: 116 Rust tests, plus the 28 story scenarios (231 steps).
 
 ## What the demo proves
 
@@ -128,12 +140,41 @@ protocol is implementable from its documentation.
 The demo's CA and device keys are disposable test keys. The evidence
 directory is ignored by git because it contains a private key.
 
+## What the Renode lanes prove
+
+On a host with Renode 1.16.1, `./scripts/renode-smoke.sh` passes and
+`./scripts/renode-firmware.sh` passes all of its checks:
+
+- the image boots on an emulated Cortex-M4 and reports on its console;
+- it makes a key and publishes a P-256 point that the host accepts as one;
+- it refuses a request before the PIN, takes the PIN, and logs it;
+- it reviews a digest request and says that the display should show it;
+- it signs nothing without approval: committing is `6982`;
+- touches that are not a tap approve nothing: a single tick, the edges of
+  the panel, the gap between the buttons, the pixel above approve;
+- a finger held on approve for a few ticks and then lifted approves it;
+- the commit returns a 64-byte `r || s` that verifies, on the host, under the
+  key the device published; the audit holds exactly one `sign` record, and
+  every record says the clock is no wall clock;
+- deauthentication ends the login, and the PIN is needed again.
+
+The lane fails where it should: against an image without the touch seam it
+passes 23 checks and fails the six that need the tap. What the lanes do not
+model is listed in [emulation.md](emulation.md): the panel, the touch
+controller, the SDRAM controller, USB. They prove the firmware's own logic
+on an emulated chip, not the board.
+
 ## What is not proven
 
-- Physical STM32F469 boot, USB/CCID enumeration, LCD/touch review.
-- Renode execution of the signer profile/USB transport. The blink image
-  boots under Renode via the optional `scripts/renode-smoke.sh`; that is a
-  boot smoke test, not a signer test.
+- That the firmware boots on a physical STM32F469I-DISCO, that its panel
+  shows anything, or that its touch controller answers: the firmware has
+  run only under Renode, which models none of the three.
+- Whether a line sent to the device's console while it is transmitting is
+  received. Under Renode it is not (the firmware's README has the
+  reproduction); the HAL takes one received byte per interrupt, and a board
+  has not been tried.
+- USB/CCID enumeration; a wall clock on the device; a PIN set on the device;
+  a hardware-backed key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
 - Tamper-evident audit storage.
@@ -166,3 +207,6 @@ the step that made it and rerun with `cargo test -p signer-stories -- --name
   records in the device's audit log.
 - **Standard tooling**: [Use standard HSM tooling](stories/use-standard-hsm-tooling.md)
   shows every command and its output.
+- **The firmware on an emulated chip**: `./scripts/renode-firmware.sh`
+  prints one line per check; `SIGNER_CONSOLE_TRACE=1` in front of it shows
+  every line of the console.

@@ -34,14 +34,14 @@ use trusted_ui::Screen;
 
 pub const PROFILE_AID: [u8; 5] = [0xF0, 0x54, 0x54, 0x50, 0x01];
 
-/// The applications the profile offers, over `backend`: certificate
-/// issuance, digest signing, firmware-release manifests and Nostr events.
+/// The applications the device offers: certificate issuance, digest
+/// signing and firmware-release manifests, and Nostr events when it holds a
+/// Nostr key (its policy and the public key the events must name).
 #[allow(clippy::too_many_arguments)]
 pub fn standard_terminal(
     backend: Box<dyn SignBackend + Send>,
     identity: trusted_ca::CaIdentity,
-    nostr_policy: trusted_nostr::NostrPolicy,
-    nostr_pubkey: [u8; 32],
+    nostr: Option<(trusted_nostr::NostrPolicy, [u8; 32])>,
     clock: Box<dyn TrustedClock + Send>,
     serial: Box<dyn SerialSource + Send>,
     audit: Box<dyn AuditSink + Send>,
@@ -53,19 +53,19 @@ pub fn standard_terminal(
     let firmware = trusted_firmware::FirmwareManifestApplication::new(
         trusted_firmware::FirmwarePolicy::default(),
     );
-    let nostr = trusted_nostr::NostrApplication::new(nostr_policy, nostr_pubkey);
-    Terminal::new(
-        vec![
-            Box::new(ca) as Box<dyn Application + Send>,
-            Box::new(DigestApplication),
-            Box::new(firmware),
-            Box::new(nostr),
-        ],
-        backend,
-        clock,
-        serial,
-        audit,
-    )
+    let mut apps: Vec<Box<dyn Application + Send>> = vec![
+        Box::new(ca),
+        Box::new(DigestApplication),
+        Box::new(firmware),
+    ];
+    // Without a Nostr key there is no Nostr application to ask: a request
+    // for one is unsupported, not rejected for a reason a user must read.
+    if let Some((policy, public_key)) = nostr {
+        apps.push(Box::new(trusted_nostr::NostrApplication::new(
+            policy, public_key,
+        )));
+    }
+    Terminal::new(apps, backend, clock, serial, audit)
 }
 
 /// One card: the terminal, what its display shows, and what the host has
@@ -180,6 +180,22 @@ impl Card {
         self.clear_result();
         self.ui = Screen::Cancelled;
         Ok(())
+    }
+
+    /// End a session that has been open too long, as the terminal's clock
+    /// counts it. Returns whether one was ended; the PIN has to be verified
+    /// again, and the display says what happened.
+    pub fn check_timeout(&mut self) -> bool {
+        if self.terminal.check_timeout().is_ok() {
+            return false;
+        }
+        self.clear_result();
+        self.pin_verified = false;
+        self.ui = Screen::Failed {
+            code: "timeout".into(),
+            detail: "session timed out".into(),
+        };
+        true
     }
 
     /// Turn the display to the next page of the review. `pages` is how many

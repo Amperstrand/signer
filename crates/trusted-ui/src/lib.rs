@@ -54,6 +54,19 @@ impl Screen {
         matches!(self, Screen::Review { .. })
     }
 
+    /// The name of the screen, for logs and consoles.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Screen::Idle { .. } => "idle",
+            Screen::Review { .. } => "review",
+            Screen::Approved { .. } => "approved",
+            Screen::Completed { .. } => "completed",
+            Screen::Rejected { .. } => "rejected",
+            Screen::Cancelled => "cancelled",
+            Screen::Failed { .. } => "failed",
+        }
+    }
+
     /// Build a Review screen from a view model. It opens on the first page.
     pub fn review(
         title: String,

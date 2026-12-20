@@ -17,10 +17,10 @@ tooling, so `pkcs11-tool` and OpenSSL can use it without knowing anything
 about this project.
 
 > **Status: host-verified prototype, not production hardware.** The device
-> logic is `no_std` Rust that cross-compiles for `thumbv7em-none-eabihf`, but
-> it runs in the simulator against a software key. The keys are not yet
-> protected by hardware, the board has only been brought up far enough to
-> blink an LED, and nothing has been independently audited. See
+> logic is `no_std` Rust that cross-compiles for `thumbv7em-none-eabihf`.
+> It runs in the simulator against a software key, and its firmware runs
+> under Renode; it has not run on the board. The keys are not yet protected
+> by hardware, and nothing has been independently audited. See
 > [what is proven](#what-is-proven-and-what-is-not) and
 > [SECURITY.md](SECURITY.md).
 
@@ -170,15 +170,16 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 
 | Proven, by tests you can run | Not proven |
 |---|---|
-| No signature without an approval made on the device; there is no instruction a host can send to approve | That the STM32F469 board boots this code: it has only run a blink binary |
-| Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys in the simulator |
-| A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the simulator renders the screens and approves itself |
+| No signature without an approval made on the device; there is no instruction a host can send to approve | That the STM32F469 board boots this code: it has run only under Renode |
+| Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
+| A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host and drawn by `trusted-display`, but no panel has shown them |
+| The firmware image boots under Renode, answers the card protocol over its console, approves on a tap and signs once (29 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
 | The device parses requests strictly and applies its policy (names, key usage, kinds, time) | A secure channel to the card: PINs travel in plain text on the simulator's socket |
 | Certificates, Nostr signatures and digest signatures verify with independent software (OpenSSL, libsecp256k1) | Tamper resistance, audit storage that cannot be rewritten, any certification |
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
 | A client written from the protocol documentation alone works (the Python demonstration) | Performance, concurrency at scale, behaviour with other vendors' middleware |
 
-The gate is `./scripts/test.sh`: formatting, clippy, 106 Rust tests, 28 user
+The gate is `./scripts/test.sh`: formatting, clippy, 116 Rust tests, 28 user
 stories (231 steps), the STM32 target check, the demonstration, and a check
 that the walkthrough pages match a fresh run.
 
@@ -247,6 +248,9 @@ crates/trusted-backend/   the SignBackend contract; software, virtual and mock b
 crates/trusted-ca/        certificate authority: PKCS#10 request -> policy -> certificate
 crates/trusted-nostr/     NIP-01 event parser, policy, BIP340 Schnorr signing
 crates/trusted-firmware/  firmware-release manifest
+crates/trusted-ui/        the view model: which screen the device shows
+crates/trusted-display/   the trusted display: layout, drawing, touch
+crates/trusted-card/      the card: state, APDU dispatcher, local actions
 crates/trusted-ui/        renderer-agnostic review view model
 crates/trusted-display/   the trusted display: layout, drawing, touch
 crates/trusted-card/      the card: state, APDU dispatcher, local actions
@@ -260,7 +264,7 @@ docs/stories/             walkthroughs rendered by the stories (generated, check
 scripts/test.sh           the gate
 scripts/story-docs.sh     run the stories and refresh docs/stories/
 scripts/trusted/          Python demonstration: an independent client of the protocol
-firmware/                 STM32F469 bring-up binary and notes
+firmware/                 the STM32F469 firmware: console, panel, touch; and its notes
 ```
 
 ## Roadmap

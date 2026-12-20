@@ -68,7 +68,12 @@ it, parses strictly, and rejects what it does not fully understand.
   card stays unlocked when its reader is unplugged. There is no idle timeout.
 - The APDU surface is plaintext; no secure messaging yet.
 - The PKCS#11 module is a read-only simulator surface: it signs only after the device verifies the PIN, it auto-approves in the simulator, and it is not a production HSM.
-- No physical STM32F469 run, no signer Renode lane, no LCD/touch, and no hardware key storage. The blink image boots under Renode.
+- No physical STM32F469 run, no LCD/touch on hardware, and no hardware key
+  storage. The firmware image runs under Renode and answers its console
+  there; the panel and the touch controller are not modelled.
+- A line sent to the firmware's console while it is transmitting is not
+  received whole under Renode. The console takes one line at a time for
+  that reason; a board has not been tried.
 - Long review field values are truncated to 200 bytes in the APDU response;
   the trusted display shows the full value, wrapped and paged.
 - The display draws printable ASCII. Any other character in a review (an

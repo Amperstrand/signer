@@ -105,3 +105,91 @@ displays exactly those 32 bytes, so the approval still covers what is signed.
 A client that hashes with SHA-1 or SHA-512 used to fail in the middle of an
 operation; it is signed as on any other token. The `cryptoki` test signs a
 20-byte and a 64-byte hash and verifies both for the reduced digest.
+
+## 2. Firmware
+
+The other session also replaced the blink binary with a signer firmware on
+embassy: the display, the touch controller, the terminal and a demo loop.
+Its base was the same `8308178`. This half was rebuilt rather than taken;
+the table says why, item by item.
+
+| change in the other session | verdict here | reason |
+|---|---|---|
+| embassy and the `embassy-stm32f469i-disco` board support package | adopted | specte-rs runs on this board with that package at that revision (`1c0dd34`); it is the owner's own, and it documents the board's quirks (the phantom touches of the FT6X06) from hardware runs |
+| the display drawn through a frame buffer of its own over a forgotten controller | not taken | the package has a view over its frame buffer that draws; keeping the controller alive is how specte-rs does it |
+| a text renderer that wraps values but drops every field after the page is full | replaced | a review with more fields than fit was not shown in full. `trusted-display` lays the review out and pages it; a test joins the value lines back to the values |
+| touch: the first sample acts, no filter | replaced | the package documents phantom touches at the edges of this very panel, and its filter was not used. `trusted-display` recognises a tap (held for several samples, released on the same button) and only inside buttons well away from the edges |
+| the PIN verified at boot with a fixed value | not taken | that is no PIN. The PIN is fixed when the image is built (`SIGNER_PIN`), there is no default, and an image without one offers no card |
+| a clock that always reads zero, an audit sink that drops every record, a hand-written xorshift generator for serials | replaced | time since boot with a provenance that says it is no wall clock; the card's audit records go out on the console; serials come from the chip's random generator |
+| a demo loop that makes requests on the device | replaced | the console carries the card protocol, so a host can drive the same flows the simulator does |
+| `build.rs` adding `-Tdevice.x` by hand | not taken | not needed; specte-rs's firmware has no build script and runs |
+| `memory.x` with 320 KiB of RAM | kept, for another reason | the package ships its own `memory.x`, its build script runs first, and the linker finds that one first: ours only matters when the two agree |
+| a second binary, `signer-blink` | adopted | it keeps a lane that needs none of the display hardware |
+
+### The Nostr key is host-only
+
+The firmware cannot have the simulator's Nostr key: the software backend's
+own manifest says so (`software-backend = ["std", …]`, "for the simulator
+and tests"), and it pulls in an operating-system random source that the
+firmware target does not have. `trusted_card::standard_terminal` takes the
+Nostr key as optional, and registers the Nostr application only when the
+device has one. On the firmware a Nostr request is `6A86`, unsupported.
+
+### Two things the board package taught
+
+- **Whose `memory.x` runs.** A package with a build script can bring its
+  own. The first symptom was a stack pointer 64 KiB above where ours said
+  the RAM ends.
+- **`clipped` and `cropped` are not the same.** The first picture rendered
+  through `clipped` with coordinates for `cropped`: the title lost its
+  first letter and the band's text vanished into the header. Looking at the
+  picture caught it; a test that only counts ink in the right rows did not.
+
+### The test seam for touch
+
+Renode models no touch controller, and the firmware approves only on a
+tap. The seam is a cargo feature, `test-touch`, under which the console
+takes `T <x> <y>` (a finger down there) and `T` (lifted). It feeds the same
+tap recognition the controller feeds. The first version of it injected one
+sample per line, and under Renode no tap was ever recognised: the device
+ticks every 20 ms and, with no controller, reports "no finger" on each
+tick, so three lines 300 ms apart were three one-sample touches. A real
+controller reports the finger on every poll while it is down; the seam now
+means that. The gate refuses the feature in a board image, and the Renode
+lane fails without it (23 of 29 checks), so it is not vacuous.
+
+### What Renode showed
+
+- **It runs the stack.** With a platform file of two lines (the generic
+  STM32F4 plus the upper 64 KiB of SRAM) the embassy images boot, the
+  console works, and the timer interrupts. The firmware answered its
+  console: 29 checks pass, including a signature that verifies on the host
+  under the key the device published.
+- **A program counter proves nothing.** The old smoke test looked for a PC
+  in the flash; a wait loop that never ends has one. The blink image now
+  speaks on the console and keeps speaking, and the smoke test requires it.
+- **Its timers are where the platform says.** The generic F4 file gives the
+  timers 10 MHz; the firmware's default clock makes it expect 16 MHz; what
+  the firmware counts as two seconds took 3.2 s of emulated time.
+- **A line that arrives while the device is transmitting is not received
+  whole.** A 76-byte line sent the instant the previous reply began lost its
+  first 37 bytes, four times out of four. The same line sent byte by byte
+  arrived whole, a burst that arrived while the device was busy without
+  transmitting arrived whole, and the terminal's telnet mode made no
+  difference. The HAL's interrupt handler takes one received byte per
+  interrupt. Whether a board behaves the same is not known; it is the first
+  thing to try there. Until then the console is one line at a time, which
+  any host on a request-and-answer protocol does anyway.
+
+### What this session did not do
+
+- Flash anything. `stm32-ccid` was free at the last read-only query, but
+  no owner-authorized hardware window was given, and the display seat is
+  held by another bench.
+- Decide what carries USB. `ccid-firmware-rs` has the CCID stack and the
+  Renode USB/IP lane, on `stm32f4xx-hal`; this firmware is on embassy. The
+  two cannot share the chip. That is recorded as an open decision in
+  [roadmap.md](../roadmap.md).
+- Run `cargo clippy --all-targets` for the firmware target: its host tests
+  need `std`. The gate runs clippy for the target's binaries and the tests
+  on the host.

@@ -19,13 +19,22 @@ cargo check --locked \
     -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware \
     -p trusted-nostr -p trusted-ui -p trusted-card -p trusted-display \
     --target thumbv7em-none-eabihf
-cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf
-cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf -- -D warnings
-# Automatic approval is a feature of the card that only the simulator may
-# enable. Nothing that reaches the firmware's image may turn it on.
+# The firmware, in both shapes: with the panel, and with the console only.
+cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins
+cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
+  --no-default-features
+cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins -- -D warnings
+cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
+  --no-default-features -- -D warnings
+# The seam that feeds touch samples over the console is tested on the host,
+# with the feature it is behind.
+cargo test --locked -p signer-firmware --features test-touch
+# Automatic approval and touch samples over the console are features for
+# tests only. Neither may reach an image for a board: a host could approve,
+# or tap.
 if cargo tree --locked -p signer-firmware -e features \
-    --target thumbv7em-none-eabihf 2>/dev/null | grep -q test-auto-approve; then
-  echo "test.sh: the firmware image is built with trusted-card/test-auto-approve" >&2
+    --target thumbv7em-none-eabihf 2>/dev/null | grep -qE "test-(auto-approve|touch)"; then
+  echo "test.sh: the firmware image is built with a test feature" >&2
   exit 1
 fi
 cargo build --locked -p trusted-sim

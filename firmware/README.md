@@ -1,38 +1,129 @@
-# STM32F469 firmware status
+# STM32F469 firmware
 
-`firmware/stm32f469` contains a **bring-up smoke-test binary**: it configures
-the clock and blinks LD1 (PG6) on the STM32F469I-DISCO. It links for
-`thumbv7em-none-eabihf` (about 13 KiB of text in debug) and boots under
-Renode (`scripts/renode-smoke.sh`), but it has not been run on hardware. It
-does **not** yet wire the trusted terminal, USB/CCID, the LCD, or key
-storage. `memory.x` uses 256 KiB of the 320 KiB SRAM so the image also runs
-on the generic STM32F4 Renode platform; the CCRAM is left to the
-application.
+`firmware/stm32f469` holds the trusted signer for the STM32F469I-DISCO:
+the card (`trusted-card`) behind a serial console, its display on the
+board's panel, and approval on the touch controller.
 
-Build it from the repository root:
+> **It has run only under Renode**, on an emulated Cortex-M4 with the chip's
+> clock controller, random generator, timer and one UART, and none of the
+> board's own parts. It has not run on a board. What the emulator proves is
+> listed below.
 
-```bash
-cargo build -p signer-firmware --target thumbv7em-none-eabihf
+## Two shapes
+
+| build | has | for |
+|---|---|---|
+| default (`panel`) | the console, the panel, the touch controller | the board |
+| `--no-default-features` | the console | a machine without the panel: Renode |
+
+Two features are for tests and must never be in an image for a board:
+`test-touch`, which lets the console carry touch samples (a host could
+tap), and `trusted-card/test-auto-approve`. The gate fails if either reaches
+the board image.
+
+## What the device is
+
+- **Its key** is a P-256 software key made from the hardware random
+  generator at every boot. It exists for that boot only, is not
+  hardware-backed, and the display says so: `Device CA (software key, new at
+  every boot)`.
+- **Its PIN** is fixed when the image is built, from the `SIGNER_PIN`
+  environment variable (4 to 8 bytes, none `00` or `FF`). There is no
+  default: an image built without one boots, says
+  `{"event":"fatal","why":"built without SIGNER_PIN, so the device has no
+  PIN"}`, and offers no card. A device that keeps its key needs a way to
+  set a PIN on the device itself; that does not exist yet.
+- **No Nostr key.** The Nostr software backend is host-only, and there is no
+  hardware secp256k1 backend yet. A Nostr request is refused as unsupported
+  (`6A86`), not for a reason a user has to read.
+- **No wall clock.** Its clock counts from boot and stamps every audit
+  record `firmware-uptime-no-rtc`. A certificate issued by this device
+  would be valid from the epoch of its own clock: the review shows the
+  dates, and that is a reason to refuse such a request until the RTC is
+  implemented.
+- **Memory.** The heap is 192 KiB of the on-chip SRAM: the terminal reserves
+  a request's buffer when the request begins, and the policies admit no
+  request larger than the card's bound of 64 KiB. Key material stays in the
+  chip; the SDRAM behind the panel is only the frame buffer. The stack is
+  32 KiB. A release build is 79 KiB of flash with the panel and 58 KiB
+  without, and 196 KiB of RAM, of the chip's 320 KiB.
+
+## The console
+
+The console is on the ST-LINK virtual COM port: USART3, PB10 sends and PB11
+receives, 115200 8N1. It stands in for the card transport that is still to
+come (USB CCID) and carries the card protocol of [apdu.md](../docs/apdu.md).
+
+| the host sends | the device answers |
+|---|---|
+| `A <hex>` | `R <sw>`, or `R <sw> <hex>` when there is data |
+| `S` | `{"event":"status",...}` |
+| anything else | `E unknown line` |
+
+The device also says what it does, one line each:
+
+- at boot, `{"event":"boot","board":...,"version":...,"profile":...,"heap":true,"panel":...,"pin":true}`
+  (with the panel: also `"sdram"` and `"touch"`), or `{"event":"fatal",...}`
+  when it cannot offer its card;
+- every audit record of the card, in the card's own JSON;
+- `{"event":"screen",...}` whenever what the display should show changes.
+
+The device's side of the console is `signer_firmware::protocol`. It has no
+hardware in it and is tested on the host; the console approves nothing.
+
+**One line at a time.** A host sends a line and waits for the device to
+finish answering before it sends the next. Lines that arrive while the
+device is still transmitting are not reliably received: under Renode, a
+76-byte line sent the instant the previous reply began lost its first 37
+bytes. The same line sent byte by byte, or once the device was quiet,
+arrived whole, and a burst that arrived while the device was busy without
+transmitting arrived whole too. The HAL's interrupt handler takes one
+received byte per interrupt; whether a board behaves the same has not been
+tested. This is an open question for the bench, listed in
+[verification.md](../docs/verification.md).
+
+## Building
+
+```console
+cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf             # the board
+cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --no-default-features
+./scripts/renode-firmware.sh                    # builds the Renode image with a PIN made for the run
+cargo run -p trusted-display --example preview -- /tmp/screens   # PNGs of a few screens
 ```
 
-The board-specific notes below describe the full integration.
+The board support package is `embassy-stm32f469i-disco`, at the revision
+specte-rs runs on this board, and the firmware follows that project's
+order of bring-up: the console first, then the SDRAM, the display and the
+touch controller. Its `memory.x` is the same as ours, because the linker
+finds the package's first.
 
-The intended board is the STM32F469I-DISCO (the same platform family as
-`specte-rs`). The blink binary uses the same `stm32f4xx-hal` fork pin as
-`ccid-firmware-rs`. The original prototype's integration notes are in
-[`../docs/board-bringup.md`](../docs/board-bringup.md); they describe the
-feature-gated APDU seam in `ccid-firmware-rs` and the BSP display/touch
-path.
+## The Renode lanes (a host with `renode` on `PATH`)
 
-Bring-up order:
+```console
+./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
+./scripts/renode-firmware.sh   # the signer image answers its console: 29 checks
+```
 
-1. Run the blink binary on the bench to confirm the toolchain, clock, and
-   board revision.
-2. Replace the blink loop with a board transport that routes profile APDUs
-   to `Terminal` (USB CCID/Escape or serial) and to the LCD/touch review UI.
-3. Replace `SoftwareBackend` with a hardware-backed `SignBackend`
-   (RDP/PCROP-protected flash key, or a JavaCard applet).
-4. Validate under Renode, then on the bench with the same APDU demo.
+The platform file is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
+generic STM32F4 plus the upper 64 KiB of SRAM. Not modelled, so not run: the
+DSI display, the SDRAM controller, the touch controller, anything USB.
 
-Do not claim hardware-backed non-extractability until step 3 is done and
-independently reviewed.
+## What is proven, and what is not
+
+| proven (by the gate, on the host) | not proven |
+|---|---|
+| the console protocol around the card, including the session timeout and the touch seam | that the image boots on the board |
+| the display's layout, paging and touch zones (`trusted-display`) | that the panel shows anything, or that the touch controller answers |
+| both images compile, link and pass clippy for the target | the real random generator, the real UART, the SDRAM |
+| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs once, and the signature verifies | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
+
+## Bring-up on the board
+
+1. Build with a PIN made for the session and flash over ST-Link. Read the
+   boot line on the console: it says whether the SDRAM passed its test and
+   whether the touch controller answered.
+2. Drive the session from the console as `tests/hardware/renode/console.py`
+   does, and approve with a finger. Check that a line sent while the device
+   is answering is received or not (the open question above).
+3. Record the result in [verification.md](../docs/verification.md) with the
+   board revision and the image's hash. A Renode pass is not a board pass.

@@ -7,9 +7,14 @@ This is a security-sensitive signer. Read `README.md`,
 
 Run `./scripts/test.sh` before pushing. It checks formatting, clippy
 (`-D warnings`), all host tests, the user stories (which run the real tools),
-the STM32F469 target check, the blink binary link, the end-to-end demo
-(OpenSSL + digest + firmware manifest), and that the walkthrough pages in
-`docs/stories/` match a fresh run.
+the STM32F469 target check, the firmware images in both shapes and that
+neither carries a test feature, the firmware's console on the host, the
+end-to-end demo (OpenSSL + digest + firmware manifest), and that the
+walkthrough pages in `docs/stories/` match a fresh run.
+
+`scripts/renode-smoke.sh` and `scripts/renode-firmware.sh` are optional
+lanes for a host with Renode; they are not in CI. Quote their result only
+from a run.
 
 ## Invariants
 
@@ -95,6 +100,12 @@ the STM32F469 target check, the blink binary link, the end-to-end demo
 - The simulator's pictures are drawn by `trusted-display`, the code that
   will drive the panel. They prove the layout and the touch zones, not that
   the panel shows them.
+- Under Renode the firmware image boots, answers its console, approves on
+  a tap fed over that console, and signs. That proves the firmware's logic
+  on an emulated chip: not the panel, the touch controller, the SDRAM, the
+  USB, or the board. The firmware has never run on a board.
+- Nothing with `test-touch` or `test-auto-approve` in it is an image for a
+  board. The gate refuses both.
 - Do not call a key hardware-backed until the storage path is implemented
   and independently reviewed (see `docs/key-storage.md`).
 - Do not commit disposable keys or `build/evidence/`; it is ignored because

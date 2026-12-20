@@ -8,7 +8,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 106 Rust tests, 28 user stories that run the real tools, and the
+- 116 Rust tests, 28 user stories that run the real tools, and the
   end-to-end demonstration.
 - STM32F469 target check for the no_std crates.
 
@@ -41,21 +41,32 @@ compromise cannot export the CA key; independent review of the storage
 path. Until then, do not describe the device as hardware-backed. The
 options and their trade-offs are in [key-storage.md](key-storage.md).
 
-## 3. Firmware integration
+## 3. Firmware — runs under Renode; the board is next
 
-- `firmware/stm32f469` exists as a blink-only bring-up binary; replace the
-  blink loop with a board transport (USB CCID/Escape or serial) that routes
-  profile APDUs to `Terminal`.
-- Wire the panel and the touch controller to `trusted-display`, which lays
-  the `trusted-ui` screens out, draws them and recognises taps. It is tested
-  on the host and draws the simulator's pictures; the board's part is the
-  frame buffer, the display controller and the touch samples.
-- Implement `TrustedClock` from the RTC and `SerialSource` from the
-  hardware RNG.
-- The blink image boots under Renode (`scripts/renode-smoke.sh`); add the
-  signer transport and replay the APDU demo under Renode, then on the bench.
-  The tier model and the ccid Renode lane to reuse are in
-  [emulation.md](emulation.md).
+- `firmware/stm32f469` is the signer: the card behind a serial console, its
+  display on the panel, approval on the touch controller. Its console
+  protocol is tested on the host, and the signer image passes 29 checks
+  under Renode (`scripts/renode-firmware.sh`), where it makes a key,
+  answers the card protocol, approves on a tap and signs once.
+- **Run it on the board.** It has never been flashed. The bring-up order is
+  in `firmware/README.md`; that needs an owner-authorized hardware window.
+- **Settle the receive question.** Under Renode, a line that arrives while
+  the device is transmitting is not received whole. Whether a board does
+  the same is the first thing to try there.
+- **Decide what carries the USB transport.** `ccid-firmware-rs` has CCID,
+  pcscd recognition and a Renode USB/IP lane, on `stm32f4xx-hal`; this
+  firmware is on embassy, on the board support package specte-rs runs on,
+  and the two HALs cannot share the chip. Either the USB device stack is
+  written on embassy, or the signer moves behind the CCID firmware.
+- **The panel and the touch controller** are wired to `trusted-display`,
+  which is tested on the host and draws the simulator's pictures. What is
+  untested is the board's part: the frame buffer, the display controller,
+  the touch samples.
+- **A wall clock** from the RTC, **a PIN set on the device** (today it is
+  fixed when the image is built), and a hardware-backed key. The serial
+  source already is the hardware RNG.
+- **A Nostr key on the device**: needs a secp256k1 backend that is not
+  host-only.
 
 ## 4. Firmware-release manifest — host application done
 
