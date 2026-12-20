@@ -463,8 +463,16 @@ pub fn spawn_card_surface(
     })
 }
 
+/// Answer the APDUs of one connection until it closes.
+///
+/// Each answer goes out as one write, on a socket that holds nothing back.
+/// Sent as two, the length and then the body, the second waited on
+/// Nagle's algorithm for the client's delayed acknowledgement of the first:
+/// about 40 ms for every APDU, two hundred times longer than the answer
+/// took to make. A host that signs through the simulator pays per APDU.
 fn serve_connection(mut stream: std::net::TcpStream, sim: Arc<Mutex<Sim>>) {
     use std::io::Read;
+    let _ = stream.set_nodelay(true);
     loop {
         // 2-byte BE length framing
         let mut hdr = [0u8; 2];
@@ -499,9 +507,10 @@ fn serve_connection(mut stream: std::net::TcpStream, sim: Arc<Mutex<Sim>>) {
             }
             _ => vec![0x81],
         };
-        let len = (resp.len() as u16).to_be_bytes();
-        let _ = stream.write_all(&len);
-        let _ = stream.write_all(&resp);
+        let mut answer = Vec::with_capacity(2 + resp.len());
+        answer.extend_from_slice(&(resp.len() as u16).to_be_bytes());
+        answer.extend_from_slice(&resp);
+        let _ = stream.write_all(&answer);
     }
 }
 

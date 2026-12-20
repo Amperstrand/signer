@@ -57,9 +57,11 @@ pub struct CardClient {
 
 impl CardClient {
     pub fn connect(addr: &str) -> std::io::Result<Self> {
-        Ok(Self {
-            stream: TcpStream::connect(addr)?,
-        })
+        let stream = TcpStream::connect(addr)?;
+        // A request goes out as it is written: the card's answer must not
+        // wait on an acknowledgement of a request's last bytes.
+        stream.set_nodelay(true)?;
+        Ok(Self { stream })
     }
 
     pub fn connect_with_retries(
@@ -89,10 +91,13 @@ impl CardClient {
     /// Send one APDU and return `(data, SW)`. The simulator appends a `0x81`
     /// marker after the response; this client strips it.
     pub fn xch(&mut self, apdu: &[u8]) -> std::io::Result<(Vec<u8>, u16)> {
-        let mut msg = vec![0x01];
+        // One write: as two, the length and then the body, the second
+        // could wait on Nagle's algorithm for the card's acknowledgement
+        // of the first.
+        let mut msg = Vec::with_capacity(3 + apdu.len());
+        msg.extend_from_slice(&((1 + apdu.len()) as u16).to_be_bytes());
+        msg.push(0x01);
         msg.extend_from_slice(apdu);
-        let len = (msg.len() as u16).to_be_bytes();
-        self.stream.write_all(&len)?;
         self.stream.write_all(&msg)?;
 
         let hdr = self.read_exact(2)?;

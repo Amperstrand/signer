@@ -18,9 +18,12 @@ fn connect(port: u16) -> TcpStream {
 }
 
 fn exchange(stream: &mut TcpStream, apdu: &[u8]) -> u16 {
-    let mut msg = vec![0x01];
+    // One write, as a host should send a card message: see
+    // `an_apdu_is_answered_at_once`.
+    let mut msg = Vec::with_capacity(3 + apdu.len());
+    msg.extend_from_slice(&((1 + apdu.len()) as u16).to_be_bytes());
+    msg.push(0x01);
     msg.extend_from_slice(apdu);
-    stream.write_all(&(msg.len() as u16).to_be_bytes()).unwrap();
     stream.write_all(&msg).unwrap();
     let mut header = [0u8; 2];
     stream.read_exact(&mut header).unwrap();
@@ -42,6 +45,41 @@ fn verify(pin: &str) -> Vec<u8> {
     let mut apdu = vec![0x80, 0x20, 0x00, 0x00, 8];
     apdu.extend_from_slice(&data);
     apdu
+}
+
+/// An answer used to go out as two writes, the length and then the body,
+/// and the second waited on Nagle's algorithm for the client's delayed
+/// acknowledgement of the first: about 40 ms for every APDU, two hundred
+/// times longer than the answer took to make. Fifty round trips must take
+/// far less than the two seconds that cost.
+#[test]
+fn an_apdu_is_answered_at_once() {
+    let dir = std::env::temp_dir().join(format!("signer-surface-prompt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sim = Arc::new(Mutex::new(
+        Sim::new(
+            dir.join("fixtures").to_str().unwrap(),
+            dir.join("audit.jsonl").to_str().unwrap(),
+        )
+        .unwrap(),
+    ));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    spawn_card_surface(listener, sim);
+
+    let mut host = connect(port);
+    let started = std::time::Instant::now();
+    for _ in 0..50 {
+        assert_eq!(exchange(&mut host, &select()), 0x9000);
+    }
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_millis(500),
+        "fifty APDUs took {took:?}"
+    );
+
+    drop(host);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

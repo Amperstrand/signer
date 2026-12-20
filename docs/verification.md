@@ -18,6 +18,10 @@ require the Renode and board lanes described in
 ./scripts/test.sh
 ```
 
+On a warm build it takes under a minute. (It had taken a quarter of an
+hour: every exchange with the simulator waited about 40 ms on Nagle's
+algorithm, two hundred times longer than the answer took to make.)
+
 This runs, in order:
 
 1. `cargo fmt --all -- --check`
@@ -117,7 +121,7 @@ simulator matches hardware, or anything about performance.
 | `trusted-card` integration | 12 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on; the display opens a review on its first page and does not follow the host's page reads |
 | `trusted-card` soak | 1 | a thousand rounds on one card, in a process whose allocator counts the bytes live: each round a digest signature verified with the backend, every third round also a certificate and a manifest, and each round ending in a logout, a refusal before the PIN and a login; one approval for every signature; and the same number of bytes live after every round. Writing it found the card keeping the storage of its last result after a logout (`Vec::clear` keeps the allocation), with its size following that result; fixed, and the test fails on the old line |
 | `trusted-sim` integration | 3 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session; the documented defaults |
-| `trusted-sim` card surface | 1 | an idle connection does not block another; both reach the same card |
+| `trusted-sim` card surface | 2 | an idle connection does not block another; both reach the same card; and an APDU is answered at once: fifty round trips in well under half a second. The simulator used to write each answer as two small writes and wait, on Nagle's algorithm, about 40 ms for the host's acknowledgement of the first, which every exchange in every test and story paid; with the old answer put back it takes two seconds |
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
 | `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
 | `trusted-pkcs11` fork | 1 | with the module started by the process, as a host that loads it has it: a child that only finalizes, and one that signs with the session it inherited, leave the parent's simulator, its files and its login alone; a child that initializes gets a module of its own. Each child that fails turns the test's failure (a panic in a forked child would otherwise be swallowed by its copy of the test harness), and with either check removed the test fails |
@@ -129,7 +133,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 127 Rust tests, plus the 29 story scenarios (237 steps).
+Total: 128 Rust tests, plus the 29 story scenarios (237 steps).
 
 ## What the demo proves
 
