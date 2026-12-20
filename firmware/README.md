@@ -173,8 +173,12 @@ anything USB.
 
 ## Bring-up on the board
 
-1. Build the image with the panel and with a PIN made for the session, and
-   flash it over ST-Link. Read the console: a boot line says whether the
+1. Build the image with the panel and with a PIN, and flash it over
+   ST-Link. For development the PIN is `1234` (the owner's rule of
+   2026-12-20, every project); the gate's own images keep a PIN made for
+   the run, and a deployment image has none compiled in — that shape is a
+   roadmap item ([roadmap.md](../docs/roadmap.md), "The PIN: development
+   and deployment"). Read the console: a boot line says whether the
    touch controller answered; a fatal line says why the device has no card
    to offer (no PIN, or the SDRAM behind the display failed its test). The
    session can also learn this later, from a port opened after the boot.
