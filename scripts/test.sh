@@ -70,6 +70,8 @@ unset SIGNER_PIN
 # The seam that feeds touch samples over the console is tested on the host,
 # with the feature it is behind.
 cargo test --locked -p signer-firmware --features test-touch
+# The page that states how many Rust tests there are is held to the build.
+python3 scripts/test-count.py
 # Automatic approval and touch samples over the console are features for
 # tests only. Neither may reach an image for a board: a host could approve,
 # or tap.

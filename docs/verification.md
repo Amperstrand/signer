@@ -40,23 +40,25 @@ This runs, in order:
    and the same without default features
 10. `cargo test --locked -p signer-firmware --features test-touch`: the
     firmware's console on the host, with the touch seam it is tested with
-11. A check that neither test feature (`test-touch`,
+11. `scripts/test-count.py`: the "Total" line of this page is the number of
+    Rust tests the builds above run
+12. A check that neither test feature (`test-touch`,
     `trusted-card/test-auto-approve`) reaches the board image
-12. A check on the image built without a PIN: it carries no curve code,
+13. A check on the image built without a PIN: it carries no curve code,
     no function or data symbol in a loaded section named for a curve crate
     (`readelf`, or `llvm-readelf`; skipped with a notice when neither is
     installed). The image built with a PIN is checked to carry it, so the
     absence means something
-13. `cargo build --locked -p trusted-sim`
-14. `python3 scripts/trusted/demo_cert_issue.py`
-15. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
+14. `cargo build --locked -p trusted-sim`
+15. `python3 scripts/trusted/demo_cert_issue.py`
+16. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
     are rendered again and must match what is committed
 
 CI runs this same script. It keeps the registry and `target/` between
 runs (`Swatinem/rust-cache`), so its gate step takes under two minutes
 once warm; a cold build is nine.
 
-Step 15 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
+Step 16 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
 Python `cryptography` are installed, because their scenarios are part of the
 pages. CI installs them.
 
@@ -145,7 +147,10 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 128 Rust tests, plus the 29 story scenarios (237 steps).
+Total: 128 Rust tests, plus the 29 story scenarios (237 steps). The total is
+what `scripts/test-count.py` reads from the build (a test that runs in more
+than one build is counted once), and the gate fails if this line says
+otherwise; the rows above are kept by hand, in the grouping of their suites.
 
 ## What the demo proves
 
