@@ -8,7 +8,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 122 Rust tests, 29 user stories that run the real tools, and the
+- 124 Rust tests, 29 user stories that run the real tools, and the
   end-to-end demonstration.
 - STM32F469 target check for the no_std crates.
 
@@ -51,7 +51,7 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 
 - `firmware/stm32f469` is the signer: the card behind a serial console, its
   display on the panel, approval on the touch controller. Its console
-  protocol is tested on the host, and the signer image passes 47 checks
+  protocol is tested on the host, and the signer image passes 48 checks
   under Renode (`scripts/renode-firmware.sh`), where it makes a key,
   answers the card protocol, approves on a tap and signs a digest, a
   certificate and a manifest.

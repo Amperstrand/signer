@@ -5,8 +5,10 @@
 panel. Neither can be had here, so this checks that path with what can: a
 pseudo-terminal pair, one end bridged to Renode's console socket, and a
 finger that is asked for the way a person is ("tap APPROVE, then press
-Enter") and answers from a pipe before it taps through the console. What it
-proves is only that the serial transport, the prompts and the skipped
+Enter") and answers from a pipe before it taps through the console. The
+image boots before the port is opened, as on a board after a flash, so its
+boot line is missed and has to be asked for. What it proves is only that
+the serial transport, the prompts, the missed boot line and the skipped
 checks work; nothing about a board, and nothing about a person.
 
     SIGNER_PIN=<pin> python3 tests/hardware/renode/selftest_serial.py <image>
@@ -20,6 +22,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("console", os.path.join(HERE, "console.py"))
@@ -37,6 +40,21 @@ def main():
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     renode = console.Renode(image, port)
+    # The image boots now, and says its boot line with nobody listening: on
+    # a board the port is opened after the flash, and that line is gone.
+    time.sleep(2)
+    missed = b""
+    renode.transport.sock.settimeout(0.5)
+    while True:
+        try:
+            more = renode.transport.sock.recv(4096)
+        except socket.timeout:
+            break
+        if not more:
+            break
+        missed += more
+    if b'"event":"boot"' not in missed:
+        raise SystemExit(f"the image did not say its boot line while nobody listened: {missed!r}")
     main_fd, board_fd = pty.openpty()
     stop = threading.Event()
 
@@ -66,9 +84,6 @@ def main():
     threads = [threading.Thread(target=bridge, daemon=True), threading.Thread(target=board_to_renode, daemon=True)]
     for thread in threads:
         thread.start()
-    # The bridge needs a moment to exist before the image's boot line
-    # reaches the port: the line is the first thing the session reads.
-    renode.transport.write(b"\n")
 
     try:
         run = subprocess.run(
@@ -106,7 +121,13 @@ def main():
     ]
     if said["skipped"] != expected_skipped:
         raise SystemExit(f"the session skipped {said['skipped']}, not {expected_skipped}")
-    print("selftest-serial: the session ran over a serial port, with the taps asked for")
+    for line in run.stdout.splitlines():
+        if line.startswith("[ok] boots and reports") or line.startswith("[ok] says its boot line again"):
+            print(line)
+    print(
+        "selftest-serial: the session ran over a serial port opened after the boot, "
+        f"with the taps asked for ({said['checks']} checks)"
+    )
 
 
 if __name__ == "__main__":

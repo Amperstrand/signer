@@ -205,12 +205,33 @@ class Renode:
 class Device:
     """The firmware's console, as lines."""
 
-    def __init__(self, transport, tail=str):
+    def __init__(self, transport, tail=str, booted_before=False):
         self.transport = transport
         self.tail = tail
         self.buffer = b""
         self.events = []
         self.started = False
+        # On a board the device booted before the port was opened, and its
+        # boot line is gone: it is asked for instead (`B`).
+        self.booted_before = booted_before
+
+    def boot(self):
+        """The line the device said as it came up. Under Renode it is still
+        to come, the device booting after this console connects. On a board
+        it was said before the port was opened, so it is asked for, and
+        anything still waiting on the port from before is passed over."""
+        if not self.booted_before:
+            return self.line()
+        # Asked up to three times: each answer is read until the device has
+        # been quiet a moment, so a device that answers something else is
+        # reported at once and not waited for.
+        for _ in range(3):
+            said = self.settle("B", quiet=1.0)
+            for line in said:
+                if line.startswith("{") and ('"event":"boot"' in line or '"event":"fatal"' in line):
+                    self.events.remove(line)
+                    return line
+        raise Ended(f"asked for its boot line, and the device said: {said[:4]}")
 
     def line(self, timeout=180):
         """One line of what the device said."""
@@ -551,11 +572,21 @@ class Session:
         s = int.from_bytes(signature[32:], "big")
         public.verify(encode_dss_signature(r, s), digest, ec.ECDSA(Prehashed(hashes.SHA256())))
 
+    def take_pin(self, name):
+        """Verify the PIN. A device that refuses it has no review to show,
+        so the session ends here, with the reason."""
+        word, _ = self.device.apdu("8020000008" + self.pin.encode().hex().ljust(16, "f"))
+        self.check(name, word == 0x9000)
+        if word != 0x9000:
+            raise Ended(
+                f"the device refused the PIN with {word:04X}: SIGNER_PIN must be the PIN "
+                "the image was built with"
+            )
+
     def opens_login(self, name):
         """Select and verify the PIN again."""
         self.device.apdu("00A4040005F054545001")
-        word, _ = self.device.apdu("8020000008" + self.pin.encode().hex().ljust(16, "f"))
-        self.check(f"the PIN is taken again for {name}", word == 0x9000)
+        self.take_pin(f"the PIN is taken again for {name}")
 
     def run(self):
         device = self.device
@@ -573,7 +604,8 @@ class Session:
                 self.check(name, False)
 
         # What the image says of itself decides what may be asked of it.
-        boot = json.loads(device.line())
+        said_at_boot = device.boot()
+        boot = json.loads(said_at_boot)
         if boot.get("event") == "fatal":
             # The device stays up and says why it has no card to offer.
             self.skipped("the session", f"the device reports: {boot}")
@@ -594,6 +626,8 @@ class Session:
             self.check("the touch controller answered", boot.get("touch") is True)
         else:
             self.check("built without the panel", boot.get("panel") is False)
+        # A console opened after the boot asks (`B`) and gets the same line.
+        self.check("says its boot line again when asked", said_at_boot in device.settle("B", quiet=0.3))
 
         word, _ = device.apdu("00A4040005F054545001")
         self.check("selects the applet", word == 0x9000)
@@ -608,8 +642,7 @@ class Session:
         word, _ = device.apdu("805002020400000020")
         self.check("refuses a request before the PIN", word == 0x6982)
 
-        word, _ = device.apdu("8020000008" + self.pin.encode().hex().ljust(16, "f"))
-        self.check("takes the PIN", word == 0x9000)
+        self.take_pin("takes the PIN")
         self.check("logs the PIN", any(e.get("op") == "auth" for e in device.json_events()))
 
         # ---- a digest
@@ -765,7 +798,7 @@ def main():
         if not args.port:
             raise SystemExit("on a board, --port is the serial port of the console")
         transport = Serial(args.port, args.baud)
-        device = Device(transport)
+        device = Device(transport, booted_before=True)
     else:
         if not args.image:
             raise SystemExit("under Renode, give the image (or --no-renode --port ... for a board)")

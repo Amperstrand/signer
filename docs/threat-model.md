@@ -91,6 +91,9 @@ it, parses strictly, and rejects what it does not fully understand.
   down). A changed page is redrawn from its title, and a person is expected
   to read the page they tap on; nothing measures how long a page was shown
   before it was approved, and nothing can force a person to look.
+- Approve is on every page of a review. A person can approve from the first
+  page without turning to the rest: the device does not make anyone read to
+  the end, and only says that there is more (`page 1/2` in the footer).
 
 ## 5. Design invariants
 

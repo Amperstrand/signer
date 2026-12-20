@@ -156,7 +156,7 @@ ticks every 20 ms and, with no controller, reports "no finger" on each
 tick, so three lines 300 ms apart were three one-sample touches. A real
 controller reports the finger on every poll while it is down; the seam now
 means that. The gate refuses the feature in a board image, and the Renode
-lane fails without it (33 of 47 checks pass, the 14 that need the tap fail),
+lane fails without it (34 of 48 checks pass, the 14 that need the tap fail),
 so it is not vacuous.
 
 ### What Renode showed
@@ -164,7 +164,7 @@ so it is not vacuous.
 - **It runs the stack.** With a platform file of two lines (the generic
   STM32F4 plus the upper 64 KiB of SRAM) the embassy images boot, the
   console works, and the timer interrupts. The firmware answered its
-  console: 47 checks pass, including a digest signature, a certificate and a
+  console: 48 checks pass, including a digest signature, a certificate and a
   manifest signature that verify on the host under the key the device
   published.
 - **A program counter proves nothing.** The old smoke test looked for a PC

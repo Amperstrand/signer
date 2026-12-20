@@ -44,8 +44,11 @@ to use for the display/touch review once the boltcard bench releases it.
     --port /dev/serial/by-id/<the ST-Link's port> <the image>
   ```
 
-  It asks for each tap and waits for a finger. Its bring-up order is in
-  `firmware/README.md`.
+  It asks for each tap and waits for a finger. The port may be opened after
+  the device has booted: the session asks for the line said at boot.
+  `SIGNER_PIN` must be the PIN the image was built with; a refused PIN ends
+  the session at once, and the third wrong one locks the device until a
+  reset. Its bring-up order is in `firmware/README.md`.
 
 ## Dry-run lanes with specte-rs / Renode
 

@@ -98,8 +98,9 @@ from a run.
 - When a window is given: the bring-up order is in `firmware/README.md`, and
   the session to run on the board is `tests/hardware/renode/console.py
   --no-renode --port <the ST-Link's serial port>`, with the taps made by a
-  person. Record what it printed in `docs/verification.md`, with the board
-  revision and the image's hash.
+  person. `SIGNER_PIN` must be the PIN the image was built with: the third
+  wrong PIN locks the device until a reset. Record what it printed in
+  `docs/verification.md`, with the board revision and the image's hash.
 
 ## Claims
 

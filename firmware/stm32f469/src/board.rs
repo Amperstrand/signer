@@ -68,6 +68,7 @@ const CA: &str = "Device CA (software key, new at every boot)";
 const POLL: Duration = Duration::from_millis(20);
 
 type ConsoleTx = embassy_stm32::usart::BufferedUartTx<'static>;
+type ConsoleRx = embassy_stm32::usart::BufferedUartRx<'static>;
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
@@ -206,12 +207,25 @@ async fn say(tx: &mut ConsoleTx, text: &str) -> Result<(), ()> {
 }
 
 /// Report why the device cannot offer its card, then stay up, blinking: a
-/// device with nothing to sign must still be visibly alive.
-async fn refuse(tx: &mut ConsoleTx, led: &mut Output<'static>, why: &str) -> ! {
-    let _ = say(tx, &format!("{{\"event\":\"fatal\",\"why\":\"{why}\"}}\n")).await;
+/// device with nothing to sign must still be visibly alive. It goes on
+/// answering anything it is sent with the same line, so that a console
+/// opened after it booted learns why there is no card.
+async fn refuse(tx: &mut ConsoleTx, rx: &mut ConsoleRx, led: &mut Output<'static>, why: &str) -> ! {
+    let line = format!("{{\"event\":\"fatal\",\"why\":\"{why}\"}}\n");
+    let _ = say(tx, &line).await;
+    let mut ticker = Ticker::every(Duration::from_millis(1000));
+    let mut chunk = [0u8; 16];
     loop {
-        led.toggle();
-        embassy_time::Timer::after(Duration::from_millis(1000)).await;
+        match select(rx.read(&mut chunk), ticker.next()).await {
+            // One answer per line, whatever the line: the console is a line
+            // protocol, and how a line arrives in pieces is not its business.
+            Either::First(Ok(n)) => {
+                for _ in chunk[..n].iter().filter(|&&byte| byte == b'\n') {
+                    let _ = say(tx, &line).await;
+                }
+            }
+            Either::First(Err(_)) | Either::Second(()) => led.toggle(),
+        }
     }
 }
 
@@ -282,6 +296,7 @@ async fn main(_spawner: Spawner) {
         if !sdram.test_quick() {
             refuse(
                 &mut tx,
+                &mut rx,
                 &mut led,
                 "the SDRAM behind the display failed its test",
             )
@@ -340,8 +355,8 @@ async fn main(_spawner: Spawner) {
     let _ = say(&mut tx, &boot).await;
 
     let mut console = match made {
-        Ok(card) => Console::new(card, audit),
-        Err(why) => refuse(&mut tx, &mut led, why).await,
+        Ok(card) => Console::new(card, audit, &boot),
+        Err(why) => refuse(&mut tx, &mut rx, &mut led, why).await,
     };
 
     let mut lines = Lines::new();

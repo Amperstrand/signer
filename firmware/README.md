@@ -58,6 +58,7 @@ come (USB CCID) and carries the card protocol of [apdu.md](../docs/apdu.md).
 |---|---|
 | `A <hex>` | `R <sw>`, or `R <sw> <hex>` when there is data |
 | `S` | `{"event":"status",...}` |
+| `B` | the line said at boot, again |
 | anything else | `E unknown line` |
 
 The device also says what it does, one line each:
@@ -65,12 +66,17 @@ The device also says what it does, one line each:
 - at boot, `{"event":"boot","board":...,"version":...,"profile":...,"heap":true,"panel":...,"pin":true}`
   (with the panel: also `"touch"`, whether the touch controller answered),
   or `{"event":"fatal","why":...}` when it cannot offer its card, after
-  which it stays up, blinking, and answers nothing;
+  which it stays up, blinking, and answers every line it is sent with that
+  same line;
 - every audit record of the card, in the card's own JSON;
 - `{"event":"screen",...}` whenever what the display should show changes.
 
-The device's side of the console is `signer_firmware::protocol`. It has no
-hardware in it and is tested on the host; the console approves nothing.
+A console opened after the device has booted, as on a board after a flash,
+has missed the boot line: it asks for it with `B`. A device without a card
+has no `B`: it answers every line with its reason, so the same question
+learns it. The device's side of the console is `signer_firmware::protocol`.
+It has no hardware in it and is tested on the host; the console approves
+nothing.
 
 **One line at a time.** A host sends a line and waits for the device to
 finish answering before it sends the next. Under Renode, what arrives while
@@ -110,9 +116,15 @@ finds the package's first.
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
-./scripts/renode-firmware.sh   # the signer image answers its console: 47 checks
+./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 48
 python3 tests/hardware/renode/selftest_serial.py <image>   # the board's way, without a board
 ```
+
+The firmware lane builds two images: the one without a PIN, which
+`tests/hardware/renode/no_card.py` checks says it has no card and keeps
+saying so; then the one with a PIN made for the run, which
+`tests/hardware/renode/console.py` takes through the session. The image
+left on disk is the second.
 
 The platform file is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
 generic STM32F4 plus the upper 64 KiB of SRAM. Not modelled, so not run: the
@@ -125,14 +137,15 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
 | the console protocol around the card, including the session timeout and the touch seam | that the image boots on the board |
 | the display's layout, paging and touch zones (`trusted-display`), and that a tap is made on the page the finger went down on | that the panel shows anything, or that the touch controller answers |
 | both images compile, link and pass clippy for the target | the real random generator, the real UART, the SDRAM |
-| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
+| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key; and the image built without a PIN says why it has no card, and says it again to a console that asks | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
 
 ## Bring-up on the board
 
 1. Build the image with the panel and with a PIN made for the session, and
    flash it over ST-Link. Read the console: a boot line says whether the
    touch controller answered; a fatal line says why the device has no card
-   to offer (no PIN, or the SDRAM behind the display failed its test).
+   to offer (no PIN, or the SDRAM behind the display failed its test). The
+   session can also learn this later, from a port opened after the boot.
 2. Run the same session the Renode lane runs, over the ST-LINK serial port,
    with the taps made with a finger:
 
@@ -145,11 +158,18 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
    It asks for each tap and waits. The checks that need touches nobody can
    be asked to make are reported as skipped. Check whether a line sent while
    the device is answering is received (the open question above).
+
+   Give `SIGNER_PIN` the PIN the image was built with. A PIN the device
+   refuses ends the session at once with the status word: `63C2`, then
+   `63C1`, and the third wrong PIN locks the device (`6983`) until it is
+   reset, which also makes a new key.
 3. Record the result in [verification.md](../docs/verification.md) with the
    board revision and the image's hash. A Renode pass is not a board pass.
 
 The serial path has been exercised here only as far as it can be without a
 board: `selftest_serial.py` in the same directory runs the session over a
-pseudo-terminal bridged to Renode, with the taps asked for as a person
-would be asked and then made through the console. It proves the serial
-transport and the prompts work, nothing about a board.
+pseudo-terminal bridged to Renode, with the image booted before the port
+was opened (its boot line missed, as after a flash), and the taps asked for
+as a person would be asked and then made through the console. It proves
+the serial transport, the missed boot line and the prompts work, nothing
+about a board.

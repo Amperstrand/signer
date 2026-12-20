@@ -435,7 +435,7 @@ pub fn hit(page: &Page, x: u16, y: u16) -> Option<Action> {
 /// nothing, however long it stays or wherever it comes up, and it has to be
 /// lifted before it can tap at all: the host can change what the display
 /// shows at any moment, and a tap must be an answer to what is on it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Pointer {
     press: Option<Press>,
     /// Cleared when the display changed under a finger: nothing counts
@@ -450,6 +450,12 @@ struct Press {
     samples: u32,
     /// The page the finger went down on.
     page: Page,
+}
+
+impl Default for Pointer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Pointer {
@@ -1117,6 +1123,20 @@ mod tests {
             }
         }
         assert_eq!(pointer.sample(None, &many[many.len() - 1]), None);
+    }
+
+    #[test]
+    fn a_default_pointer_is_a_new_one() {
+        let pages = layout(&review(fields(3)));
+        let page = &pages[0];
+        let on = Some(center(APPROVE));
+        let mut pointer = Pointer::default();
+        assert_eq!(format!("{:?}", pointer), format!("{:?}", Pointer::new()));
+        // So the first press it sees can be a tap.
+        for _ in 0..MIN_SAMPLES {
+            assert_eq!(pointer.sample(on, page), None);
+        }
+        assert_eq!(pointer.sample(None, page), Some(Action::Approve));
     }
 
     #[test]

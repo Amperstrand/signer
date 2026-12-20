@@ -10,6 +10,11 @@
 # tests/hardware/renode/console.py and docs/verification.md.
 #
 # The PIN is made for this run, for a key that exists for this run.
+#
+# Two images run: first the one built without a PIN, which must say that it
+# has no card to offer and keep saying so (no_card.py); then the one with
+# the PIN, which plays the session (console.py). The image left on disk is
+# the second, with a PIN nobody outside this run knows.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target"
@@ -18,10 +23,18 @@ if ! command -v renode > /dev/null 2>&1; then
   echo "renode-firmware: renode is not installed" >&2
   exit 2
 fi
+image=target/thumbv7em-none-eabihf/release/signer-firmware
+build() {
+  env "$@" cargo build --release --locked -q -p signer-firmware \
+    --target thumbv7em-none-eabihf --no-default-features --features test-touch
+}
+
+echo "renode-firmware: the image built without a PIN"
+build -u SIGNER_PIN
+python3 tests/hardware/renode/no_card.py "$image"
+
 SIGNER_PIN=$(python3 -c 'import secrets; print("".join(secrets.choice("23456789") for _ in range(6)))')
 export SIGNER_PIN
-
-cargo build --release --locked -p signer-firmware \
-  --target thumbv7em-none-eabihf --no-default-features --features test-touch
-python3 tests/hardware/renode/console.py \
-  target/thumbv7em-none-eabihf/release/signer-firmware
+echo "renode-firmware: the image built with a PIN made for this run"
+build SIGNER_PIN="$SIGNER_PIN"
+python3 tests/hardware/renode/console.py "$image"

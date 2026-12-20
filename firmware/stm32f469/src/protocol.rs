@@ -68,6 +68,10 @@ impl AuditSink for AuditTap {
 pub struct Console {
     card: Card,
     audit: AuditTap,
+    /// The line the device said at boot, to say again when asked (`B`): a
+    /// console opened after the device booted, as on a board, would
+    /// otherwise never learn what it is.
+    boot: String,
     /// The screen the display was last told to show.
     shown: Option<Screen>,
     dirty: bool,
@@ -77,13 +81,16 @@ pub struct Console {
 }
 
 impl Console {
-    pub fn new(card: Card, audit: AuditTap) -> Self {
+    /// `said_at_boot` is the line the device said on its console as it
+    /// came up.
+    pub fn new(card: Card, audit: AuditTap, said_at_boot: &str) -> Self {
         // The display has not been drawn yet, and what it will show first is
         // the screen the card starts on.
         Self {
             shown: Some(card.ui.clone()),
             card,
             audit,
+            boot: said_at_boot.trim_end_matches(['\r', '\n']).into(),
             dirty: true,
             pointer: Pointer::new(),
             held: None,
@@ -115,6 +122,11 @@ impl Console {
             self.exchange(text, &mut out);
         } else if line == "S" {
             out.push_str(&self.status());
+            out.push('\n');
+        } else if line == "B" {
+            // The line said at boot, again. It says what the device is and
+            // whether it has a PIN; nothing that changes.
+            out.push_str(&self.boot);
             out.push('\n');
         } else if let Some(finger) = test_touch(line) {
             self.held = finger;
@@ -407,7 +419,7 @@ mod tests {
             Box::new(audit.clone()),
         );
         let card = Card::new(terminal, "Device CA (software key)").unwrap();
-        (Console::new(card, audit.clone()), audit, clock)
+        (Console::new(card, audit.clone(), BOOT), audit, clock)
     }
 
     /// Select the applet and verify the PIN.
@@ -437,6 +449,10 @@ mod tests {
             .map(|line| serde_json::from_str(line).expect("the device speaks JSON lines"))
             .collect()
     }
+
+    /// The line the device says at boot, as the test's device does.
+    const BOOT: &str =
+        "{\"event\":\"boot\",\"board\":\"test\",\"heap\":true,\"panel\":false,\"pin\":true}";
 
     const PIN_OK: &str = "{\"seq\":1,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\"}";
 
@@ -591,6 +607,29 @@ mod tests {
         assert_eq!(console.host("A   "), "E not hexadecimal\n");
         assert_eq!(console.host("?"), "E unknown line\n");
         assert_eq!(console.host(""), "");
+    }
+
+    #[test]
+    fn the_device_says_its_boot_line_again_when_asked() {
+        let (mut console, audit, _) = console();
+        console.redraw();
+        // As a console opened after the boot asks: nothing came before.
+        let out = console.host("B");
+        assert_eq!(
+            out,
+            "{\"event\":\"boot\",\"board\":\"test\",\"heap\":true,\"panel\":false,\"pin\":true}\n"
+        );
+        // Asking changes nothing: no screen, no record, any number of times.
+        assert_eq!(console.host("B"), out);
+        assert!(console.redraw().is_none());
+        open(&mut console);
+        digest(&mut console, 0xab);
+        assert_eq!(console.host("B"), out);
+        assert_eq!(console.host("A 80570000"), "R 6982\n");
+        assert!(audit.0.lock().is_empty());
+        // It is a whole line of its own.
+        assert_eq!(console.host("B "), "E unknown line\n");
+        assert_eq!(console.host("b"), "E unknown line\n");
     }
 
     #[test]
