@@ -10,15 +10,16 @@
 //! count. It needs the touch seam (`test-touch`), as a panel is what makes
 //! the taps here.
 //!
-//! The allocator is the system's, wrapped as the documentation of
-//! `GlobalAlloc` shows, counting what passes through: one number to assert
-//! on, where `dhat`, the heap profiler the ecosystem uses, would be for
-//! investigating.
+//! The allocator is the one the soaks share, `common/counting.rs` in
+//! the card's tests, included here by `#[path]`: the system's, wrapped
+//! as the documentation of `GlobalAlloc` shows, counting what passes
+//! through: one number to assert on, where `dhat`, the heap profiler
+//! the ecosystem uses, would be for investigating.
 
 #![cfg(feature = "test-touch")]
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+#[path = "../../../crates/trusted-card/tests/common/counting.rs"]
+mod counting;
 
 use sha2::{Digest, Sha256};
 use signer_firmware::protocol::{AuditTap, Console, Lines};
@@ -30,41 +31,7 @@ use trusted_core::backend::SignBackend;
 use trusted_core::clock::TrustedClock;
 use trusted_ui::Screen;
 
-/// The system allocator, counting the bytes live.
-struct Counting;
-
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = System.alloc(layout);
-        if !pointer.is_null() {
-            LIVE.fetch_add(layout.size(), Relaxed);
-        }
-        pointer
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        System.dealloc(pointer, layout)
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let moved = System.realloc(pointer, layout, new_size);
-        if !moved.is_null() {
-            LIVE.fetch_sub(layout.size(), Relaxed);
-            LIVE.fetch_add(new_size, Relaxed);
-        }
-        moved
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-fn live() -> usize {
-    LIVE.load(Relaxed)
-}
+use counting::live;
 
 const BOOT: &str =
     "{\"event\":\"boot\",\"board\":\"test\",\"heap\":true,\"panel\":false,\"pin\":true}";

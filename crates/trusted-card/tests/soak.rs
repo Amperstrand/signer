@@ -9,56 +9,23 @@
 //! is seen after a handful of rounds. This file runs as a process of its
 //! own, so what is counted is the card's and this test's, and nothing else.
 //!
-//! The allocator below wraps the system allocator, as the example in the
-//! documentation of `GlobalAlloc` does, and counts what passes through. It
-//! is here rather than `dhat`, the heap profiler the ecosystem uses,
-//! because this test needs one number to assert on, and nothing to
-//! investigate with.
+//! The allocator is the one the soaks share, `common/counting.rs` with
+//! the firmware soak's: it wraps the system allocator, as the example in
+//! the documentation of `GlobalAlloc` does, and counts what passes
+//! through. It is that rather than `dhat`, the heap profiler the
+//! ecosystem uses, because this test needs one number to assert on, and
+//! nothing to investigate with.
 
 mod common;
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+#[path = "common/counting.rs"]
+mod counting;
 
 use common::*;
 use sha2::{Digest, Sha256};
 use trusted_ui::Screen;
 
-/// The system allocator, counting the bytes live.
-struct Counting;
-
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = System.alloc(layout);
-        if !pointer.is_null() {
-            LIVE.fetch_add(layout.size(), Relaxed);
-        }
-        pointer
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        System.dealloc(pointer, layout)
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let moved = System.realloc(pointer, layout, new_size);
-        if !moved.is_null() {
-            LIVE.fetch_sub(layout.size(), Relaxed);
-            LIVE.fetch_add(new_size, Relaxed);
-        }
-        moved
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-fn live() -> usize {
-    LIVE.load(Relaxed)
-}
+use counting::live;
 
 #[test]
 fn a_thousand_rounds_leave_the_card_and_its_heap_as_they_began() {
