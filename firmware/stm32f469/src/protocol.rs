@@ -11,6 +11,7 @@
 //! |---|---|
 //! | `A <hex>` | `R <sw>`, or `R <sw> <hex>` when there is data |
 //! | `S` | `{"event":"status",...}` |
+//! | `B` | the line said at boot, again |
 //! | anything else | `E unknown line` |
 //!
 //! A build with the `test-touch` feature also takes `T <x> <y>`, a finger

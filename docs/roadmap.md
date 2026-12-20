@@ -8,7 +8,7 @@ the authorization model fixed and add interpreters, curves, and hardware.
 - `no_std` core, CA application, digest application, firmware-manifest
   application, software/virtual/mock backends, simulator, OpenSSL-verified
   demo.
-- 125 Rust tests, 29 user stories that run the real tools, and the
+- 126 Rust tests, 29 user stories that run the real tools, and the
   end-to-end demonstration.
 - STM32F469 target check for the no_std crates.
 

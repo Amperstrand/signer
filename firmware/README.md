@@ -148,7 +148,7 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
 
 | proven (by the gate, on the host) | not proven |
 |---|---|
-| the console protocol around the card, including the session timeout and the touch seam | that the image boots on the board |
+| the console protocol around the card, including the session timeout and the touch seam; and, over five hundred sessions with the heap counted, nothing of a session, a tick or a tap is kept | that the image boots on the board |
 | the display's layout, paging and touch zones (`trusted-display`), and that a tap is made on the page the finger went down on | that the panel shows anything, or that the touch controller answers |
 | both images compile, link and pass clippy for the target, built with a PIN so that the card is in them; and an image built without a PIN carries no curve code | the real random generator, the real UART, the SDRAM |
 | under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key; and the image built without a PIN says why it has no card, and says it again to a console that asks | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
