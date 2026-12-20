@@ -20,12 +20,53 @@ cargo check --locked \
     -p trusted-nostr -p trusted-ui -p trusted-card -p trusted-display \
     --target thumbv7em-none-eabihf
 # The firmware, in both shapes: with the panel, and with the console only.
+# It is built with a PIN, made for this run: the PIN is fixed when the image
+# is built, and without one there is no card in the image at all (see
+# below), so linking would prove half as much.
+SIGNER_PIN=$(python3 -c 'import secrets; print("".join(secrets.choice("23456789") for _ in range(6)))')
+export SIGNER_PIN
+image=target/thumbv7em-none-eabihf/debug/signer-firmware
 cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins
 cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
   --no-default-features
 cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins -- -D warnings
 cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
   --no-default-features -- -D warnings
+
+# The curve arithmetic an image carries: its function and data symbols, in
+# sections the image loads, that are named for a curve crate. A debug build
+# leaves `FILE` markers for crates it compiled and dropped; those are not
+# code, and are not counted.
+curve_code() {
+  "$elf_symbols" -sW "$1" \
+    | awk '$4 ~ /^(FUNC|OBJECT)$/ && $7 ~ /^[0-9]+$/ { print $8 }' \
+    | grep -cE 'p256|ecdsa|primeorder|crypto_bigint|elliptic_curve|secp256k1|kp256' || true
+}
+elf_symbols=
+for tool in readelf llvm-readelf; do
+  if command -v "$tool" > /dev/null 2>&1; then elf_symbols=$tool; break; fi
+done
+
+# Without a PIN the device has no card to offer, and the card is not in the
+# image: there is nothing that could sign, however the device is asked.
+# Built with one, the same image has the curve code, which is what makes
+# the absence mean something.
+if [ -z "$elf_symbols" ]; then
+  echo "test.sh: readelf is missing; the image built without a PIN was not checked for curve code"
+else
+  if [ "$(curve_code "$image")" -eq 0 ]; then
+    echo "test.sh: the image built with a PIN carries no curve code; the check below would prove nothing" >&2
+    exit 1
+  fi
+  env -u SIGNER_PIN cargo build --locked -p signer-firmware \
+    --target thumbv7em-none-eabihf --bin signer-firmware
+  if [ "$(curve_code "$image")" -ne 0 ]; then
+    echo "test.sh: the image built without a PIN carries curve code" >&2
+    exit 1
+  fi
+  echo "test.sh: the image built without a PIN carries no curve code"
+fi
+unset SIGNER_PIN
 # The seam that feeds touch samples over the console is tested on the host,
 # with the feature it is behind.
 cargo test --locked -p signer-firmware --features test-touch

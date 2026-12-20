@@ -7,10 +7,12 @@ This is a security-sensitive signer. Read `README.md`,
 
 Run `./scripts/test.sh` before pushing. It checks formatting, clippy
 (`-D warnings`), all host tests, the user stories (which run the real tools),
-the STM32F469 target check, the firmware images in both shapes and that
-neither carries a test feature, the firmware's console on the host, the
-end-to-end demo (OpenSSL + digest + firmware manifest), and that the
-walkthrough pages in `docs/stories/` match a fresh run.
+the STM32F469 target check, the firmware images in both shapes (built
+with a PIN made for the run: without one the card is compiled out) and
+that neither carries a test feature, that an image built without a PIN
+carries no curve code, the firmware's console on the host, the end-to-end
+demo (OpenSSL + digest + firmware manifest), and that the walkthrough pages
+in `docs/stories/` match a fresh run.
 
 `scripts/renode-smoke.sh` and `scripts/renode-firmware.sh` are optional
 lanes for a host with Renode; they are not in CI. Quote their result only

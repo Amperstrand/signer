@@ -45,8 +45,16 @@ the board image.
   a request's buffer when the request begins, and the policies admit no
   request larger than the card's bound of 64 KiB. Key material stays in the
   chip; the SDRAM behind the panel is only the frame buffer. The stack is
-  32 KiB. A release build is 79 KiB of flash with the panel and 58 KiB
-  without, and 196 KiB of RAM, of the chip's 320 KiB.
+  32 KiB. A release build with a PIN is 142 KiB of flash with the panel and
+  122 KiB with the console only, and 196 KiB of RAM besides the stack, of
+  the chip's 2 MiB and 320 KiB. (An earlier revision of this page quoted
+  79 and 58 KiB: those were images built without a PIN, in which the card
+  is not there to take the space.)
+- **No PIN, no card.** The PIN is fixed when the image is built. Built
+  without one, the device has no card to offer, and the card is not in the
+  image: there is no curve code in it at all, so nothing could sign,
+  however the device were asked. The gate builds that image and checks its
+  symbol table.
 
 ## The console
 
@@ -140,7 +148,7 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
 |---|---|
 | the console protocol around the card, including the session timeout and the touch seam | that the image boots on the board |
 | the display's layout, paging and touch zones (`trusted-display`), and that a tap is made on the page the finger went down on | that the panel shows anything, or that the touch controller answers |
-| both images compile, link and pass clippy for the target | the real random generator, the real UART, the SDRAM |
+| both images compile, link and pass clippy for the target, built with a PIN so that the card is in them; and an image built without a PIN carries no curve code | the real random generator, the real UART, the SDRAM |
 | under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key; and the image built without a PIN says why it has no card, and says it again to a console that asks | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
 
 ## Bring-up on the board

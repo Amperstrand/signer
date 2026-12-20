@@ -29,19 +29,26 @@ This runs, in order:
 7. `cargo check --locked -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware -p trusted-nostr -p trusted-ui -p trusted-card -p trusted-display --target thumbv7em-none-eabihf`
 8. `cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins`,
    and the same with `--no-default-features`: the firmware with the panel,
-   and with the console only
+   and with the console only. Both are built with a PIN made for the run.
+   The PIN is fixed when the image is built, and without one the card is
+   compiled out, so linking would prove half as much
 9. `cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins -- -D warnings`,
    and the same without default features
 10. `cargo test --locked -p signer-firmware --features test-touch`: the
     firmware's console on the host, with the touch seam it is tested with
 11. A check that neither test feature (`test-touch`,
     `trusted-card/test-auto-approve`) reaches the board image
-12. `cargo build --locked -p trusted-sim`
-13. `python3 scripts/trusted/demo_cert_issue.py`
-14. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
+12. A check on the image built without a PIN: it carries no curve code,
+    no function or data symbol in a loaded section named for a curve crate
+    (`readelf`, or `llvm-readelf`; skipped with a notice when neither is
+    installed). The image built with a PIN is checked to carry it, so the
+    absence means something
+13. `cargo build --locked -p trusted-sim`
+14. `python3 scripts/trusted/demo_cert_issue.py`
+15. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
     are rendered again and must match what is committed
 
-Step 14 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
+Step 15 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
 Python `cryptography` are installed, because their scenarios are part of the
 pages. CI installs them.
 

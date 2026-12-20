@@ -54,8 +54,9 @@ It runs, in order:
    the firmware target.
 2. The Rust tests: 124 unit and integration tests.
 3. The user stories: 29 scenarios, 237 steps, which run the real tools.
-4. A check that the STM32F469 target still compiles for the `no_std` crates
-   and that the bring-up binary links.
+4. A check that the STM32F469 target still compiles for the `no_std` crates,
+   that the firmware images link in both shapes with a PIN in them, and
+   that an image built without a PIN carries no curve code.
 5. The Python demonstration: an independent client of the card protocol.
 6. A check that the walkthrough pages in `docs/stories/` match a fresh run.
 
