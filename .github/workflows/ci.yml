@@ -21,6 +21,11 @@ jobs:
         with:
           targets: thumbv7em-none-eabihf
           components: rustfmt, clippy
+      # The registry and `target/` of the previous run, keyed by the lockfile
+      # and the toolchain. The gate builds the workspace twice over (clippy,
+      # then tests) and the firmware target as well: a cold build is nine
+      # minutes of the runner's time, a warm one a fraction of that.
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
