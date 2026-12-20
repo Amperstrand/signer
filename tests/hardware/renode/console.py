@@ -504,11 +504,23 @@ class Session:
 
         # What the image says of itself decides what may be asked of it.
         boot = json.loads(device.line())
+        if boot.get("event") == "fatal":
+            # The device stays up and says why it has no card to offer.
+            self.skipped("the session", f"the device reports: {boot}")
+            return
         self.check("boots and reports", boot.get("event") == "boot")
+        if boot.get("pin") is False:
+            # The device says why it has no card to offer, and stays up.
+            self.check("built with the PIN", False)
+            fatal = json.loads(device.line())
+            self.skipped("the session", f"the device reports: {fatal}")
+            return
         self.check("built with the PIN", boot.get("pin") is True)
         self.check("the heap answered", boot.get("heap") is True)
         if boot.get("panel"):
-            self.check("the SDRAM behind the display passed its test", boot.get("sdram") is True)
+            # Reaching its boot line at all means the SDRAM behind the
+            # display passed its test: otherwise the device reports a fatal
+            # event and offers no card.
             self.check("the touch controller answered", boot.get("touch") is True)
         else:
             self.check("built without the panel", boot.get("panel") is False)

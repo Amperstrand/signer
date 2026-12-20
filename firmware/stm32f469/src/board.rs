@@ -10,7 +10,10 @@
 //!   SDRAM) and the FT6X06 touch controller. The display is drawn by
 //!   `trusted-display`, and the touch samples go to its tap recognition. The
 //!   order of bring-up and the parts' settings follow specte-rs, which runs
-//!   on this board with the same board support package.
+//!   on this board with the same board support package. If the SDRAM fails
+//!   its test, the device says so on the console and offers no card: there
+//!   is nothing to approve on. If the display or the touch controller does
+//!   not answer, the package's own error is reported the same way.
 //!
 //! The device has no wall clock: its clock counts from boot, and what it
 //! writes says so. It has no PIN unless the image was built with one
@@ -267,14 +270,23 @@ async fn main(_spawner: Spawner) {
     let mut led = Output::new(p.PG6, Level::High, Speed::Low);
 
     // The panel: SDRAM first (the display scans it), then the display, then
-    // the touch controller, which is powered from the display module.
+    // the touch controller, which is powered from the display module. If
+    // the SDRAM fails its test there is no trusted display to approve on,
+    // and the device says so before it builds anything on that memory.
     #[cfg(feature = "panel")]
-    let (mut panel, sdram_tested, touch) = {
+    let (mut panel, touch) = {
         use embassy_stm32f469i_disco::{
             sdram_init, BoardHint, DisplayCtrl, EdgeFilter, TouchCtrl, FB_HEIGHT, FB_WIDTH,
         };
         let mut sdram = sdram_init!(p);
-        let tested = sdram.test_quick();
+        if !sdram.test_quick() {
+            refuse(
+                &mut tx,
+                &mut led,
+                "the SDRAM behind the display failed its test",
+            )
+            .await;
+        }
         let bytes = sdram.into_bytes();
         const FRAME: usize = FB_WIDTH as usize * FB_HEIGHT as usize * 4;
         let (frame, _behind) = bytes.split_at_mut(FRAME);
@@ -299,7 +311,7 @@ async fn main(_spawner: Spawner) {
             (touch.read_vendor_id(), touch.read_chip_model()),
             (Ok(0x11), Ok(0x06 | 0x36 | 0x64))
         );
-        (Panel { display, touch }, tested, answered)
+        (Panel { display, touch }, answered)
     };
 
     // The device's PIN is fixed when the image is built. Without one there
@@ -322,22 +334,10 @@ async fn main(_spawner: Spawner) {
         made.is_ok(),
     );
     #[cfg(feature = "panel")]
-    let _ = write!(boot, ",\"sdram\":{sdram_tested},\"touch\":{touch}");
+    let _ = write!(boot, ",\"touch\":{touch}");
     boot.push('}');
     boot.push('\n');
     let _ = say(&mut tx, &boot).await;
-
-    // Without a trusted display there is nothing to approve on: the device
-    // offers no card.
-    #[cfg(feature = "panel")]
-    if !sdram_tested {
-        refuse(
-            &mut tx,
-            &mut led,
-            "the SDRAM behind the display failed its test",
-        )
-        .await;
-    }
 
     let mut console = match made {
         Ok(card) => Console::new(card, audit),

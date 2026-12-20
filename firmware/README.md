@@ -63,8 +63,9 @@ come (USB CCID) and carries the card protocol of [apdu.md](../docs/apdu.md).
 The device also says what it does, one line each:
 
 - at boot, `{"event":"boot","board":...,"version":...,"profile":...,"heap":true,"panel":...,"pin":true}`
-  (with the panel: also `"sdram"` and `"touch"`), or `{"event":"fatal",...}`
-  when it cannot offer its card;
+  (with the panel: also `"touch"`, whether the touch controller answered),
+  or `{"event":"fatal","why":...}` when it cannot offer its card, after
+  which it stays up, blinking, and answers nothing;
 - every audit record of the card, in the card's own JSON;
 - `{"event":"screen",...}` whenever what the display should show changes.
 
@@ -121,8 +122,9 @@ DSI display, the SDRAM controller, the touch controller, anything USB.
 ## Bring-up on the board
 
 1. Build the image with the panel and with a PIN made for the session, and
-   flash it over ST-Link. Read the boot line on the console: it says whether
-   the SDRAM passed its test and whether the touch controller answered.
+   flash it over ST-Link. Read the console: a boot line says whether the
+   touch controller answered; a fatal line says why the device has no card
+   to offer (no PIN, or the SDRAM behind the display failed its test).
 2. Run the same session the Renode lane runs, over the ST-LINK serial port,
    with the taps made with a finger:
 
