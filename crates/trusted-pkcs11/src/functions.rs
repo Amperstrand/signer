@@ -88,6 +88,9 @@ pub extern "C" fn C_GetFunctionList(list: CK_FUNCTION_LIST_PTR_PTR) -> CK_RV {
 
 /// Start the token after the framework accepted the initialization.
 pub unsafe extern "C" fn signer_C_Initialize(p_init_args: CK_VOID_PTR) -> CK_RV {
+    // A forked child starts over, and the framework's own flag was
+    // inherited: take the module back before the framework is asked.
+    adapter::reclaim_forked();
     // The framework installs a `tracing` subscriber whose registry keeps
     // per-thread state. glibc destroys that state, for the main thread,
     // before running `atexit` handlers, and hosts such as OpenSSL call back

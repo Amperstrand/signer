@@ -52,8 +52,8 @@ It runs, in order:
 
 1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
    the firmware target.
-2. The Rust tests: 117 unit and integration tests.
-3. The user stories: 28 scenarios, 231 steps, which run the real tools.
+2. The Rust tests: 118 unit and integration tests.
+3. The user stories: 29 scenarios, 237 steps, which run the real tools.
 4. A check that the STM32F469 target still compiles for the `no_std` crates
    and that the bring-up binary links.
 5. The Python demonstration: an independent client of the card protocol.

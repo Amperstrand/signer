@@ -20,6 +20,7 @@ _Source: [use-standard-hsm-tooling.feature](../../crates/signer-stories/features
 | [Export the CA certificate from the token](#export-the-ca-certificate-from-the-token) | passed |
 | [Sign a digest with pkcs11-tool and verify it with OpenSSL](#sign-a-digest-with-pkcs11-tool-and-verify-it-with-openssl) | passed |
 | [A wrong PIN is refused](#a-wrong-pin-is-refused) | passed |
+| [A forked child gets a module of its own](#a-forked-child-gets-a-module-of-its-own) | passed |
 | [Load the key through OpenSSL's PKCS#11 provider](#load-the-key-through-openssl-s-pkcs-11-provider) | passed |
 | [Sign a message through OpenSSL's PKCS#11 provider](#sign-a-message-through-openssl-s-pkcs-11-provider) | passed |
 | [Issue a certificate with openssl ca, signed by the token](#issue-a-certificate-with-openssl-ca-signed-by-the-token) | passed |
@@ -240,6 +241,35 @@ Aborting.
 **And** nothing was signed
 
 - ✓ The audit log shows no signing operation. It also holds 1 wrong PIN.
+
+## A forked child gets a module of its own
+
+Hosts fork, and a child inherits everything its parent had: the module's
+state, and the simulator behind the token. OpenSC's own fork test asks
+for one thing, that the child can initialize the module. It can, and
+what it does with the module never reaches its parent's simulator.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** I run "pkcs11-tool --module <module> --test-fork"
+
+```console
+$ SIGNER_SIM_FIXTURES=<sim>/fixtures SIGNER_SIM_PORT=<port> pkcs11-tool --module <module> --test-fork
+*** Calling C_Initialize in forked child process ***
+Using slot 0 with a present token (0x1)
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** stdout contains "*** Calling C_Initialize in forked child process ***"
+
+- ✓ stdout contains `*** Calling C_Initialize in forked child process ***`
+
+**And** nothing was signed
+
+- ✓ The audit log shows no signing operation.
 
 ## Load the key through OpenSSL's PKCS#11 provider
 

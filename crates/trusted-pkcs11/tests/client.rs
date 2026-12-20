@@ -4,7 +4,10 @@
 //! built module and simulator (`cargo build -p trusted-pkcs11 -p trusted-sim`)
 //! and starts its own simulator with automatic approval.
 
-use std::path::{Path, PathBuf};
+mod common;
+
+use common::{built, in_a_forked_child};
+use std::path::Path;
 
 use cryptoki::context::CInitializeArgs;
 use cryptoki::context::CInitializeFlags;
@@ -35,35 +38,6 @@ use x509_cert::Certificate;
 
 const KEY_ID: [u8; 1] = [0x01];
 const PIN: &str = "123456";
-
-/// Candidate target directories: `CARGO_TARGET_DIR` (absolute, or relative to
-/// the working directory or the workspace root), then the workspace default.
-fn target_directories() -> Vec<PathBuf> {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut directories = Vec::new();
-    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
-        let target = PathBuf::from(target);
-        if target.is_absolute() {
-            directories.push(target);
-        } else {
-            directories.push(target.clone());
-            directories.push(workspace.join(target));
-        }
-    }
-    directories.push(workspace.join("target"));
-    directories
-}
-
-/// A built artifact, or a panic that says how to build it.
-fn built(relative: &str) -> PathBuf {
-    target_directories()
-        .into_iter()
-        .map(|directory| directory.join(relative))
-        .find(|path| path.exists())
-        .unwrap_or_else(|| {
-            panic!("{relative} is missing; run `cargo build -p trusted-pkcs11 -p trusted-sim`")
-        })
-}
 
 /// Count of signatures the device produced so far.
 fn device_signatures(audit: &Path) -> usize {
@@ -355,6 +329,39 @@ fn module_signs_with_the_device_key() {
             .any(|line| line.contains("\"decision\":\"deauthenticated\"")),
         "the audit log does not show the logout: {audit}"
     );
+
+    let before = device_signatures(&sim.audit_path);
+    // A forked child starts over: its C_Initialize works, as on a module
+    // just loaded.
+    in_a_forked_child(|| {
+        let child = Pkcs11::new(&module).expect("the child loads the module");
+        child
+            .initialize(CInitializeArgs::new(CInitializeFlags::empty()))
+            .expect("the child initializes the module for itself");
+    });
+    // What a child does must not reach the parent. A child's finalize would
+    // have stopped the parent's simulator.
+    in_a_forked_child(|| {
+        let child = Pkcs11::new(&module).expect("the child loads the module");
+        child
+            .initialize(CInitializeArgs::new(CInitializeFlags::empty()))
+            .expect("the child initializes the module for itself");
+        child.finalize().expect("the child finalizes");
+    });
+    // The parent's simulator is still there, and the parent still signs.
+    other
+        .login(UserType::User, Some(&AuthPin::new(PIN.into())))
+        .expect("the parent's simulator answers");
+    let signature = other
+        .sign(&Mechanism::Ecdsa, key, &digest)
+        .expect("the parent signs");
+    assert_eq!(signature.len(), 64);
+    assert_eq!(
+        device_signatures(&sim.audit_path),
+        before + 1,
+        "one signature, for the parent's call, and none for a child"
+    );
+    other.logout().expect("logout");
 
     // Closing the last session ends the login; a fresh session logs in again.
     other

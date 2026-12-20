@@ -2914,6 +2914,7 @@ name = "trusted-pkcs11"
 version = "0.1.0"
 dependencies = [
  "cryptoki",
+ "libc",
  "native-pkcs11",
  "native-pkcs11-traits",
  "p256",

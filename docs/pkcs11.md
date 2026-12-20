@@ -200,6 +200,7 @@ device refused, its status word.
 | key loading and signing through a provider | `openssl pkey`, `openssl pkeyutl` |
 | CA issuance with the token key | `openssl ca`, `openssl verify` |
 | login state, token-wide login, last-session logout, raw signature | `cargo test -p trusted-pkcs11` (`cryptoki` client) |
+| a forked child initializes the module, and its finalize and its signing never reach the parent's simulator, its files or its login | `pkcs11-tool --test-fork`; `cargo test -p trusted-pkcs11` (the fork test) |
 | the public key is the device's, read with `TT_PUBKEY` | start-up check against the certificate, the [card-protocol story](stories/talk-to-the-card-directly.md) |
 
 The [HSM-tooling story](stories/use-standard-hsm-tooling.md) runs every
@@ -225,8 +226,20 @@ These come from `native-pkcs11` and are left as they are:
 - `openssl x509 -req ... -CAkey pkcs11:...` fails inside OpenSSL 3.0's own
   application code ("operation not supported for this keytype") before any
   call to the module. `openssl ca` and `openssl req -x509` work.
-- A child process inherits the simulator connection and module state of its
-  parent and must not use them.
+- `pkcs11-tool --test` says "Signatures: not implemented" on this token.
+  That is the tool, not the module: its signature test is for RSA only (its
+  own heading says "currently only for RSA") and wants a read/write session.
+  Signing is covered by `pkcs11-tool --sign`, by OpenSSL, by `cryptoki` and
+  by the stories.
+
+A forked child is safe with this module. It inherits the module's state, and
+the state is its parent's (the simulator, its files, the socket), so the
+first thing it does with the module is to forget what it inherited without
+touching it. It answers `CKR_CRYPTOKI_NOT_INITIALIZED` until it calls
+`C_Initialize` itself, which then works as on a module just loaded.
+`pkcs11-tool --test-fork` checks that, and the fork test checks that a child
+which only finalizes, or which signs with an inherited session, leaves the
+parent's simulator, files and login alone.
 
 ## Ecosystem and Thales mapping
 
@@ -250,7 +263,8 @@ Business Source License 1.1 and are not used here).
 
 ## Next steps
 
-1. `pkcs11-tool --test`/`--test-fork` coverage and a fork-safe story.
+1. A `C_Verify` for the public key, if `native-pkcs11` grows a way to
+   supply it; until then a client verifies with the exported certificate.
 2. Upstream the small gaps to `native-pkcs11` (public key `CKA_VERIFY`, an
    exit-safe tracing path) instead of carrying more replacements.
 3. A `cmu`-like `signer-hsm` teaching CLI on top of `cryptoki`.

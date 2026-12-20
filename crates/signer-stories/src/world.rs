@@ -414,7 +414,12 @@ impl Story {
     /// command kept with `--evidence-dir <tmp>/evidence`.
     pub fn audit(&self) -> Result<Audit, String> {
         if let Some(sim) = &self.sim {
-            return Audit::read(&sim.audit_path);
+            // The device writes its log with its first record: a log that
+            // does not exist yet holds none.
+            return match Audit::read(&sim.audit_path) {
+                Err(_) if !sim.audit_path.exists() => Ok(Audit::default()),
+                found => found,
+            };
         }
         // A command that stopped before reaching the device leaves no audit
         // log, which is the same as a log without records.

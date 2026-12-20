@@ -10,6 +10,7 @@
 //! static step name and, when the device refused, its status word.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Length in octets of the P-256 base point order.
@@ -57,6 +58,37 @@ impl Drop for Adapter {
 static ADAPTER: Mutex<Option<Adapter>> = Mutex::new(None);
 /// Digest and signature of the PKCS#11 signing operation in progress.
 static OPERATION: Mutex<Option<([u8; 32], Vec<u8>)>> = Mutex::new(None);
+
+/// The process that initialized the module; 0 when none has.
+static OWNER: AtomicU32 = AtomicU32::new(0);
+
+/// Whether this is a child forked after the module was initialized. It
+/// inherited the module's state, and the state is its parent's: the
+/// simulator it names, and the socket to it, belong to the parent.
+fn forked() -> bool {
+    let owner = OWNER.load(Ordering::Relaxed);
+    owner != 0 && owner != std::process::id()
+}
+
+/// Take the module back for a forked child: forget what it inherited,
+/// without touching it, and return to the state of a module just loaded.
+///
+/// Returns whether the module may be used as it is. Dropping the inherited
+/// adapter would stop the parent's simulator, so it is forgotten instead.
+fn reclaim(guard: &mut MutexGuard<'static, Option<Adapter>>) -> bool {
+    if !forked() {
+        return true;
+    }
+    if let Some(inherited) = guard.take() {
+        core::mem::forget(inherited);
+    }
+    *OPERATION.lock().unwrap() = None;
+    OWNER.store(0, Ordering::Relaxed);
+    // The framework's state was inherited too. Its C_Finalize takes a
+    // reserved null pointer and only touches that state.
+    native_pkcs11::C_Finalize(std::ptr::null_mut());
+    false
+}
 
 fn lock() -> MutexGuard<'static, Option<Adapter>> {
     ADAPTER.lock().unwrap()
@@ -110,6 +142,12 @@ pub enum LoginError {
     Device,
 }
 
+/// Take the module back if this is a forked child, before anything asks
+/// the framework: its "initialized" flag was inherited too.
+pub fn reclaim_forked() {
+    reclaim(&mut lock());
+}
+
 /// Start the token: attach to a running simulator (`SIGNER_SIM_PORT` and
 /// `SIGNER_SIM_FIXTURES`) or start one (`SIGNER_SIM_BIN`) with automatic
 /// approval, because PKCS#11 has no interactive approval step.
@@ -147,12 +185,18 @@ pub fn initialize() -> Result<(), String> {
         }
     };
     *lock() = Some(adapter);
+    OWNER.store(std::process::id(), Ordering::Relaxed);
     Ok(())
 }
 
 /// Stop the token and end its login on the device.
 pub fn finalize() {
     let mut guard = lock();
+    if forked() {
+        // A child's finalize must not reach the parent's simulator.
+        reclaim(&mut guard);
+        return;
+    }
     if let Some(adapter) = guard.as_mut() {
         end_login(adapter);
     }
@@ -194,11 +238,16 @@ fn load_objects(fixtures: &Path, port: u16) -> Result<TokenObjects, String> {
 }
 
 pub fn is_initialized() -> bool {
-    lock().is_some()
+    let mut guard = lock();
+    reclaim(&mut guard) && guard.is_some()
 }
 
 pub fn objects() -> Result<Arc<TokenObjects>, SignError> {
-    lock()
+    let mut guard = lock();
+    if !reclaim(&mut guard) {
+        return Err(SignError::NotInitialized);
+    }
+    guard
         .as_ref()
         .map(|a| Arc::clone(&a.objects))
         .ok_or(SignError::NotInitialized)
@@ -226,6 +275,9 @@ fn pin_text(pin: &[u8]) -> Result<&str, LoginError> {
 pub fn login(pin: &[u8]) -> Result<(), LoginError> {
     let pin = pin_text(pin)?;
     let mut guard = lock();
+    if !reclaim(&mut guard) {
+        return Err(LoginError::NotInitialized);
+    }
     let Some(adapter) = guard.as_mut() else {
         return Err(LoginError::NotInitialized);
     };
@@ -253,6 +305,9 @@ pub fn login(pin: &[u8]) -> Result<(), LoginError> {
 /// End the login, on the device too. Returns whether the user was logged in.
 pub fn logout() -> bool {
     let mut guard = lock();
+    if !reclaim(&mut guard) {
+        return false;
+    }
     let Some(adapter) = guard.as_mut() else {
         return false;
     };
@@ -270,18 +325,25 @@ fn end_login(adapter: &mut Adapter) {
 }
 
 pub fn is_logged_in() -> bool {
-    lock().as_ref().is_some_and(|a| a.login.is_some())
+    let mut guard = lock();
+    reclaim(&mut guard) && guard.as_ref().is_some_and(|a| a.login.is_some())
 }
 
 pub fn session_opened() {
-    if let Some(adapter) = lock().as_mut() {
-        adapter.open_sessions += 1;
+    let mut guard = lock();
+    if reclaim(&mut guard) {
+        if let Some(adapter) = guard.as_mut() {
+            adapter.open_sessions += 1;
+        }
     }
 }
 
 /// Closing the last session logs the token out, as PKCS#11 specifies.
 pub fn session_closed() {
     let mut guard = lock();
+    if !reclaim(&mut guard) {
+        return;
+    }
     if let Some(adapter) = guard.as_mut() {
         adapter.open_sessions = adapter.open_sessions.saturating_sub(1);
         if adapter.open_sessions == 0 {
@@ -291,7 +353,11 @@ pub fn session_closed() {
 }
 
 pub fn all_sessions_closed() {
-    if let Some(adapter) = lock().as_mut() {
+    let mut guard = lock();
+    if !reclaim(&mut guard) {
+        return;
+    }
+    if let Some(adapter) = guard.as_mut() {
         adapter.open_sessions = 0;
         end_login(adapter);
     }
@@ -309,6 +375,10 @@ pub fn begin_sign_operation() {
 /// length and again to fetch it. The device must sign once per operation, so
 /// the second call is answered from the first result.
 pub fn sign_digest(digest: &[u8; 32]) -> Result<Vec<u8>, SignError> {
+    // The signature in progress was inherited too, and so was the login.
+    if !reclaim(&mut lock()) {
+        return Err(SignError::NotInitialized);
+    }
     let mut operation = OPERATION.lock().unwrap();
     if let Some((seen, signature)) = operation.as_ref() {
         if seen == digest {

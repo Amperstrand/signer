@@ -57,9 +57,14 @@
 //!
 //! # Forks
 //!
-//! A child process inherits the simulator connection and module state of its
-//! parent and must not use them; run the module in a process that does not
-//! fork, or re-exec.
+//! A child forked after `C_Initialize` inherits the module's state, and the
+//! state is its parent's: the simulator it names and the socket to it. So
+//! the first thing the child does with the module is to forget what it
+//! inherited, without touching it. It never stops the parent's simulator or
+//! writes to its socket, and it answers `CKR_CRYPTOKI_NOT_INITIALIZED` until
+//! it calls `C_Initialize` itself, which then works as on a module just
+//! loaded. `pkcs11-tool --test-fork` checks exactly that, and so does a
+//! test.
 
 #![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
 

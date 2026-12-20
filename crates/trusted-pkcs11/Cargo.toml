@@ -26,6 +26,8 @@ trusted-client = { path = "../trusted-client" }
 [dev-dependencies]
 # The standard Rust PKCS#11 client, used to exercise this module.
 cryptoki = "0.12"
+# fork(2), for the forked-child checks.
+libc = "0.2"
 sha2 = { version = "0.11", default-features = false }
 
 [lints]

@@ -47,6 +47,17 @@ Feature: Use standard HSM tooling
     And stderr contains "CKR_PIN_INCORRECT"
     And nothing was signed
 
+  Scenario: A forked child gets a module of its own
+    Hosts fork, and a child inherits everything its parent had: the module's
+    state, and the simulator behind the token. OpenSC's own fork test asks
+    for one thing, that the child can initialize the module. It can, and
+    what it does with the module never reaches its parent's simulator.
+
+    When I run "pkcs11-tool --module <module> --test-fork"
+    Then it succeeds
+    And stdout contains "*** Calling C_Initialize in forked child process ***"
+    And nothing was signed
+
   @needs-openssl-provider
   Scenario: Load the key through OpenSSL's PKCS#11 provider
     Given OpenSSL's PKCS#11 provider is configured
