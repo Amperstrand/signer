@@ -29,7 +29,8 @@ from a run.
   changed request requires fresh approval.
 - Reject/cancel are terminal and never produce a signature.
 - A result is bound to the exact completed session; cleanup or a new session
-  clears it.
+  clears it, buffer and all (`trusted-card`'s soak counts the heap to keep
+  it so).
 - `TT_PUBKEY` needs no PIN, so it returns public points only and changes
   nothing. `TT_DEAUTH` is the one host instruction that touches the PIN
   state, and it only clears it: a logout must reach the device.

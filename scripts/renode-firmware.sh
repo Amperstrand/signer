@@ -13,8 +13,9 @@
 #
 # Two images run: first the one built without a PIN, which must say that it
 # has no card to offer and keep saying so (no_card.py); then the one with
-# the PIN, which plays the session (console.py). The image left on disk is
-# the second, with a PIN nobody outside this run knows.
+# the PIN, which plays the session (console.py) and signs through ten more
+# rounds on the same device (soak.py). The image left on disk is the
+# second, with a PIN nobody outside this run knows.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target"
@@ -38,3 +39,6 @@ export SIGNER_PIN
 echo "renode-firmware: the image built with a PIN made for this run"
 build SIGNER_PIN="$SIGNER_PIN"
 python3 tests/hardware/renode/console.py "$image"
+
+echo "renode-firmware: ten rounds of signing more on the same device"
+python3 tests/hardware/renode/soak.py "$image" 10

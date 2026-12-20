@@ -64,6 +64,16 @@ Optional, on a host with Renode (it is not installed in CI):
   through the serial-port code, over a pseudo-terminal bridged to Renode,
   with the taps asked for as a person would be asked: the board's way,
   as far as it goes without a board.
+- `tests/hardware/renode/soak.py <image> <rounds>` signs again and again on
+  one emulated device (the lane runs ten rounds): each round a digest, every
+  third round also a certificate and a manifest, each verified on the host
+  under the published key, and each round ending in a logout, a refusal
+  before the PIN and a login. A run of 150 rounds took 878 s, signed 150
+  digests, 50 certificates and 50 manifests, and left the device idle,
+  logged in, and saying the same of itself as at boot. It shows that
+  nothing fails with time; it cannot show that nothing grows, as the
+  device reports no heap size. The host soak does that
+  (`trusted-card` soak, above).
 
 ## What the user stories prove
 
@@ -105,6 +115,7 @@ simulator matches hardware, or anything about performance.
 | `trusted-ui` unit | 1 | the display turns to the next page of a review and no further, and stays put without a layout |
 | `trusted-display` unit | 11 | a review is shown in full: every field's value lines join back to its value, a page never ends on a field's name, and a 600-character value ends on screen; characters outside printable ASCII are a `?`; a wrap drops nothing and breaks prose after a space; titles, bands and every failure code take one line; only the buttons take a touch, not the edges of the panel nor the gap between them; a tap is a finger that stays on one button for several samples, made on the page it went down on: a finger at rest across a change of page taps nothing, and nor does one that goes down on one review and comes up on another; a default pointer is a new one; ink lands where the layout says and nowhere in the margins |
 | `trusted-card` integration | 12 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on; the display opens a review on its first page and does not follow the host's page reads |
+| `trusted-card` soak | 1 | a thousand rounds on one card, in a process whose allocator counts the bytes live: each round a digest signature verified with the backend, every third round also a certificate and a manifest, and each round ending in a logout, a refusal before the PIN and a login; one approval for every signature; and the same number of bytes live after every round. Writing it found the card keeping the storage of its last result after a logout (`Vec::clear` keeps the allocation), with its size following that result; fixed, and the test fails on the old line |
 | `trusted-sim` integration | 3 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session; the documented defaults |
 | `trusted-sim` card surface | 1 | an idle connection does not block another; both reach the same card |
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
@@ -116,7 +127,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 124 Rust tests, plus the 29 story scenarios (237 steps).
+Total: 125 Rust tests, plus the 29 story scenarios (237 steps).
 
 ## What the demo proves
 

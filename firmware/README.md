@@ -128,15 +128,17 @@ finds the package's first.
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
-./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 48
+./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 48, then ten rounds more
 python3 tests/hardware/renode/selftest_serial.py <image>   # the board's way, without a board
+SIGNER_PIN=<pin> python3 tests/hardware/renode/soak.py <image> 150   # a quarter of an hour of signing
 ```
 
 The firmware lane builds two images: the one without a PIN, which
 `tests/hardware/renode/no_card.py` checks says it has no card and keeps
 saying so; then the one with a PIN made for the run, which
-`tests/hardware/renode/console.py` takes through the session. The image
-left on disk is the second.
+`tests/hardware/renode/console.py` takes through the session and
+`tests/hardware/renode/soak.py` takes through ten more rounds of signing.
+The image left on disk is the second, and it has the PIN of that run.
 
 The platform file is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
 generic STM32F4 plus the upper 64 KiB of SRAM. Not modelled, so not run: the

@@ -122,8 +122,12 @@ impl Card {
         self.last_error.as_ref()
     }
 
+    /// End the result: nothing of it is left, neither its bytes nor the
+    /// room they took. (`Vec::clear` would keep the allocation, and with
+    /// it the bytes, for as long as the card lives; a commit replaces the
+    /// buffer anyway, so the room was never reused.)
     fn clear_result(&mut self) {
-        self.result.clear();
+        self.result = Vec::new();
         self.result_session = None;
     }
 

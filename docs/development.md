@@ -52,7 +52,7 @@ It runs, in order:
 
 1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
    the firmware target.
-2. The Rust tests: 124 unit and integration tests.
+2. The Rust tests: 125 unit and integration tests.
 3. The user stories: 29 scenarios, 237 steps, which run the real tools.
 4. A check that the STM32F469 target still compiles for the `no_std` crates,
    that the firmware images link in both shapes with a PIN in them, and
