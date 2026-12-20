@@ -14,9 +14,10 @@ carries no curve code, the firmware's console on the host, the end-to-end
 demo (OpenSSL + digest + firmware manifest), and that the walkthrough pages
 in `docs/stories/` match a fresh run.
 
-`scripts/renode-smoke.sh` and `scripts/renode-firmware.sh` are optional
-lanes for a host with Renode; they are not in CI. Quote their result only
-from a run.
+CI has a second job, `renode`, that runs `scripts/renode-smoke.sh`,
+`scripts/renode-firmware.sh` and `scripts/renode-serial.sh` on every push,
+under the Renode it fetches for itself. Quote their result only from a
+run.
 
 ## Invariants
 

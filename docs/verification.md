@@ -60,7 +60,9 @@ Step 15 compares only when `pkcs11-tool`, OpenSSL's `pkcs11-provider` and
 Python `cryptography` are installed, because their scenarios are part of the
 pages. CI installs them.
 
-Optional, on a host with Renode (it is not installed in CI):
+On any host with Renode 1.16.1 on the `PATH`; CI runs them too, in its
+`renode` job, under the self-contained build of that version fetched from
+Renode's release and checked against the digest GitHub publishes for it:
 
 - `./scripts/renode-smoke.sh` boots the blink image and requires that it
   says it is up on the console, that it says so again later, and that the

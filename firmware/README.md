@@ -128,12 +128,12 @@ order of bring-up: the console first, then the SDRAM, the display and the
 touch controller. Its `memory.x` is the same as ours, because the linker
 finds the package's first.
 
-## The Renode lanes (a host with `renode` on `PATH`)
+## The Renode lanes (a host with `renode` on `PATH`; CI runs them too)
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
 ./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 48, then ten rounds more
-python3 tests/hardware/renode/selftest_serial.py <image>   # the board's way, without a board
+./scripts/renode-serial.sh     # the board's way, without a board: 40 checks
 SIGNER_PIN=<pin> python3 tests/hardware/renode/soak.py <image> 150   # a quarter of an hour of signing
 ```
 
@@ -142,7 +142,11 @@ The firmware lane builds two images: the one without a PIN, which
 saying so; then the one with a PIN made for the run, which
 `tests/hardware/renode/console.py` takes through the session and
 `tests/hardware/renode/soak.py` takes through ten more rounds of signing.
-The image left on disk is the second, and it has the PIN of that run.
+The image left on disk is the second, and it has the PIN of that run. The
+serial lane builds the image once more, with a PIN of its own, and
+`tests/hardware/renode/selftest_serial.py` takes it through the serial-port
+code over a pseudo-terminal bridged to Renode. CI runs all three under the
+Renode it fetches for itself.
 
 The platform file is `tests/hardware/renode/stm32f469i-disco.repl`: Renode's
 generic STM32F4 plus the upper 64 KiB of SRAM. Not modelled, so not run: the

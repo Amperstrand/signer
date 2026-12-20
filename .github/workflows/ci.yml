@@ -48,6 +48,56 @@ jobs:
         run: ./scripts/test.sh
       # Demo evidence is intentionally not uploaded: it contains a
       # disposable private key and artifact storage is not a release path.
+
+  # The firmware's own logic on an emulated Cortex-M4, on every push: the
+  # lanes a developer runs by hand (scripts/renode-*.sh). Renode is not on
+  # the runner: its self-contained build of the version the lanes were
+  # written against is fetched from its release, and checked against the
+  # digest GitHub publishes for that asset. What the lanes prove is in
+  # docs/verification.md; the panel, the touch controller, the SDRAM and
+  # USB are not modelled, so none of this says anything about a board.
+  renode:
+    name: The firmware under Renode
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # bash with pipefail for every step: a lane piped on would otherwise
+    # answer with the last command's status.
+    defaults:
+      run:
+        shell: bash
+    env:
+      RENODE_VERSION: 1.16.1
+      RENODE_ASSET: renode-1.16.1.linux-portable-dotnet.tar.gz
+      # The release ships no checksum file. This is the digest the GitHub
+      # API publishes for the asset, read on 2026-12-20.
+      RENODE_SHA256: 00e113cdbd0f5354cf2f64bbe3f5a070d8958409542fca66e45ac97d982938c0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: thumbv7em-none-eabihf
+      # Its own cache: this job builds the firmware in release for the
+      # target, where the host job builds it in debug.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: renode-v0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The lanes verify signatures on the host.
+      - run: python -m pip install --disable-pip-version-check cryptography
+      - name: Renode ${{ env.RENODE_VERSION }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/renode"
+          cd "$RUNNER_TEMP/renode"
+          curl -fsSL --retry 5 -o renode.tar.gz \
+            "https://github.com/renode/renode/releases/download/v${RENODE_VERSION}/${RENODE_ASSET}"
+          echo "${RENODE_SHA256}  renode.tar.gz" | sha256sum -c -
+          tar -xzf renode.tar.gz
+          echo "$PWD/renode_${RENODE_VERSION}-dotnet_portable" >> "$GITHUB_PATH"
+      - run: ./scripts/renode-smoke.sh
+      - run: ./scripts/renode-firmware.sh
+      - run: ./scripts/renode-serial.sh
       - name: Show demonstration evidence
         if: always()
         run: cat build/evidence/results.json || true

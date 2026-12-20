@@ -40,7 +40,10 @@ the physical device. **A pass at one tier is not a pass at the next.**
   `tests/hardware/renode/soak.py` signs through more rounds on the same
   device (ten in the lane), each verified on the host, each ending in a
   logout and a login.
-- Neither lane is in CI: Renode is not installed there.
+- All three lanes are in CI, in the `renode` job of the workflow: it
+  fetches Renode's self-contained build of version 1.16.1 from the
+  project's release, checks it against the digest GitHub publishes for the
+  asset, and runs the blink image, the session and the serial path.
 
 What they do not model: the DSI display, the SDRAM controller behind it,
 the touch controller, and anything USB. So they say nothing about the panel
