@@ -86,6 +86,16 @@ jobs:
           python-version: "3.12"
       # The lanes verify signatures on the host.
       - run: python -m pip install --disable-pip-version-check cryptography
+      # The board's platform is owned by the BSP (public repository); this
+      # repository's copy is pinned to the BSP commit it was taken from, and
+      # this step fails when the BSP's file moves on: a copy that no longer
+      # matches its owner is a decision to make, not a drift to ignore.
+      - name: The Renode platform matches the BSP's
+        run: |
+          curl -fsSL --retry 3 \
+            "https://raw.githubusercontent.com/Amperstrand/embassy-stm32f469i-disco/806f56c2/renode/stm32f469i-disco.repl" \
+            -o "$RUNNER_TEMP/bsp-platform.repl"
+          diff -u "$RUNNER_TEMP/bsp-platform.repl" tests/hardware/renode/stm32f469i-disco.repl
       - name: Renode ${{ env.RENODE_VERSION }}
         run: |
           mkdir -p "$RUNNER_TEMP/renode"
