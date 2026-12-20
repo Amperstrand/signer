@@ -3,6 +3,39 @@
 This is a security-sensitive signer. Read `README.md`,
 `docs/threat-model.md`, and `docs/verification.md` before changing code.
 
+## Fleet coordination (Amperstrand Ops)
+
+- Use [Amperstrand/amperstrand-ops](https://github.com/Amperstrand/amperstrand-ops)
+  as the fleet coordination and unattended-session queue, not a second
+  signer-specific scheduler. Signer owns its issues, PRs, code, gates and
+  evidence. Read Ops `docs/SESSION-CHARTER.md`, `docs/RESEARCH-PLAYBOOK.md`
+  and (for HIL) `docs/HIL-LOOP.md` before taking a lane.
+- First session: [Ops #162](https://github.com/Amperstrand/amperstrand-ops/issues/162),
+  linked to signer #12. Check current session/PR/branch ownership and
+  capacity before starting. Existing interactive OpenCode and Hermes
+  sessions may continue; coordinate through the same claims, issues and
+  handoffs. Use an isolated worktree; do not duplicate active work or
+  infer a free resource from stale/missing state.
+- Fleet visibility uses the canonical registry (Ops #159 / PR #160)
+  and shared evidence work (Ops #156 / PR #158); verify actual landing
+  before asserting integration. Keep project-specific evidence here and
+  send only provenance-linked, redacted read-only status to Ops. No
+  parallel registry, queue, dashboard or automatic dispatch.
+- Report exact candidate revision, gate commands and actual results,
+  evidence tier (host/simulator, emulated firmware, physical board,
+  owner-confirmed UI, actual key backend), limitations and follow-up.
+  Distinguish unknown/not-run from success. Test output is not hardware
+  evidence. Verify actual merged PR and matching green gates before
+  closing evidence-based trackers; don't claim success from a merge
+  command or proposal.
+- For unattended work, use the existing Ops session charter and queue
+  convention, update state only on actual pickup/completion, and persist
+  handoffs in the owning repositories. No live hardware unless an
+  owner-authorized window and canonical labgrid lease permit it (see
+  Labgrid below); no real keys or secrets in evidence. Never enable
+  test-only approval features on a board. Assess release and audit risk
+  separately; signer is a research prototype, not an audited HSM.
+
 ## Gate
 
 Run `./scripts/test.sh` before pushing. It checks formatting, clippy
