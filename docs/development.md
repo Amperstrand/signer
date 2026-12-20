@@ -52,7 +52,7 @@ It runs, in order:
 
 1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
    the firmware target.
-2. The Rust tests: 128 unit and integration tests.
+2. The Rust tests: 129 unit and integration tests.
 3. The user stories: 29 scenarios, 237 steps, which run the real tools.
 4. A check that the STM32F469 target still compiles for the `no_std` crates,
    that the firmware images link in both shapes with a PIN in them, and
@@ -93,9 +93,13 @@ $ cargo test -p signer-stories -- --tags @needs-openssl-provider
 ```
 
 A step without a matching definition fails the run, so a story cannot silently
-stop checking something. A scenario whose tools are missing (tagged
-`@needs-openssl-provider`, `@needs-nak` or `@needs-python-demo`) is left out,
-and the runner says so.
+stop checking something. A scenario whose tool is not installed (tagged
+`@needs-pkcs11-tool`, `@needs-openssl-provider`, `@needs-nak` or
+`@needs-python-demo`) is left out of a full run, and the runner says which
+scenario, and what it needs. Such a run has not run every scenario, so it
+does not rewrite the walkthrough pages, which show all of them: it renders
+what ran next to the build, and `scripts/story-docs.sh` fails rather than
+compare pages it did not render.
 
 ### How a story becomes documentation
 

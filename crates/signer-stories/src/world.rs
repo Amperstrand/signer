@@ -136,6 +136,91 @@ pub fn openssl_pkcs11_provider() -> Option<PathBuf> {
         .find(|path| path.exists())
 }
 
+fn has_pkcs11_tool() -> bool {
+    installed("pkcs11-tool").is_some()
+}
+
+fn has_openssl_pkcs11_provider() -> bool {
+    openssl_pkcs11_provider().is_some()
+}
+
+fn has_nak() -> bool {
+    installed("nak").is_some()
+}
+
+fn python_demo_dependencies() -> bool {
+    Command::new("python3")
+        .args(["-c", "import cryptography"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// A tool that a tag can say a scenario needs.
+struct Tool {
+    /// The tag as Gherkin keeps it, without its leading `@`.
+    tag: &'static str,
+    /// What to call the tool when it is missing.
+    name: &'static str,
+    /// Whether it is installed.
+    present: fn() -> bool,
+}
+
+const TOOLS: &[Tool] = &[
+    Tool {
+        tag: "needs-pkcs11-tool",
+        name: "pkcs11-tool",
+        present: has_pkcs11_tool,
+    },
+    Tool {
+        tag: "needs-openssl-provider",
+        name: "OpenSSL's pkcs11-provider",
+        present: has_openssl_pkcs11_provider,
+    },
+    Tool {
+        tag: "needs-nak",
+        name: "nak",
+        present: has_nak,
+    },
+    Tool {
+        tag: "needs-python-demo",
+        name: "Python 3 with the cryptography package",
+        present: python_demo_dependencies,
+    },
+];
+
+/// The tool a tag names, if it is one of the tags that name a tool.
+///
+/// Gherkin's parser keeps a tag without its leading `@`: `@needs-nak`
+/// arrives as `needs-nak`. The tag is accepted in either form, so that the
+/// comparison matches whether it is made with what the parser keeps or
+/// with what the feature file shows. It used to be made with the `@` on
+/// one side only, so no tag ever matched: every tagged scenario ran
+/// wherever its tool was missing, and failed there without a word about
+/// why.
+fn tool_named(tag: &str) -> Option<&'static Tool> {
+    let tag = tag.strip_prefix('@').unwrap_or(tag);
+    TOOLS.iter().find(|tool| tool.tag == tag)
+}
+
+/// What to call the tool a tag names, if it names one.
+pub fn tool_of_tag(tag: &str) -> Option<&'static str> {
+    tool_named(tag).map(|tool| tool.name)
+}
+
+/// The tool a scenario needs and does not have, if any. A full run leaves
+/// such a scenario out and says so; without this it would run the
+/// scenario, fail it, and say nothing about why.
+pub fn missing_tool(scenario: &cucumber::gherkin::Scenario) -> Option<&'static str> {
+    scenario
+        .tags
+        .iter()
+        .filter_map(|tag| tool_named(tag))
+        .find(|tool| !(tool.present)())
+        .map(|tool| tool.name)
+}
+
 impl std::fmt::Debug for Story {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Story")

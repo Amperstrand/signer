@@ -1,6 +1,6 @@
 # Verification
 
-Last host run: 2026-12-20, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13, OpenSC
+Last host run: 2026-12-21, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13, OpenSC
 `pkcs11-tool`, OpenSSL `pkcs11-provider` 0.3, Python 3.12 with
 `cryptography`, `secp256k1`, and `bech32`.
 
@@ -149,10 +149,10 @@ simulator matches hardware, or anything about performance.
 | `signer-firmware` unit | 13 | the firmware's console around a card, with no hardware. Nine run in each of two builds, with and without `test-touch`, three belong to the build with it and one to the build without: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), a finger resting where approve will be before the review appears approves nothing when it is lifted, and a request the host replaces under a finger is not approved by its release; the device says its boot line again when asked, and asking changes nothing; and without the feature the console takes no touch |
 | `signer-firmware` soak | 1 | five hundred sessions through the console, with `test-touch`, in a process whose allocator counts: each round a digest, every other round also a certificate (its page turned with a tap and approved from the second) and a manifest, twenty idle ticks with the display laid out on each, and the redraw after every line as the firmware's loop does; after every round from the third the same number of bytes is live. With an allocation leaked in the redraw it fails on the first round |
 | `signer-stories` unit | 8 | the walkthrough renderer: placeholders replace per-run values; OpenSSL's names read the same whichever version printed them, and so does `pkcs11-tool`'s listing; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
-| `signer-stories` features | 1 | every feature file parses and has scenarios with steps |
+| `signer-stories` features | 2 | every feature file parses and has scenarios with steps; every tag that names a tool is one the runner knows, and every scenario whose steps run a tool that may not be installed carries that tag, read with the parser the runner reads them with |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 128 Rust tests, plus the 29 story scenarios (237 steps). The total is
+Total: 129 Rust tests, plus the 29 story scenarios (237 steps). The total is
 what `scripts/test-count.py` reads from the build (a test that runs in more
 than one build is counted once), and the gate fails if this line says
 otherwise; the rows above are kept by hand, in the grouping of their suites.
