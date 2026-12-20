@@ -1,9 +1,12 @@
 # Labgrid and on-device testing
 
-Status: **queried, not run on hardware in this session**. No firmware was
-flashed and no card was personalized. The only write was a probe
-acquire/release of `stm32-ccid` to confirm it was free; it was released
-immediately.
+Status: **run on a board on 2026-12-20**, under a window the owner granted,
+on the `f469-specter-film` seat taken through the coordinator (released and
+re-acquired with an identity comment; the board's previous image was not
+backed up and the signer image was left on it, both by the owner's rule for
+labgrid development boards). What ran and what it proved:
+[verification.md](verification.md#what-the-board-proves). The rules below
+were written by the session that queried the coordinator and ran nothing.
 
 ## What the coordinator currently exposes
 

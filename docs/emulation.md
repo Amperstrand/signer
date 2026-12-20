@@ -12,7 +12,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
 | A | `cargo test` | parsers, policy, state machine, signature encoding, the card without a simulator, the display's layout, the firmware's console | green |
 | B | `trusted-sim` integration tests, the user stories, the TCP demo | whole flows with the real tools (`signer-cli`, `pkcs11-tool`, OpenSSL): the APDU contract, local approval, refusal, result binding, independent verification | green |
 | C | Renode with the STM32F469 board image | the firmware image boots, answers its console, makes a key, signs | **the signer image runs and passes 48 checks over its console, and the image without a PIN says so; the panel, the touch controller and USB are not modelled** |
-| D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **not run on a board** |
+| D | physical STM32F469I-DISCO | LCD/touch, key storage, reader interoperability | **boots on a board (2026-12-20): the boot line, the touch controller answering, 27 tap-free checks, the serial round-trip; taps and the panel not yet seen** ([verification.md](verification.md#what-the-board-proves)) |
 
 ## Tier C: what runs under Renode
 
@@ -63,9 +63,11 @@ before reading too much into a run:
 - A line that arrives while the device is transmitting is not reliably
   received, even when its characters are 60 ms apart, while the same
   characters arrive whole when the device is idle (see
-  [the firmware's README](../firmware/README.md)). That points at the
-  emulator's model, not at the firmware; it is to be confirmed on a board.
-  The lane sends one line and waits for the answer.
+  [the firmware's README](../firmware/README.md)). That is the emulator's
+  model, confirmed on a board on 2026-12-20: forty boot-line requests sent
+  in pairs, the second while the device answered the first, and forty
+  answers came back. The lane still sends one line and waits for the
+  answer, because it also runs here.
 
 ## What exists for tier D
 

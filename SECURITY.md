@@ -6,8 +6,10 @@ production HSM or CA.
 - Every key is a software key, in the simulator or made from the chip's
   random generator by the firmware at boot; it is extractable or exists for
   one boot. There is no secure key storage.
-- The firmware has run only under Renode. No physical STM32F469 has run it;
-  no panel has shown its screens; no touch controller has answered it.
+- The firmware has run on one board, once (2026-12-20): it booted, the
+  touch controller answered, and the checks that need no finger passed.
+  No finger has tapped it, and no eye has seen its screens on a panel.
+  Before that it had run only under Renode.
 - No secure channel and no tamper-evident audit has been implemented.
 - The firmware's PIN is fixed when its image is built and its clock counts
   from boot: a certificate it issues is dated from that clock.

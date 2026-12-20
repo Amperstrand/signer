@@ -18,8 +18,10 @@ about this project.
 
 > **Status: host-verified prototype, not production hardware.** The device
 > logic is `no_std` Rust that cross-compiles for `thumbv7em-none-eabihf`.
-> It runs in the simulator against a software key, and its firmware runs
-> under Renode; it has not run on the board. The keys are not yet protected
+> It runs in the simulator against a software key, its firmware runs
+> under Renode, and on 2026-12-20 it booted on one board (the checks that
+> need no finger; nobody has tapped or seen the panel yet). The keys are
+> not yet protected
 > by hardware, and nothing has been independently audited. See
 > [what is proven](#what-is-proven-and-what-is-not) and
 > [SECURITY.md](SECURITY.md).
@@ -175,7 +177,8 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 
 | Proven, by tests you can run | Not proven |
 |---|---|
-| No signature without an approval made on the device; there is no instruction a host can send to approve | That the STM32F469 board boots this code: it has run only under Renode |
+| No signature without an approval made on the device; there is no instruction a host can send to approve | A finger's tap approving on the board, and the panel showing the review: the touch controller answers there, but nobody has tapped and no eye has seen the panel |
+| The firmware boots on the board: on 2026-12-20 its image booted on an F469I-DISCO, the touch controller answered, and the 27 checks of the session that need no finger passed there ([what the board proves](docs/verification.md#what-the-board-proves)) | A second board: one was read |
 | Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
 | A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host and drawn by `trusted-display`, but no panel has shown them |
 | The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest (48 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
@@ -272,8 +275,9 @@ firmware/                 the STM32F469 firmware: console, panel, touch; and its
 
 ## Roadmap
 
-1. Run the firmware on the board. It exists and passes under Renode; it has
-   never been flashed. Then a real display and touch, and USB CCID.
+1. Run the firmware on the board: done once on 2026-12-20, without a
+   finger (it boots, the touch controller answers, the finger-free checks
+   pass). Next, a person's taps on the panel. Then USB CCID.
 2. Keys in hardware on the STM32F469, behind a storage path that is
    independently reviewed.
 3. A bootloader that verifies firmware manifests: image hash, rollback
