@@ -48,3 +48,26 @@ python3 tests/hardware/renode/console.py --touch none "$image"
 
 echo "renode-firmware: ten rounds of signing more on the same device"
 python3 tests/hardware/renode/soak.py "$image" 10
+
+# The soak's own negative, so that it is not a judge on parole: with a finger
+# whose first tap of every request lands on no button, it must pass and count
+# one retap per signature; with a finger no tap of which lands on one, it
+# must fail saying the screen is still a review with the PIN valid: a tap not
+# seen, which is not a session timed out. Both seen 2026-12-21, after `main`
+# and a two-line pull request each failed a round with 6982 and said no more.
+echo "renode-firmware: the soak's own negative: a finger that cannot tap"
+python3 tests/hardware/renode/soak.py "$image" 3 --finger first | python3 -c '
+import json, sys
+run = json.loads(sys.stdin.read().strip().splitlines()[-1])
+sys.exit(0 if run["all_passed"] and run["retapped"] == sum(run["signed"].values()) else 1)
+' || { echo "renode-firmware: a missed first tap was not retapped once per signature: $?" >&2; exit 1; }
+echo "renode-firmware: a missed first tap is retapped once per signature, and counted"
+# That run fails by design, and exits 1: kept (`|| true`), or set -e would end
+# the lane here without a word.
+missed=$(python3 tests/hardware/renode/soak.py "$image" 3 --finger never 2>/dev/null | tail -1 || true)
+if ! grep -q "'screen': 'review'" <<<"$missed" || ! grep -q "'pin': True" <<<"$missed"; then
+  echo "renode-firmware: with no tap landing, the soak did not say the screen is a review with the PIN valid" >&2
+  echo "$missed" >&2
+  exit 1
+fi
+echo "renode-firmware: with no tap landing, the soak says the screen is a review with the PIN valid"
