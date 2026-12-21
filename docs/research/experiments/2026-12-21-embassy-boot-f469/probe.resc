@@ -1,0 +1,25 @@
+:name: embassy-boot on an emulated STM32F469I-DISCO
+:description: v1 in the active slot asks for the image in the DFU slot. The bootloader swaps it in. v2 boots on trial and does not confirm itself. The bootloader swaps v1 back. v1 confirms itself and stays.
+
+using sysbus
+mach create "STM32F469I-DISCO"
+machine LoadPlatformDescription @../../../../tests/hardware/renode/stm32f469i-disco.repl
+sysbus LoadELF @target/thumbv7em-none-eabihf/release/boot
+sysbus LoadBinary @target/images/app-v1.bin 0x08040000
+sysbus LoadBinary @target/images/app-v2.bin 0x08080000
+
+showAnalyzer sysbus.usart3
+
+start
+sleep 10
+echo "a panic's line number with 0xDEAD above it, or 0 if none; the program counter"
+sysbus ReadWord 0x2002FF00
+sysbus.cpu PC
+echo "the state partition: its magic word (D0 is boot), then the words at 4, 8, 12, 16 and 20 bytes"
+sysbus ReadDoubleWord 0x08020000
+sysbus ReadDoubleWord 0x08020004
+sysbus ReadDoubleWord 0x08020008
+sysbus ReadDoubleWord 0x0802000C
+sysbus ReadDoubleWord 0x08020010
+sysbus ReadDoubleWord 0x08020014
+quit
