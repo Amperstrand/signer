@@ -1,0 +1,11 @@
+BOOTLOADER: nothing to do, booting the application
+APPLICATION v1: running for the first time; marking the DFU slot as an update and starting again from the bootloader
+BOOTLOADER: an update was pending; the two slots are swapped, booting what is now in the active one
+APPLICATION v2: TRIAL boot, after the swap; I do not confirm myself, and start again from the bootloader
+BOOTLOADER: an update was pending; the two slots are swapped, booting what is now in the active one
+APPLICATION v1: I am back: the trial was not confirmed and the bootloader reverted to me
+APPLICATION v1: I confirm myself; nothing more to do
+boot: 18656 bytes of flash
+app: 14436 bytes of flash
+embassy-boot-f469: no panic; the CPU is in the application; the state partition says boot, its progress erased
+embassy-boot-f469: embassy-boot swapped an application in, put the old one back after an unconfirmed trial, and settled: on an emulated chip

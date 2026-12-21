@@ -130,6 +130,10 @@ See [firmware-signing.md](firmware-signing.md). Which bootloader should do
 it, and what one release signing for every Amperstrand firmware would need,
 are compared, with no decision taken, in
 [the research of 2026-12-21](research/2026-12-21-bootloaders-and-release-signing.md).
+Of the candidates, `embassy-boot` has been run on this board's Renode
+platform with the stack this firmware already uses: it swapped an
+application in and put the old one back after an unconfirmed trial
+([the experiment](research/experiments/2026-12-21-embassy-boot-f469/README.md)).
 
 ## 5. Nostr signer — host application done
 

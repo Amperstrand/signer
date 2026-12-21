@@ -1,0 +1,8 @@
+# The same experiment with one mutation: the trial application (v2) is made to confirm itself with mark_booted(), so there is no unconfirmed trial to revert. run.sh must refuse it.
+# What the console said, after the trial boot (the first lines, of 856):
+APPLICATION v2: running
+APPLICATION v2: running
+APPLICATION v2: running
+# ...
+# run.sh exit status: 1. Its verdict:
+embassy-boot-f469: the console did not say exactly this, in this order: ['BOOTLOADER: nothing to do, booting the application', 'APPLICATION v1: running for the first time; marking the DFU slot as an update and starting again from the bootloader', 'BOOTLOADER: an update was pending; the two slots are swapped, booting what is now in the active one', 'APPLICATION v2: TRIAL boot, after the swap; I do not confirm myself, 
