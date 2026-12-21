@@ -42,6 +42,15 @@ milestone must make the private key non-extractable:
 - Option C: an external secure element with a documented, reviewed Rust
   driver.
 
+What readout protection buys on this chip is read from ST's documents in
+[the research of 2026-12-21](research/2026-12-21-hsm-practice-and-option-bytes.md#22-what-level-1-does-not-protect-on-this-family),
+and it is less than Option A assumes: under level 1 a debugger can still
+read SRAM, where the scalar is while it signs; the level can be glitched
+down with equipment that is not secret; and level 2, which ST calls
+mandatory for immutable code, is permanent. That weighs toward B or C, or
+toward keys that are per device, and it is the owner's to decide. It does
+not change the order.
+
 Acceptance: key material never appears in host memory or logs; a host
 compromise cannot export the CA key; independent review of the storage
 path. Until then, do not describe the device as hardware-backed. The
@@ -148,6 +157,11 @@ separate application; it must not reuse the CA parser. See
 
 ## 7. Hardening
 
+- The random generator: the firmware's blocking read resets it when an
+  error flag is set and carries on without a word said, and it does not
+  make the continuous comparison the manual leaves to software. The device's
+  key is made from it at every boot
+  ([the research of 2026-12-21, §2.5](research/2026-12-21-hsm-practice-and-option-bytes.md#25-the-random-generator)).
 - Audit records that cannot be rewritten. The chain is in every record, and
   `signer-cli audit verify` checks a log offline
   ([the story](stories/verify-the-audit-log.md)). What remains is what makes

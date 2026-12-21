@@ -48,7 +48,9 @@ pick by what you need.
 - **[Prior art](prior-art.md)**, the
   **[2026-12-19 research notes](research/2026-12-19-signer-prior-art.md)**,
   the **[review of a parallel session's work](research/2026-12-20-parallel-session-review.md)**
-  and the **[USB CCID transport decision](research/2026-12-20-usb-ccid-transport.md)**:
+  the **[USB CCID transport decision](research/2026-12-20-usb-ccid-transport.md)**,
+  the **[review of a second parallel session's work](research/2026-12-21-parallel-session-hsm-review.md)**
+  and **[what this chip's option bytes really do, and where the signer stands against HSM practice](research/2026-12-21-hsm-practice-and-option-bytes.md)):
   what was studied, what was chosen and why, with licences.
 
 ## I want to build on it
