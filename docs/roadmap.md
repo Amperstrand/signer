@@ -126,7 +126,10 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 counter policy, displays a semantic review, and returns a DER signature over
 SHA-256(manifest). What remains is bootloader integration: verify the image
 hash, enforce the counter in protected storage, and validate the signature.
-See [firmware-signing.md](firmware-signing.md).
+See [firmware-signing.md](firmware-signing.md). Which bootloader should do
+it, and what one release signing for every Amperstrand firmware would need,
+are compared, with no decision taken, in
+[the research of 2026-12-21](research/2026-12-21-bootloaders-and-release-signing.md).
 
 ## 5. Nostr signer — host application done
 
