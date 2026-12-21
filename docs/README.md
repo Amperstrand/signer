@@ -50,7 +50,8 @@ pick by what you need.
   the **[review of a parallel session's work](research/2026-12-20-parallel-session-review.md)**
   the **[USB CCID transport decision](research/2026-12-20-usb-ccid-transport.md)**,
   the **[review of a second parallel session's work](research/2026-12-21-parallel-session-hsm-review.md)**
-  and **[what this chip's option bytes really do, and where the signer stands against HSM practice](research/2026-12-21-hsm-practice-and-option-bytes.md)):
+  **[what this chip's option bytes really do, and where the signer stands against HSM practice](research/2026-12-21-hsm-practice-and-option-bytes.md)**
+  and **[bootloaders and release signing: Specter's, MCUboot, embassy-boot, and a scheme for every Amperstrand firmware](research/2026-12-21-bootloaders-and-release-signing.md)):
   what was studied, what was chosen and why, with licences.
 
 ## I want to build on it

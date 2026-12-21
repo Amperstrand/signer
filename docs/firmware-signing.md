@@ -38,6 +38,10 @@ verifies the image SHA-256, and enforces the counter against a monotonic
 value stored in protected flash. The host may distribute the manifest and
 signature; it never chooses the signed bytes.
 
+The other half — which bootloader verifies this, Specter's or an
+alternative, and what the manifest would need to serve several projects —
+is compared in [the research of 2026-12-21](research/2026-12-21-bootloaders-and-release-signing.md).
+
 ## Why the digest app is not enough
 
 `DigestApplication` is explicitly labeled **DIGEST ONLY**. Using it for a
