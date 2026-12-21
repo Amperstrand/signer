@@ -43,9 +43,29 @@ from cryptography.hazmat.primitives.asymmetric.utils import (  # noqa: E402
 )
 
 
+class Misses(console.ConsoleFinger):
+    """The judge's own negative: a finger the device cannot count a tap from.
+    `first`: the first tap of every request lands on no button, as a tap an
+    emulator missed leaves it; `never`: no tap lands on one. (3, 3) is a
+    corner of the panel, where no button is."""
+
+    def __init__(self, how):
+        super().__init__()
+        self.how = how
+        self.seen = 0
+
+    def press(self, device, at, ticks, what):
+        self.seen += 1
+        miss = self.how == "never" or self.seen % 2 == 1
+        return super().press(device, (3, 3) if miss else at, ticks, what)
+
+
 def main():
     image = sys.argv[1]
     rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 50
+    # `--finger first|never`: run with the finger above, for the lane that
+    # proves this soak catches a missed tap and says what the device shows.
+    how = sys.argv[sys.argv.index("--finger") + 1] if "--finger" in sys.argv else None
     pin = os.environ.get("SIGNER_PIN", "")
     if len(pin) < 4:
         raise SystemExit("set SIGNER_PIN to the PIN the image was built with")
@@ -68,20 +88,46 @@ def main():
         port = probe.getsockname()[1]
     renode = console.Renode(image, port)
     device = console.Device(renode.transport, tail=renode.tail)
-    finger = console.ConsoleFinger()
+    finger = Misses(how) if how else console.ConsoleFinger()
+
+    retapped = 0
+
+    def status():
+        """What the device says of itself: the screen and the PIN."""
+        try:
+            return json.loads(device.settle("S", quiet=0.2)[-1])
+        except Exception as error:  # noqa: BLE001
+            return {"screen": f"not read: {error!r}"[:160]}
 
     def sign(app, mech, payload):
         word, _ = device.submit(app, mech, payload)
         if word != 0x9000:
-            raise RuntimeError(f"submitting {app:02x}: {word:04X}")
-        finger.press(device, console.APPROVE, 6, "APPROVE")
-        finger.lift(device)
+            raise RuntimeError(f"submitting {app:02x}: {word:04X}; the device says {status()}")
+        # A tap counts when the device says so, not when the finger has been
+        # held for long enough on this side. The device reads its touch
+        # controller on its own tick, every 20 ms; an emulator starved of CPU
+        # gives it fewer ticks per second of this clock than a tap needs, and a
+        # tap nobody saw leaves the review waiting for a commit that then
+        # answers 6982 (2026-12-21: main and a two-line PR, both at round 8).
+        # A person at the bench looks at the screen and taps again. So does
+        # this, twice more at most; what the screen says at the end is kept.
+        nonlocal retapped
+        taps = 0
+        while status().get("screen") == "review" and taps < 3:
+            if taps:
+                retapped += 1
+            finger.press(device, console.APPROVE, 6, "APPROVE")
+            finger.lift(device)
+            taps += 1
+        seen = status()
+        if seen.get("screen") != "approved":
+            raise RuntimeError(f"committing {app:02x}: after {taps} tap(s) the device says {seen}")
         word, _ = device.apdu("80570000")
         if word != 0x9000:
-            raise RuntimeError(f"committing {app:02x}: {word:04X}")
+            raise RuntimeError(f"committing {app:02x}: {word:04X} after {taps} tap(s); the device says {status()}")
         word, out = device.result()
         if word != 0x9000 or not out:
-            raise RuntimeError(f"fetching {app:02x}: {word:04X}, {len(out)} bytes")
+            raise RuntimeError(f"fetching {app:02x}: {word:04X}, {len(out)} bytes; the device says {status()}")
         return out
 
     def expects(request, word):
@@ -158,6 +204,9 @@ def main():
                 "rounds": done,
                 "seconds": seconds,
                 "signed": signed,
+                # Taps a person at the bench would not have had to make: the
+                # emulator missed the first one. Zero on a machine that keeps up.
+                "retapped": retapped,
                 "failed": failed,
             }
         )
