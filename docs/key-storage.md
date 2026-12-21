@@ -15,6 +15,10 @@ non-extractable behind one of the options below.
 - Provide a `SignBackend` that performs P-256 with a software implementation
   but reads the scalar only inside the protected region.
 
+What this protects against on this chip, and what it does not (a debugger
+can still read SRAM under level 1; the level can be glitched down; level 2
+is permanent): [the research of 2026-12-21](research/2026-12-21-hsm-practice-and-option-bytes.md#2-the-chips-option-bytes-what-is-dangerous-and-what-is-not).
+
 **Pros:** no extra hardware; same board. **Cons:** the STM32F4 has no
 hardware ECC engine for P-256 signing in this crate; the scalar still exists
 in memory while signing, and RDP/PCROP must be reviewed against the exact
