@@ -34,11 +34,20 @@ is skipped by name ("no finger at the board"), and the session ends cleanly
 after the ones that need none. That is the mode for an unattended window;
 the Renode lane runs it once too, so the mode itself is proved.
 
+The audit records the device says over its console are kept, in the order
+it said them, and checked as a host collecting them would check them: each
+record says the tag of the record before it, and they must form one chain
+from the first. The check is written here from the documentation alone, with
+Python's `hashlib` and `json`, so it is a second implementation of the chain
+and not the device's own. The session also shows what the chain cannot see:
+a record changed on its way is found, and a log cut short at its end is not.
+
 The console takes one line at a time: each request waits for the device to
 finish its answer (the firmware's README says why).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import socket
@@ -58,6 +67,30 @@ TRACE = bool(os.environ.get("SIGNER_CONSOLE_TRACE"))
 
 class Ended(Exception):
     """The session cannot go on; `args[0]` says why."""
+
+
+def audit_chain_breaks(lines):
+    """Where a device audit log stops being one chain.
+
+    Each record is one line, as the device wrote it, ending in `prev_tag`:
+    the tag of the record before it. A record's own tag is
+    `SHA-256(tag before it || its whole line)`, and the first record's is
+    thirty-two zero bytes. Returns `(at, head)`: `at` the index of the first
+    line that is not a record or does not follow from the one before it
+    (`None` when every line does), and `head` the tag of the last line that
+    did: what an auditor keeps, since a log cut short at its end is one that
+    verifies, to another head.
+    """
+    tag = bytes(32)
+    for index, line in enumerate(lines):
+        try:
+            said = bytes.fromhex(json.loads(line)["prev_tag"])
+        except (ValueError, KeyError, TypeError):
+            return index, tag
+        if said != tag:
+            return index, tag
+        tag = hashlib.sha256(tag + line.encode()).digest()
+    return None, tag
 
 
 class Transport:
@@ -221,6 +254,8 @@ class Device:
         # On a board the device booted before the port was opened, and its
         # boot line is gone: it is asked for instead (`B`).
         self.booted_before = booted_before
+        # Every audit record the device said, in the order it said them.
+        self.audit_lines = []
 
     def boot(self):
         """The line the device said as it came up. Under Renode it is still
@@ -272,6 +307,8 @@ class Device:
             self.started = True
         if TRACE:
             print(f"    << {text[:150]}")
+        if text.startswith('{"seq":'):
+            self.audit_lines.append(text)
         return text
 
     def settle(self, request, quiet=0.6):
@@ -877,6 +914,29 @@ class Session:
         self.check("deauthenticates on request", word == 0x9000)
         word, _ = device.apdu("805002020400000020")
         self.check("and the PIN is needed again", word == 0x6982)
+
+        # ---- the audit, as a host collecting the console's lines has it
+        lines = device.audit_lines
+        broken, head = audit_chain_breaks(lines)
+        self.check("the audit records the device said form one chain", broken is None and bool(lines))
+        # The approval, changed on its way: found at the record after it.
+        # With no finger there is none, and the second record stands in.
+        at = next((i for i, line in enumerate(lines) if '"op":"approve"' in line), 1)
+        changed = list(lines)
+        start = changed[at].index('"decision":"') + len('"decision":"')
+        end = changed[at].index('"', start)
+        changed[at] = changed[at][:start] + "forged" + changed[at][end:]
+        self.check(
+            "a record changed on its way to the auditor is found",
+            audit_chain_breaks(changed)[0] == at + 1,
+        )
+        # The last record cut off: not found. The head is another one, and
+        # a head tag kept when the log was whole is what tells.
+        short_at, short_head = audit_chain_breaks(lines[:-1])
+        self.check(
+            "a log cut short at its end is not found: its head tag is what tells",
+            short_at is None and short_head != head,
+        )
 
 
 def main():

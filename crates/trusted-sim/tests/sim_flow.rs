@@ -124,6 +124,73 @@ fn the_audit_file_holds_the_lines_of_the_card() {
 }
 
 #[test]
+fn the_audit_file_a_simulator_writes_verifies_and_a_forgery_is_found() {
+    use trusted_core::audit::{verify_chain, ChainBreak, GENESIS_TAG};
+
+    // A signature, then a request the device refuses: both leave records.
+    let mut h = Harness::new("chain");
+    h.open();
+    let begin = [0x80u8, 0x50, 0x02, 0x02, 0x04, 0x00, 0x00, 0x00, 0x20];
+    let mut chunk = vec![0x80u8, 0x51, 0x00, 0x00, 0x20];
+    chunk.extend_from_slice(&[3u8; 32]);
+    assert_eq!(apdu(&mut h.sim, &begin).unwrap()[4..], [0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &chunk).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &[0x80, 0x52, 0x00, 0x00]).unwrap()[0], 1);
+    assert_eq!(h.console(r#"{"cmd":"approve"}"#), r#"{"event":"approved"}"#);
+    assert_eq!(
+        apdu(&mut h.sim, &[0x80, 0x57, 0x00, 0x00]).unwrap(),
+        vec![0x90, 0x00]
+    );
+    assert_eq!(apdu(&mut h.sim, &begin).unwrap()[4..], [0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &chunk).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &[0x80, 0x52, 0x00, 0x00]).unwrap()[0], 1);
+    assert_eq!(h.console(r#"{"cmd":"reject"}"#), r#"{"event":"rejected"}"#);
+
+    // The file, as the simulator wrote it, is one chain: it verifies to
+    // the head the device holds, which is not where a chain starts.
+    let text = std::fs::read_to_string(h.dir.join("audit.jsonl")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let head = verify_chain(&lines).expect("the file the simulator wrote verifies");
+    assert_ne!(head, GENESIS_TAG);
+    assert_eq!(head, h.sim.terminal.audit_head());
+
+    // The approval, read afterwards as a refusal: found at the line after
+    // it. The check needs nothing from the device: it is made on the file.
+    let at = lines
+        .iter()
+        .position(|line| line.contains(r#""op":"approve""#))
+        .expect("an approval was recorded");
+    let mut forged: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
+    forged[at] = forged[at].replace(r#""approved""#, r#""overruled""#);
+    assert_ne!(forged[at], lines[at]);
+    let forged = forged.iter().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(verify_chain(&forged), Err(ChainBreak::Link(at + 1)));
+}
+
+#[test]
+fn a_run_does_not_append_its_chain_to_a_log_that_already_holds_records() {
+    let mut h = Harness::new("append");
+    h.open();
+    let log = h.dir.join("audit.jsonl");
+    assert!(
+        std::fs::metadata(&log).unwrap().len() > 0,
+        "the first run wrote"
+    );
+    // A second device on the same path: refused, with the reason, and the
+    // first device's log untouched.
+    let before = std::fs::read(&log).unwrap();
+    let fixtures = h.dir.join("fixtures");
+    let again = Sim::new(fixtures.to_str().unwrap(), log.to_str().unwrap());
+    let refused = again.err().expect("a log that holds records is refused");
+    assert!(refused.contains("already holds records"), "{refused}");
+    assert_eq!(std::fs::read(&log).unwrap(), before);
+    // An empty file holds no record: a run takes it.
+    let empty = h.dir.join("empty.jsonl");
+    std::fs::write(&empty, "").unwrap();
+    assert!(Sim::new(fixtures.to_str().unwrap(), empty.to_str().unwrap()).is_ok());
+}
+
+#[test]
 fn the_card_surface_port_is_the_documented_default() {
     assert_eq!(CARD_PORT_DEFAULT, 7432);
     assert_eq!(trusted_sim::SIM_PIN, "123456");

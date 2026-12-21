@@ -455,7 +455,7 @@ mod tests {
     const BOOT: &str =
         "{\"event\":\"boot\",\"board\":\"test\",\"heap\":true,\"panel\":false,\"pin\":true}";
 
-    const PIN_OK: &str = "{\"seq\":1,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\"}";
+    const PIN_OK: &str = "{\"seq\":1,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\",\"prev_tag\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
 
     #[test]
     fn hexadecimal_round_trips_and_refuses_the_rest() {
@@ -849,6 +849,70 @@ mod tests {
         assert_eq!(console.host("A 80570000"), "R 6982\n");
     }
 
+    /// Say a line to the device, keeping what it says.
+    fn say(said: &mut String, console: &mut Console, line: &str) {
+        said.push_str(&console.host(line));
+    }
+
+    /// The audit records in what the device said, as the lines it said.
+    fn audit_lines(out: &str) -> Vec<&str> {
+        out.lines()
+            .filter(|line| line.starts_with("{\"seq\":"))
+            .collect()
+    }
+
+    #[test]
+    fn the_audit_records_the_console_says_form_one_chain() {
+        // A session over the console, with every line the device said kept:
+        // its answers to what the host sent, and what it said on its own
+        // when it was approved.
+        let (mut console, _, _) = console();
+        let mut said = String::new();
+        say(&mut said, &mut console, "A 00A4040005F054545001");
+        say(&mut said, &mut console, "A 8020000008313233343536FFFF");
+        say(&mut said, &mut console, "A 805002020400000020");
+        let mut request = String::from("A 8051000020");
+        request.push_str(&"ab".repeat(32));
+        say(&mut said, &mut console, &request);
+        say(&mut said, &mut console, "A 80520000");
+        said.push_str(&console.local(Action::Approve));
+        say(&mut said, &mut console, "A 80570000");
+        say(&mut said, &mut console, "A 80580000");
+        say(&mut said, &mut console, "A 80590000");
+        say(&mut said, &mut console, "A 805C0000");
+
+        let lines = audit_lines(&said);
+        let ops: Vec<&str> = lines
+            .iter()
+            .map(|line| line.split("\"op\":\"").nth(1).unwrap())
+            .map(|rest| rest.split('"').next().unwrap())
+            .collect();
+        assert_eq!(
+            ops,
+            [
+                "auth", "begin", "review", "approve", "sign", "complete",
+                // A logout is a cleanup, then the record that says it was one.
+                "cleanup", "auth",
+            ],
+            "{said}"
+        );
+        // Every record the device said follows from the one before it,
+        // from a first that says zero before it. The first line of the
+        // session says so, as the console's own test constant does.
+        assert!(lines[0].ends_with(&format!("\"prev_tag\":\"{}\"}}", "0".repeat(64))));
+        let head = trusted_core::audit::verify_chain(&lines).expect("one chain");
+        assert_ne!(head, trusted_core::audit::GENESIS_TAG);
+        // A record changed on its way to the auditor is found, at the line
+        // after it.
+        let mut changed: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
+        changed[2] = changed[2].replace("\"policy-allow\"", "\"forged\"");
+        let changed = changed.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(
+            trusted_core::audit::verify_chain(&changed),
+            Err(trusted_core::audit::ChainBreak::Link(3))
+        );
+    }
+
     #[test]
     fn the_audit_queue_is_bounded() {
         let tap = AuditTap::default();
@@ -866,6 +930,7 @@ mod tests {
                 signing: None,
                 ts_ms: 0,
                 ts_provenance: "test",
+                prev_tag: trusted_core::audit::GENESIS_TAG,
             });
         }
         let lines: Vec<String> = tap.0.lock().iter().cloned().collect();

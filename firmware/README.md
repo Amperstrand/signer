@@ -139,8 +139,8 @@ finds the package's first.
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
-./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 48, then ten rounds more
-./scripts/renode-serial.sh     # the board's way, without a board: 40 checks
+./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 51, then ten rounds more
+./scripts/renode-serial.sh     # the board's way, without a board: 43 checks
 SIGNER_PIN=<pin> python3 tests/hardware/renode/soak.py <image> 150   # a quarter of an hour of signing
 ```
 

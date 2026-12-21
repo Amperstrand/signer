@@ -1022,6 +1022,180 @@ async fn evidence_audit(
     w.check(format!("`{audit_log}` holds {}.", audit.describe()));
 }
 
+// --------------------------------------------------------- the audit chain
+
+/// The head tag the last command printed: `signer-cli audit verify` ends
+/// with it, and with `--json` it is the `head_tag` field.
+fn head_tag(w: &Story) -> String {
+    let stdout = &w.last().stdout;
+    if stdout.trim_start().starts_with('{') {
+        w.json()["head_tag"]
+            .as_str()
+            .expect("head_tag in the JSON")
+            .to_string()
+    } else {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("head tag: "))
+            .expect("the command printed a head tag")
+            .to_string()
+    }
+}
+
+#[then(expr = "I note the head tag")]
+async fn note_head_tag(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let head = head_tag(w);
+    assert_eq!(head.len(), 64, "a tag is thirty-two bytes in hexadecimal");
+    w.check(format!(
+        "The head tag is noted, to hold this log to later: `{head}`."
+    ));
+    w.head = Some(head);
+}
+
+#[then(expr = "the head tag is the one noted")]
+async fn head_tag_is_the_one_noted(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let head = head_tag(w);
+    assert_eq!(
+        Some(&head),
+        w.head.as_ref(),
+        "the head tag is not the one noted"
+    );
+    w.check("The head tag is the one noted: the same lines hash to the same tag.");
+}
+
+#[then(expr = "the head tag is another one")]
+async fn head_tag_is_another(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let head = head_tag(w);
+    assert_ne!(Some(&head), w.head.as_ref(), "the head tag did not change");
+    w.check(
+        "The head tag is another one. The chain did not see the change; \
+         the tag noted when the log was whole does.",
+    );
+}
+
+/// Read a log, change its lines, and write it back as a log: one record
+/// per line, everything not changed byte for byte as it was. Returns how
+/// many records it holds afterwards.
+fn edit_log(w: &Story, log: &str, edit: impl FnOnce(&mut Vec<String>)) -> usize {
+    let path = w.expand(log);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {log}: {e}"));
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    edit(&mut lines);
+    let mut out = lines.join("\n");
+    out.push('\n');
+    std::fs::write(&path, out).unwrap_or_else(|e| panic!("write {log}: {e}"));
+    lines.len()
+}
+
+/// The decision a record's line says, as the text between the quotes.
+fn decision_of(line: &str) -> String {
+    line.split("\"decision\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the record has a decision")
+        .to_string()
+}
+
+#[when(expr = "I change the decision of record {int} in {string} to {string}")]
+async fn change_decision(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    record: usize,
+    log: String,
+    decision: String,
+) {
+    w.begin(step);
+    let mut said = String::new();
+    let count = edit_log(w, &log, |lines| {
+        let line = &mut lines[record - 1];
+        said = decision_of(line);
+        *line = line.replace(
+            &format!("\"decision\":\"{said}\""),
+            &format!("\"decision\":\"{decision}\""),
+        );
+    });
+    w.note(format!(
+        "`{log}` is changed: record {record} said `{said}`; it is made to say `{decision}`. \
+         The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I remove record {int} from {string}")]
+async fn remove_record(w: &mut Story, step: &cucumber::gherkin::Step, record: usize, log: String) {
+    w.begin(step);
+    let count = edit_log(w, &log, |lines| {
+        lines.remove(record - 1);
+    });
+    w.note(format!(
+        "`{log}` is changed: record {record} is taken out. The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I reverse the records of {string}")]
+async fn reverse_records(w: &mut Story, step: &cucumber::gherkin::Step, log: String) {
+    w.begin(step);
+    let count = edit_log(w, &log, |lines| lines.reverse());
+    w.note(format!(
+        "`{log}` is changed: the records are reversed, the last first. The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I replace record {int} in {string} with the line {string}")]
+async fn replace_record(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    record: usize,
+    log: String,
+    text: String,
+) {
+    w.begin(step);
+    let count = edit_log(w, &log, |lines| lines[record - 1] = text.clone());
+    w.note(format!(
+        "`{log}` is changed: record {record} is replaced by the line `{text}`. \
+         The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I cut the last record off {string}")]
+async fn cut_last(w: &mut Story, step: &cucumber::gherkin::Step, log: String) {
+    w.begin(step);
+    let count = edit_log(w, &log, |lines| {
+        lines.pop();
+    });
+    w.note(format!(
+        "`{log}` is changed: the last record is cut off. The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I cut the first record off {string}")]
+async fn cut_first(w: &mut Story, step: &cucumber::gherkin::Step, log: String) {
+    w.begin(step);
+    let count = edit_log(w, &log, |lines| {
+        lines.remove(0);
+    });
+    w.note(format!(
+        "`{log}` is changed: the first record is cut off. The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I copy the log {string} to {string}")]
+async fn copy_log(w: &mut Story, step: &cucumber::gherkin::Step, from: String, to: String) {
+    w.begin(step);
+    let (from_path, to_path) = (w.expand(&from), w.expand(&to));
+    std::fs::copy(&from_path, &to_path).unwrap_or_else(|e| panic!("copy {from}: {e}"));
+    assert_eq!(
+        std::fs::read(&from_path).unwrap(),
+        std::fs::read(&to_path).unwrap(),
+        "the copy is not the log"
+    );
+    w.note(format!(
+        "`{to}` is a copy of `{from}`, to change while the original stays as the device wrote it."
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

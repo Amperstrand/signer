@@ -5,7 +5,7 @@ pick by what you need.
 
 ## I want to see it work
 
-- **[Walkthroughs](stories/README.md)**: seven user stories as they ran, with
+- **[Walkthroughs](stories/README.md)**: eight user stories as they ran, with
   the commands, what the device showed, and every check. Begin with
   [Review before signing](stories/review-before-signing.md), which has
   pictures of the display.

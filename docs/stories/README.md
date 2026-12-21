@@ -28,4 +28,5 @@ To try one yourself, build the project and copy the commands, replacing
 | [Issue a certificate](issue-a-certificate.md) | a request the device reads, reviews and turns into a certificate; policy and proof-of-possession refusals |
 | [Sign a digest](sign-a-digest.md) | the honest HSM-style operation: a digest approved as DIGEST ONLY |
 | [Use standard HSM tooling](use-standard-hsm-tooling.md) | `pkcs11-tool` and OpenSSL (provider and `openssl ca`) driving the key through PKCS#11 |
+| [Verify the audit log](verify-the-audit-log.md) | a log the device wrote verifying as one chain; a record changed, removed or reordered, found by line; and what the chain cannot see: a log cut short, or its last record changed |
 | [Talk to the card without the first-party client](talk-to-the-card-directly.md) | the protocol at the wire: no signature without approval, reject is final, no approve instruction, PIN lockout |

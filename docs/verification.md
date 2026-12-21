@@ -80,8 +80,8 @@ Renode's release and checked against the digest GitHub publishes for it:
   says it is up on the console, that it says so again later, and that the
   program counter is in the flash.
 - `./scripts/renode-firmware.sh` builds the signer image without the panel
-  and plays a session over its console: 48 checks, below, after checking the
-  image built without a PIN (5 checks).
+  and plays a session over its console: 51 checks, below, after checking
+  the image built without a PIN (5 checks).
 - `tests/hardware/renode/selftest_serial.py <image>` runs the same session
   through the serial-port code, over a pseudo-terminal bridged to Renode,
   with the taps asked for as a person would be asked: the board's way,
@@ -118,6 +118,7 @@ run the real tools against a simulator of their own and are rendered into the
 | [Issue a certificate](stories/issue-a-certificate.md) | 3 | OpenSSL verifies the issued certificate against the CA root and reads back its subject, issuer, CA:FALSE, key usage and SAN; a name outside the policy and a request altered after signing are refused |
 | [Sign a digest](stories/sign-a-digest.md) | 2 | the review says DIGEST ONLY; the raw signature verifies with the OpenSSL CLI after conversion to DER; a digest of the wrong length is refused |
 | [Use standard HSM tooling](stories/use-standard-hsm-tooling.md) | 9 | through PKCS#11: `pkcs11-tool` lists, exports the certificate and signs; the signature verifies with OpenSSL; a wrong PIN is refused; OpenSC's fork test passes; OpenSSL's provider loads the key, which it cannot print; it signs, and `openssl ca` issues a certificate that chains to the root |
+| [Verify the audit log](stories/verify-the-audit-log.md) | 5 | a log the device wrote verifies to a head tag, and again to the same one; a record changed, removed or reordered, a first record gone and a line that is not a record are each found, by line; and the limit, shown with the rest: a log cut short at its end, or with its last record changed, verifies, to another head |
 | [Talk to the card directly](stories/talk-to-the-card-directly.md) | 7 | the security rules at the wire: commit before approval is `6982`, reject then commit is `6985`, approval then commit returns a 64-byte result that verifies with the key read off the card, INS `0x54` is `6D00`, three wrong PINs lock the card, public keys can be read without a login and a logout closes the card; and the Python demonstration, written from the documentation alone, passes |
 
 In all of them, every signing operation is matched by exactly one approval in
@@ -133,8 +134,8 @@ simulator matches hardware, or anything about performance.
 
 | suite | count | proof |
 |---|---:|---|
-| `trusted-core` unit | 10 | approval-binding sensitivity, session wipe, clock provenance, stable error codes, DER signature conversion; every audit record is one line of JSON, with `null` where a field does not apply, and text that would break a line is escaped |
-| `trusted-core` integration | 8 | PIN before session, no sign before approval, reject/cancel terminal, cleanup deauth, timeout, backend failure leaves no result, public-key failure fails closed, self-verify error fails closed |
+| `trusted-core` unit | 24 | approval-binding sensitivity, session wipe, clock provenance, stable error codes, DER signature conversion; every audit record is one line of JSON, with `null` where a field does not apply, text that would break a line is escaped, and the tag of the record before it as the last field; the chain: a chain verifies to its head tag, a record changed, removed or reordered is found at the line after it, the first record must say zero before it, a line that is not a record as the device writes it is found, in seventeen ways (the tag missing, twice, not last, not hexadecimal; another field missing or out of order; a sequence that is not a number; an operation the device does not write; a value of another kind; something after the record; a line that only ends as one, which is not a one-record log); and every record of every kind, with every optional field set, is read as one; a value cannot counterfeit the field, a log written again by another tool is not the device's, and a log that continues another joins it by the head tag; and the limit, as a test: the last record changed, or a log cut short, verifies to another head |
+| `trusted-core` integration | 9 | PIN before session, no sign before approval, reject/cancel terminal, cleanup deauth, timeout, backend failure leaves no result, public-key failure fails closed, self-verify error fails closed; every record a terminal writes carries the tag of the one before it, through a wrong PIN, a signature, a rejection and a logout, and the lines the sink was given verify to the terminal's own head |
 | `trusted-backend` | 10 | sign/verify roundtrip, PIN enforcement and lockout, unknown key rejection, software vs generated origin, virtual-card session semantics, mock failure injection |
 | `trusted-ca` | 14 | good CSR, unsupported extension, wrong SAN, missing KU, malformed DER, tampered PoP, DER signature roundtrip, KU parser, strict subject/DNS, byte-identical TBS, long-form TLV writer |
 | `trusted-firmware` | 3 | good manifest review/sign, target/size/counter policy, malformed magic/version/trailing/non-printable rejection |
@@ -142,22 +143,22 @@ simulator matches hardware, or anything about performance.
 | `trusted-satochip` | 3 | Nostr APDU shapes, bypass response parsing, backend routing to a mock card |
 | `trusted-ui` unit | 1 | the display turns to the next page of a review and no further, and stays put without a layout |
 | `trusted-display` unit | 11 | a review is shown in full: every field's value lines join back to its value, a page never ends on a field's name, and a 600-character value ends on screen; characters outside printable ASCII are a `?`; a wrap drops nothing and breaks prose after a space; titles, bands and every failure code take one line; only the buttons take a touch, not the edges of the panel nor the gap between them; a tap is a finger that stays on one button for several samples, made on the page it went down on: a finger at rest across a change of page taps nothing, and nor does one that goes down on one review and comes up on another; a default pointer is a new one; ink lands where the layout says and nowhere in the margins |
-| `trusted-card` integration | 12 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON; automatic approval does nothing until it is switched on; the display opens a review on its first page and does not follow the host's page reads |
-| `trusted-card` soak | 1 | a thousand rounds on one card, in a process whose allocator counts the bytes live: each round a digest signature verified with the backend, every third round also a certificate and a manifest, and each round ending in a logout, a refusal before the PIN and a login; one approval for every signature; and the same number of bytes live after every round. Writing it found the card keeping the storage of its last result after a logout (`Vec::clear` keeps the allocation), with its size following that result; fixed, and the test fails on the old line |
-| `trusted-sim` integration | 3 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session; the documented defaults |
+| `trusted-card` integration | 12 | the card with no simulator: CA, digest, firmware-manifest and Nostr flows; PIN try counter and lockout; no APPROVE APDU; malformed Lc and wrong CLA; a result ends with its session; reject and cancel are terminal; public keys are read without the PIN and sign nothing; `TT_DEAUTH` ends the result, the session and the PIN state; every audit line is JSON, and the log is one chain through a signature, a request superseded, a refusal and a logout, to the head the terminal holds; automatic approval does nothing until it is switched on; the display opens a review on its first page and does not follow the host's page reads |
+| `trusted-card` soak | 1 | a thousand rounds on one card, in a process whose allocator counts the bytes live: each round a digest signature verified with the backend, every third round also a certificate and a manifest, and each round ending in a logout, a refusal before the PIN and a login; one approval for every signature; the audit of every round continuing the chain of the round before, so that a thousand rounds are one chain; and the same number of bytes live after every round. Writing it found the card keeping the storage of its last result after a logout (`Vec::clear` keeps the allocation), with its size following that result; fixed, and the test fails on the old line |
+| `trusted-sim` integration | 5 | the console drives the local actions and writes a PNG; the audit file holds one JSON line per record of a signing session, and the file a simulator writes verifies as one chain to the head the device holds, with an approval changed afterwards found at the next line; a run refuses an audit path that already holds records, and leaves the log untouched; the documented defaults |
 | `trusted-sim` card surface | 2 | an idle connection does not block another; both reach the same card; and an APDU is answered at once: fifty round trips in well under half a second. The simulator used to write each answer as two small writes and wait, on Nagle's algorithm, about 40 ms for the host's acknowledgement of the first, which every exchange in every test and story paid; with the old answer put back it takes two seconds |
 | `trusted-client` unit | 2 | the session codes match the device's definitions; review pages parse, and a page must repeat the header of the review it belongs to |
 | `trusted-pkcs11` unit | 8 | complete, non-NULL function list reporting 2.40 with the signer entries wired in; PIN padding and length rules; login and refusal return values; fail-closed classification; a hash is reduced to the order of the curve |
 | `trusted-pkcs11` fork | 1 | with the module started by the process, as a host that loads it has it: a child that only finalizes, and one that signs with the session it inherited, leave the parent's simulator, its files and its login alone; a child that initializes gets a module of its own. Each child that fails turns the test's failure (a panic in a forked child would otherwise be swallowed by its copy of the test harness), and with either check removed the test fails |
 | `trusted-pkcs11` cycles | 1 | thirty cycles of loading, using and unloading the module in one process, as a CA that re-reads its configuration does: each starts exactly one simulator (the kernel's count of the process's children), signs three digests that verify under the device's key, and ends it; none is left behind. With the module forgetting its adapter instead of dropping it, it fails on the first cycle |
 | `trusted-pkcs11` integration (`cryptoki`) | 1 | through the standard Rust client: token flags and ECDSA-only mechanisms; a listing in a stable order; no signature before login; wrong PIN refused and NUL-padded PIN accepted; login is token-wide; exactly one device signature per client signature; certificate key verifies the raw signature, also for a 20-byte and a 64-byte hash; the public key is the device's and a certificate of another key is refused; logout and last-session logout, which end the login on the device too |
-| `signer-firmware` unit | 13 | the firmware's console around a card, with no hardware. Nine run in each of two builds, with and without `test-touch`, three belong to the build with it and one to the build without: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), a finger resting where approve will be before the review appears approves nothing when it is lifted, and a request the host replaces under a finger is not approved by its release; the device says its boot line again when asked, and asking changes nothing; and without the feature the console takes no touch |
+| `signer-firmware` unit | 14 | the firmware's console around a card, with no hardware. In each build: the audit records the console says form one chain, from a first that says zero before it, and one changed on the way is found at the line after it. Nine run in each of two builds, with and without `test-touch`, three belong to the build with it and one to the build without: bytes become lines (split reads, two lines in one read, not text, a line too long refused whole); the device answers each APDU with its status word and data, then its audit record and a screen that changed; the card has no Nostr key, so a Nostr request is unsupported; the session timeout ends a session that was left open, leaves nothing to approve or fetch, and takes the PIN with it; the audit queue is bounded; with `test-touch`, a finger put down through the console is a finger (one tick is not a tap, a slide off the button is not, the edges are not, three ticks on approve are), a finger resting where approve will be before the review appears approves nothing when it is lifted, and a request the host replaces under a finger is not approved by its release; the device says its boot line again when asked, and asking changes nothing; and without the feature the console takes no touch |
 | `signer-firmware` soak | 1 | five hundred sessions through the console, with `test-touch`, in a process whose allocator counts: each round a digest, every other round also a certificate (its page turned with a tap and approved from the second) and a manifest, twenty idle ticks with the display laid out on each, and the redraw after every line as the firmware's loop does; after every round from the third the same number of bytes is live. With an allocation leaked in the redraw it fails on the first round |
 | `signer-stories` unit | 9 | every row of a step's table is checked, the first included (it used to be skipped as a header, so 15 checks in six walkthroughs were not being made, and each walkthrough showed one check fewer than its table had rows); the walkthrough renderer: placeholders replace per-run values; OpenSSL's names read the same whichever version printed them, and so does `pkcs11-tool`'s listing; audit records are counted, and a line that is not one JSON record is an error; the background is shown once and blank lines collapse; link anchors |
 | `signer-stories` features | 2 | every feature file parses and has scenarios with steps; every tag that names a tool is one the runner knows, and every scenario whose steps run a tool that may not be installed carries that tag, read with the parser the runner reads them with |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 130 Rust tests, plus the 29 story scenarios (237 steps). The total is
+Total: 149 Rust tests, plus the 34 story scenarios (304 steps). The total is
 what `scripts/test-count.py` reads from the build (a test that runs in more
 than one build is counted once), and the gate fails if this line says
 otherwise; the rows above are kept by hand, in the grouping of their suites.
@@ -227,7 +228,12 @@ On a host with Renode 1.16.1, `./scripts/renode-smoke.sh` passes and
 - it has no Nostr key to publish, as the firmware is built;
 - after each signature the audit holds exactly one `sign` record, and every
   record says the clock is no wall clock;
-- deauthentication ends the login, and the PIN is needed again.
+- deauthentication ends the login, and the PIN is needed again;
+- the audit records it said over its console form one chain, from a first
+  that says zero before it. The check is a second implementation of the
+  chain, written in Python from the documentation, and it shows the limit
+  too: a record changed on its way is found, and a log cut short at its end
+  is not (its head tag is what tells).
 
 The image built without a PIN is checked first (`no_card.py`, 5 checks):
 it says at boot that it has no PIN, then why it has no card, and it answers
@@ -249,7 +255,7 @@ only as far as it can be without a board:
 `selftest_serial.py` runs the session over a pseudo-terminal bridged to
 Renode, with the image booted before the port was opened (its boot line
 missed, as it is after a flash), and the taps asked for as a person would
-be asked and then made through the console. It passes 40 checks and reports
+be asked and then made through the console. It passes 43 checks and reports
 the two that need uncontrolled touches as skipped. A PIN the device refuses
 ends the session at once with the reason. It has not been run against a
 board.
@@ -318,7 +324,7 @@ that need a finger are skipped by name ("no finger at the board"), and
 the host ends each request the way a host may, by rejecting it — which
 adds a check a person's run has not: that a rejected request signs
 nothing and that nothing was signed for it. Read from the lane's run of
-2026-12-20: 31 checks pass, 20 are skipped by name, `all_passed: true`.
+2026-12-21: 34 checks pass, 20 are skipped by name, `all_passed: true`.
 The Renode lane runs that mode once on every push, so the mode is proved
 before a board needs it.
 
@@ -333,7 +339,10 @@ before a board needs it.
   (the board ran a development PIN fixed at build); a hardware-backed key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
-- Tamper-evident audit storage.
+- Audit storage that cannot be rewritten. The chain in the records finds one
+  changed, removed or reordered among those kept; it is not signed, nothing
+  anchors its head (a log cut short at its end verifies), and the firmware's
+  records last only until they are read off its console.
 - PKCS#11 is a read-only simulator module; production middleware and hardware are not exercised.
 - Satochip-backed Nostr keys; OpenPGP signing.
 - Resistance to physical attacks, fault injection, or side channels.
@@ -350,6 +359,11 @@ the step that made it and rerun with `cargo test -p signer-stories -- --name
 - **Digest signature**: [Sign a digest](stories/sign-a-digest.md) converts the
   raw `r||s` to DER with OpenSSL's ASN.1 template and verifies it with the
   OpenSSL CLI against the CA public key.
+- **The audit chain**: [Verify the audit log](stories/verify-the-audit-log.md)
+  checks a log the device wrote, then one with a record changed, removed or
+  reordered, and shows what verifies that should not. The Renode lane
+  checks the records a firmware image says over its console, with a second
+  implementation of the chain.
 - **No host approval**: [Talk to the card directly](stories/talk-to-the-card-directly.md)
   sends INS `0x54` and gets `6D00`, and shows that committing before the
   device approves is `6982`. The demo asserts the same.

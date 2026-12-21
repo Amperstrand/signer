@@ -51,7 +51,7 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 
 - `firmware/stm32f469` is the signer: the card behind a serial console, its
   display on the panel, approval on the touch controller. Its console
-  protocol is tested on the host, and the signer image passes 48 checks
+  protocol is tested on the host, and the signer image passes 51 checks
   under Renode (`scripts/renode-firmware.sh`), where it makes a key,
   answers the card protocol, approves on a tap and signs a digest, a
   certificate and a manifest.
@@ -148,7 +148,11 @@ separate application; it must not reuse the CA parser. See
 
 ## 7. Hardening
 
-- Hash-chained, authenticated audit records in a reserved flash sector.
+- Audit records that cannot be rewritten. The chain is in every record, and
+  `signer-cli audit verify` checks a log offline
+  ([the story](stories/verify-the-audit-log.md)). What remains is what makes
+  it matter: the reserved flash sector, and an anchor for the chain's head,
+  without which a log cut short at its end verifies.
 - Secure messaging on the APDU surface (SCP02-style or ECDH+AES).
 - PIN entry on the device, never through the host.
 - Anti-rollback / monotonic counter for release signatures.

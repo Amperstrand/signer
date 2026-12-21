@@ -43,6 +43,8 @@ pub struct Story {
     pub scenario: String,
     /// The review the device last showed.
     pub review: Option<trusted_client::Review>,
+    /// The head tag of an audit log a step noted, to compare with later.
+    pub head: Option<String>,
     screenshots: usize,
 }
 
@@ -268,6 +270,7 @@ impl Default for Story {
             feature_file: String::new(),
             scenario: String::new(),
             review: None,
+            head: None,
             screenshots: 0,
         }
     }

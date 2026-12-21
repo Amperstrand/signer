@@ -33,7 +33,9 @@ CLI copies into `DIR` what the run left behind:
 Commands that print JSON add `"evidence_dir"` to their output. The audit log
 is the proof of what happened: a signature is one `"op":"sign"` record with
 one `"op":"approve"` record before it, and a refusal is a `"decision":"reject…"`
-record with no signature.
+record with no signature. Each record carries the hash of the one before it,
+so the log can be checked for changes later
+([Checking an audit log](#checking-an-audit-log)).
 
 ```console
 $ target/debug/signer-cli digest --hash <64 hex digits> --evidence-dir evidence
@@ -126,6 +128,38 @@ key usage. The JSON output holds `certificate_der`, `certificate_len`,
 
 Walkthrough: [Issue a certificate](stories/issue-a-certificate.md).
 
+## Checking an audit log
+
+```bash
+target/debug/signer-cli audit verify evidence/audit.jsonl
+target/debug/signer-cli audit verify --json evidence/audit.jsonl
+```
+
+Each record of the device's audit log carries the tag of the record before
+it, so a log can be checked without the device: this command starts no
+simulator. It recomputes the chain from the lines and prints the head tag;
+or the first line that does not follow from the one before it, and exits 1.
+
+```console
+$ target/debug/signer-cli audit verify evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <64 hex digits>
+$ sed -i '4s/"approved"/"overruled"/' evidence/audit.jsonl
+$ target/debug/signer-cli audit verify evidence/audit.jsonl
+signer-cli: evidence/audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it
+```
+
+It finds a record changed, removed or reordered among the lines it is given,
+and a line that is not a record as the device writes one: its twelve fields
+in their order, each a number, a string or `null`, and last the tag. A line
+that only ends as a record is not one. It does not find a
+log cut short at its end, nor one rewritten from its first line: both
+verify, to another head tag. Keep the head tag when a log is taken, and hold
+the next one to it; that is the only thing that tells.
+
+The JSON output holds `verified`, `records` and `head_tag`. Walkthrough:
+[Verify the audit log](stories/verify-the-audit-log.md).
+
 ## Keys and status
 
 ```bash
@@ -153,6 +187,10 @@ pkcs11-tool --module target/debug/libtrusted_pkcs11.so --list-slots
 `signer-cli` itself has no option to attach to a running simulator: its
 approval goes through the console, which belongs to the process that started
 the simulator.
+
+Each run needs its own `--audit` file. A log is one device's, from its first
+record, and each run makes a new device: the simulator refuses a path that
+already holds records, rather than append one chain to another.
 
 ## Security notes
 

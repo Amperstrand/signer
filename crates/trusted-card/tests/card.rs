@@ -257,6 +257,50 @@ fn the_audit_log_is_valid_json_on_every_line() {
 }
 
 #[test]
+fn the_audit_log_forms_one_chain_through_a_signature_a_refusal_and_a_logout() {
+    let mut h = Harness::new();
+    digest_flow(&mut h);
+    // A second request, refused on the device, then the host's logout.
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    assert_eq!(h.chunk(&[0xCD; 32]).unwrap(), vec![0x90, 0x00]);
+    h.review().unwrap();
+    h.card.reject().unwrap();
+    assert_eq!(h.commit().unwrap_err(), 0x6985);
+    assert_eq!(h.send(&[0x80, 0x5C, 0x00, 0x00]).unwrap(), vec![0x90, 0x00]);
+
+    let lines = h.log.lines();
+    let ops: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            value["op"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(
+        ops,
+        [
+            "auth", "begin", "review", "approve", "sign", "complete",
+            // The request before was still open: the new one ends it, and
+            // says so.
+            "cancel", "begin", "review", "reject", "cleanup", "auth"
+        ],
+        "{lines:?}"
+    );
+    // The refusal and the logout are links like the rest: the whole of it
+    // is one chain, verifying to the head the terminal holds.
+    let refs = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    let head = trusted_core::audit::verify_chain(&refs).expect("one chain");
+    assert_eq!(head, h.card.terminal.audit_head());
+    // A record removed leaves the next not following from the one before.
+    let mut removed = refs.clone();
+    removed.remove(2);
+    assert_eq!(
+        trusted_core::audit::verify_chain(&removed),
+        Err(trusted_core::audit::ChainBreak::Link(2))
+    );
+}
+
+#[test]
 fn automatic_approval_exists_only_when_it_is_built_in() {
     let mut h = Harness::new();
     // This crate is built with the feature for the simulator's sake, and the
