@@ -328,13 +328,68 @@ nothing and that nothing was signed for it. Read from the lane's run of
 The Renode lane runs that mode once on every push, so the mode is proved
 before a board needs it.
 
+### 2026-12-21: the panel, photographed
+
+Run again on 2026-12-21, 23:27–23:36Z, on the same seat and board (the
+PCB revision again not read: nobody was at the board, and the camera does
+not reach the silkscreen). The image: the panel shape, release, built with
+a development PIN, flashed over ST-Link with verification; 142 KiB of
+flash; its SHA-256:
+
+```text
+fd1790786ed7d5bf28f9704a80ecb4d0ba890959359bc5f1bb3ab7ba5de7dd38  signer-firmware (ELF)
+33f6781cc1fb4f13918e631c0f2563ec5a83ec308e22590179659b71b70d631d  signer-firmware.bin
+```
+
+The build is reproducible: built again from the same tree (`f98e245`,
+toolchain 1.100.1) with the same PIN, the ELF is byte for byte the same.
+
+What the device said at boot, read from a port opened before the reset:
+
+```json
+{"event":"boot","board":"STM32F469I-DISCO","version":"0.1.0","profile":"release","heap":true,"panel":true,"pin":true,"touch":true}
+```
+
+The session ran twice, both times `console.py --no-renode --port ... --touch
+none`, both times to its end: **34 checks passed, none failed, 20 skipped
+by name** (`all_passed: true`) — the first board run of that mode, and the
+count the Renode lane's run of 2026-12-21 gives. The second run added a
+pause after each review, so that the bench camera on the seat could
+photograph it; the pauses changed no outcome.
+
+**The panel shows what `trusted-display` draws.** Each page the session
+put up was photographed, and is on one sheet,
+[`docs/evidence/2026-12-21-board-panel.jpg`](evidence/2026-12-21-board-panel.jpg):
+each page turned upright and scaled, nothing else changed.
+
+| page, as the session reached it | what the panel showed |
+|---|---|
+| after boot | the title bar **Trusted signer**, the band **Ready**; `Device CA (software key, new at every boot)`; `PIN` |
+| the digest request | **Digest signing request**; *Signing key* — id 1, and four bytes of its SHA-256; *Operation* — `Sign a 32-byte digest (always sha256)`; *Digest (hex)* — all 32 bytes, wrapped onto a second line; *Coverage* — `DIGEST ONLY - the terminal has NOT seen any content`; **REJECT** in red, **APPROVE** in green |
+| the certificate request | **Certificate issuance request**, the band *Content approval*; *Signing key*, *CA (issuer)*, *Subject CN*, *Subject DN*, *Sans*, *Public key* (`EC P-256`), *Key fingerprint* — wrapped onto two lines; *Validity* — the device's clockless dates, `1970-01-01T…`; *Key usage* — `digitalSignature`; `Page 1/2`; **PREV** greyed, **NEXT** live, **REJECT**, **APPROVE** |
+| the firmware manifest | **Firmware release signing**; *Signing key*, *Object*, *Version*, *Image size*, *Image SHA-256* — wrapped onto two lines, *Developer*; the payload in hex; **REJECT**, **APPROVE** |
+| after each rejection | **Rejected**; the band **No signature was produced**; `rejected by host (host can only say no)` |
+
+No field was clipped: the long values wrap. The body text is small (the
+panel is 480 pixels wide); it reads in the photograph at two and a half
+times magnification, and whether it reads at arm's length is for a person
+at the panel to say.
+
+Seen once, and for the owner to judge rather than this page to call right
+or wrong: after the session's deauthentication the panel was still on
+**Rejected**, the last request's page.
+
+Not shown, because nobody was at the board: a tap. No page beyond the
+first of the certificate (NEXT needs a finger), no approval, no signature.
+
 ## What is not proven
 
-- That a finger's tap approves on the board, and that the panel shows the
-  review: the touch controller answers and the session's tap-free checks
-  pass there, but nobody has tapped, and no eye has seen the panel. Taps
-  and the panel are tested where their primitives live, in the board
-  support package's own HIL; the signer uses those primitives.
+- That a finger's tap approves on the board: nobody has tapped. The panel
+  does show the review — photographed on 2026-12-21, above — and the touch
+  controller answers; what a person at the panel judges of legibility,
+  angle and flicker, a camera does not show. Taps are tested where the
+  primitive lives, in the board support package's own HIL; the signer uses
+  that primitive.
 - USB/CCID enumeration; a wall clock on the device; a PIN set on the device
   (the board ran a development PIN fixed at build); a hardware-backed key.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
