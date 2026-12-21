@@ -195,7 +195,7 @@ anything USB.
    be asked to make are reported as skipped. With nobody at the board, say
    so: `--touch none` skips every check that needs a finger by name, ends
    each request with a host's rejection, and ends cleanly after the ones
-   that need none (31 pass under Renode, 20 skipped by name;
+   that need none (34 pass under Renode, 20 skipped by name;
    [verification.md](../docs/verification.md#what-the-board-proves)).
    The Renode lane runs that mode once too, so it is proved before a
    board needs it.
