@@ -358,9 +358,11 @@ pause after each review, so that the bench camera on the seat could
 photograph it; the pauses changed no outcome.
 
 **The panel shows what `trusted-display` draws.** Each page the session
-put up was photographed, and is on one sheet,
+put up was photographed — the bench camera on the seat, its method in
+`Amperstrand/conwrt-bench`'s `tools/panel-camera.sh` — and is on one sheet,
 [`docs/evidence/2026-12-21-board-panel.jpg`](evidence/2026-12-21-board-panel.jpg):
-each page turned upright and scaled, nothing else changed.
+each 1920×1440 frame taken with the lens at two and a half times zoom, turned
+upright and scaled, nothing else changed.
 
 | page, as the session reached it | what the panel showed |
 |---|---|
@@ -371,8 +373,8 @@ each page turned upright and scaled, nothing else changed.
 | after each rejection | **Rejected**; the band **No signature was produced**; `rejected by host (host can only say no)` |
 
 No field was clipped: the long values wrap. The body text is small (the
-panel is 480 pixels wide); it reads in the photograph at two and a half
-times magnification, and whether it reads at arm's length is for a person
+panel is 480 pixels wide); it reads in a photograph taken at that zoom, and
+whether it reads at arm's length is for a person
 at the panel to say.
 
 Seen once, and for the owner to judge rather than this page to call right
@@ -435,3 +437,8 @@ the step that made it and rerun with `cargo test -p signer-stories -- --name
 - **The firmware on an emulated chip**: `./scripts/renode-firmware.sh`
   prints one line per check; `SIGNER_CONSOLE_TRACE=1` in front of it shows
   every line of the console.
+- **The panel on the board**: [the record above](#what-the-board-proves) names
+    the image by its hash; the session is `console.py --no-renode --port …`
+    under a hold on the seat, and the pages are photographed with the bench
+    camera (`Amperstrand/conwrt-bench`, `tools/panel-camera.sh`). The sheet is
+    [docs/evidence/2026-12-21-board-panel.jpg](evidence/2026-12-21-board-panel.jpg).
