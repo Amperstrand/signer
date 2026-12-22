@@ -124,12 +124,19 @@ build come from a tool, never from a note; the count of tests does.
 - Under Renode the firmware image boots, answers its console, approves on
   a tap fed over that console, and signs. That proves the firmware's logic
   on an emulated chip: not the panel, the touch controller, the SDRAM, the
+  USB, or the board.
 - On the board (2026-12-20, one F469I-DISCO, a window the owner granted):
   the image boots, says its boot line with `touch: true`, and the 27
   checks of the session that need no finger pass; a line sent while the
   device transmits is received there. No finger has tapped and no eye has
   seen the panel: those are tested where the primitives live, in the BSP's
   HIL, not re-tested here.
+- On the board (2026-12-21, the same board): the panel shows the pages
+  `trusted-display` draws — Ready, the three reviews, Rejected — with
+  every field on the page and the long values wrapped; photographed by the
+  bench camera, not judged by a person (`docs/verification.md`). The
+  session with no finger passes 34 of 34, 20 skipped by name. Still no
+  finger: no tap, no page past the first of a review, no signature.
 - Nothing with `test-touch` or `test-auto-approve` in it is an image for a
   board. The gate refuses both.
 - Do not call a key hardware-backed until the storage path is implemented
