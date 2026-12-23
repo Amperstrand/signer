@@ -305,14 +305,15 @@ async fn main(_spawner: Spawner) {
         let bytes = sdram.into_bytes();
         const FRAME: usize = FB_WIDTH as usize * FB_HEIGHT as usize * 4;
         let (frame, _behind) = bytes.split_at_mut(FRAME);
-        let display = DisplayCtrl::new(
+        let display = DisplayCtrl::try_new(
             frame,
             p.LTDC,
             p.DSIHOST,
             p.PJ2,
             p.PH7,
             BoardHint::ForceNt35510,
-        );
+        )
+        .expect("display init");
         let i2c = embassy_stm32::i2c::I2c::new_blocking(
             p.I2C1,
             p.PB8,
