@@ -328,6 +328,16 @@ nothing and that nothing was signed for it. Read from the lane's run of
 The Renode lane runs that mode once on every push, so the mode is proved
 before a board needs it.
 
+The image above was put back on 2026-12-21, under the owner's word of the
+night before ("see if there is a window … test the board through
+labgrid"), after the two board support packages' batteries had used the
+same board: the same file, `signer-firmware.bin` with the SHA-256 above,
+"Flash written and verified". The session in that mode, on that image,
+with the harness at `47722b2`, passed 31 checks with the same 20 skipped
+by name, `all_passed: true` — so the board carried again the image named
+above, and that was read from the board, not assumed. The photographed
+run below, later the same day, flashed its own image in its turn.
+
 ### 2026-12-21: the panel, photographed
 
 Run again on 2026-12-21, 23:27–23:36Z, on the same seat and board (the
