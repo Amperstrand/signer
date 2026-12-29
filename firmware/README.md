@@ -4,10 +4,12 @@
 the card (`trusted-card`) behind a serial console, its display on the
 board's panel, and approval on the touch controller.
 
-> **It ran on a board on 2026-12-20**: the image booted, its boot line said
-> the touch controller answered, and the checks of the session that need no
-> finger passed there; no finger has tapped and no eye has seen the panel.
-> Before that it had run only under Renode, on an emulated Cortex-M4 with
+> **It ran on a board on 2026-12-20 and 2026-12-21**: the image booted, its
+> boot line said the touch controller answered, the checks of the session
+> that need no finger passed there (34 on the second day), and the panel
+> showed every page the session put up, photographed by the bench camera;
+> no finger has tapped. Before that it had run only under Renode, on an
+> emulated Cortex-M4 with
 > the chip's clock controller, random generator, timer and one UART, and
 > none of the board's own parts. What the board proves, and what it does
 > not, is in [the verification page](../docs/verification.md#what-the-board-proves);

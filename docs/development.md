@@ -61,7 +61,10 @@ It runs, in order:
 6. A check that the walkthrough pages in `docs/stories/` match a fresh run.
 
 Everything the gate needs is built locally under `target/`. Run it before
-pushing; CI runs the same steps.
+pushing, and quote the run in the pull request: CI runs the same steps,
+but on a push to `main` only and never on a pull request — the repository
+is public and has runners of its own, and a pull request runs its own copy
+of the workflow.
 
 ## The test tiers
 
