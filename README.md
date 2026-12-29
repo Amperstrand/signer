@@ -16,15 +16,16 @@ every HSM offers. The CA key is also reachable through standard PKCS#11
 tooling, so `pkcs11-tool` and OpenSSL can use it without knowing anything
 about this project.
 
-> **Status: host-verified prototype, not production hardware.** The device
-> logic is `no_std` Rust that cross-compiles for `thumbv7em-none-eabihf`.
-> It runs in the simulator against a software key, its firmware runs
-> under Renode, and on 2026-12-20 it booted on one board (the checks that
-> need no finger; nobody has tapped or seen the panel yet). The keys are
-> not yet protected
-> by hardware, and nothing has been independently audited. See
-> [what is proven](#what-is-proven-and-what-is-not) and
-> [SECURITY.md](SECURITY.md).
+> **Status: an experiment — a host-verified prototype, not a product, and
+> not an audited HSM.** The device logic is `no_std` Rust that
+> cross-compiles for `thumbv7em-none-eabihf`. What mostly works is the
+> simulator on your desk and the firmware under Renode, both against a
+> software key. On the board (one STM32F469I-DISCO) the image boots, its
+> panel shows every page, and the session that needs no finger passes — but
+> **no finger has tapped it and nothing has signed on hardware**, and no
+> key is protected by hardware. [What works, and what does
+> not](#what-works-and-what-does-not) has the tiers, the device record and
+> the open problems; [SECURITY.md](SECURITY.md) has the limits.
 
 ## Why
 
@@ -187,14 +188,25 @@ fine for trying things out. To keep one identity across commands, run the
 simulator yourself and attach to it; [docs/pkcs11.md](docs/pkcs11.md) shows
 how, and [docs/cli.md](docs/cli.md) documents every command.
 
-## What is proven, and what is not
+## What works, and what does not
+
+Three tiers prove three different things. None of them is a product
+claim; each is worth exactly what its column says.
+
+| Tier | What runs there | What it is worth |
+|---|---|---|
+| **Host and simulator** | every command above; the user stories with the real tools (`pkcs11-tool`, OpenSSL, `nak`); the Rust tests | the logic and the protocol. The key is a software key, the display a window, and the simulator approves itself |
+| **Renode, an emulated Cortex-M4** | the firmware image itself: it boots, answers the card protocol over its console, approves only on a tap fed over that console, signs, and soaks | the firmware's logic. Not the panel, the touch controller, the SDRAM or USB, which Renode does not model |
+| **One board** | the image boots, says its boot line, the panel shows every page, and the session that needs no finger passes | nobody has tapped: no approval and no signature on hardware yet |
+
+What each tier has actually shown, against what it has not:
 
 | Proven, by tests you can run | Not proven |
 |---|---|
-| No signature without an approval made on the device; there is no instruction a host can send to approve | A finger's tap approving on the board, and the panel showing the review: the touch controller answers there, but nobody has tapped and no eye has seen the panel |
-| The firmware boots on the board: on 2026-12-20 its image booted on an F469I-DISCO, the touch controller answered, and the 27 checks of the session that need no finger passed there ([what the board proves](docs/verification.md#what-the-board-proves)) | A second board: one was read |
+| No signature without an approval made on the device; there is no instruction a host can send to approve | A finger's tap approving on the board: nobody has tapped. The panel does show the review (photographed on 2026-12-21); what a person makes of its legibility and flicker, a camera does not show |
+| The firmware boots on the board: on 2026-12-20 its image booted on an F469I-DISCO and the touch controller answered; on 2026-12-21 the session that needs no finger passed 34 checks there, twice ([what the board proves](docs/verification.md#what-the-board-proves)) | A second board: one was read, and its PCB revision was not |
 | Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
-| A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host and drawn by `trusted-display`, but no panel has shown them |
+| A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host; the panel has shown every page (photographed on 2026-12-21), but no tap has been made on it |
 | The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest, and its audit records form one chain (51 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
 | A device built without a PIN cannot sign: its image has no curve code in it, which the gate checks in the image's symbols | That the chip protects the key of a device built with one: its readout protection is not configured yet |
 | The device parses requests strictly and applies its policy (names, key usage, kinds, time) | A secure channel to the card: PINs travel in plain text on the simulator's socket |
@@ -204,7 +216,77 @@ how, and [docs/cli.md](docs/cli.md) documents every command.
 
 The gate is `./scripts/test.sh`: formatting, clippy, 149 Rust tests, 34 user
 stories (304 steps), the STM32 target check, the demonstration, and a check
-that the walkthrough pages match a fresh run.
+that the walkthrough pages match a fresh run. CI runs it on every push to
+`main`, and never on a pull request ([docs/development.md](docs/development.md)).
+
+### Tested on the device, and how
+
+One board, an STM32F469I-DISCO on the bench, spoken to over its ST-Link's
+serial console at 115200 with nobody at it. The image is the panel shape
+of the firmware, built with a PIN fixed at build time (for development,
+`1234`), flashed with verification, and its SHA-256 written down. The
+session is the Renode lane's own harness, run against the port; with a
+person at the panel, `--touch none` goes and the person taps:
+
+```console
+$ SIGNER_PIN=<the PIN the image was built with> python3 tests/hardware/renode/console.py \
+    --no-renode --port <the ST-Link's serial port> --touch none
+```
+
+- **2026-12-20.** The image booted; its boot line said the SDRAM behind
+  the panel passed its test and the touch controller answered; 27 of the
+  session's 40 checks passed, and each of the 13 that failed needed a
+  finger; a line sent while the device was transmitting was received (40 of
+  40 boot lines).
+- **2026-12-21.** In `--touch none` the session passed 34 checks with 20
+  skipped by name, twice, `all_passed: true`; the build was shown to be
+  reproducible (the same tree and PIN give the same ELF, byte for byte);
+  and the bench camera photographed the panel showing every page the
+  session put up — Ready, the three reviews, Rejected — on one sheet,
+  [`docs/evidence/2026-12-21-board-panel.jpg`](docs/evidence/2026-12-21-board-panel.jpg).
+
+What the board has **not** done: a finger's tap, so no approval and no
+signature on hardware; a page past the first of a review; a person's eye
+on the panel. The record, with the hashes, the boot lines and every check,
+is [what the board proves](docs/verification.md#what-the-board-proves);
+the run with a person at the panel is staged in
+[#7](https://github.com/Amperstrand/signer/issues/7). The board's runbook
+names the 2026-12-20 image, which predates the audit chain: with `main`'s
+harness that image passes 31 of 34 checks, and an image built from
+today's `main` has not yet been run on the board
+([#24](https://github.com/Amperstrand/signer/issues/24)).
+
+### What does not work, or is not done
+
+- **No key is hardware-backed.** Every key is a software key: in the
+  simulator, or made by the firmware from the chip's random generator at
+  boot and gone at reset. The chip's readout protection is not configured
+  ([docs/key-storage.md](docs/key-storage.md)).
+- **No USB.** On the board the card speaks over the ST-Link's console
+  only; USB CCID is planned, not built ([docs/roadmap.md](docs/roadmap.md)).
+- **No bootloader** that verifies a firmware manifest before running it.
+- **No PIN set on the device, and no wall clock:** the PIN is fixed when
+  the image is built, and a certificate the device issues is dated from
+  its boot (`1970-01-01`).
+- **No secure channel:** the PIN travels in plain text, on the
+  simulator's socket and on the board's console.
+- **An audit log that can be rewritten wholesale.** The chain finds a
+  record changed, removed or reordered among those kept; it is not signed,
+  nothing anchors its head, and the firmware's records last until they are
+  read off its console.
+- **PKCS#11 only against the simulator,** digest-only and approving
+  itself: for learning and tests, not a production HSM.
+- **Not built:** the Satochip backend beyond its APDU layer, a NIP-46
+  bridge, OpenPGP signing (the designs are in [the docs](docs/README.md)).
+- **Nothing audited,** and no resistance shown to physical attacks, fault
+  injection or side channels.
+- **Open problems.** The Renode soak lost the PIN state after fourteen
+  signatures, once in two runs, and nobody knows why
+  ([#20](https://github.com/Amperstrand/signer/issues/20)); the key-role
+  policy at the signing boundary is proposed hardening, not a shown
+  exploit ([#12](https://github.com/Amperstrand/signer/issues/12)); the
+  image the board's runbook names is older than `main`
+  ([#24](https://github.com/Amperstrand/signer/issues/24)).
 
 ## How it compares
 
@@ -289,9 +371,11 @@ firmware/                 the STM32F469 firmware: console, panel, touch; and its
 
 ## Roadmap
 
-1. Run the firmware on the board: done once on 2026-12-20, without a
-   finger (it boots, the touch controller answers, the finger-free checks
-   pass). Next, a person's taps on the panel. Then USB CCID.
+1. Run the firmware on the board: done without a finger on 2026-12-20
+   (it boots, the touch controller answers) and on 2026-12-21 (34
+   finger-free checks pass, the panel shows every page). Next, a person's
+   taps on the panel ([#7](https://github.com/Amperstrand/signer/issues/7)).
+   Then USB CCID.
 2. Keys in hardware on the STM32F469, behind a storage path that is
    independently reviewed.
 3. A bootloader that verifies firmware manifests: image hash, rollback

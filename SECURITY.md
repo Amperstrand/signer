@@ -6,10 +6,12 @@ production HSM or CA.
 - Every key is a software key, in the simulator or made from the chip's
   random generator by the firmware at boot; it is extractable or exists for
   one boot. There is no secure key storage.
-- The firmware has run on one board, once (2026-12-20): it booted, the
-  touch controller answered, and the checks that need no finger passed.
-  No finger has tapped it, and no eye has seen its screens on a panel.
-  Before that it had run only under Renode.
+- The firmware has run on one board, on 2026-12-20 and 2026-12-21: it
+  booted, the touch controller answered, the checks that need no finger
+  passed (34 on the second day), and a bench camera photographed the
+  panel showing every page. No finger has tapped it, no eye has judged
+  the panel, and nothing has signed on hardware. Before that it had run
+  only under Renode.
 - No secure channel has been implemented. The audit log is hash-chained:
   `signer-cli audit verify` finds a record changed, removed or reordered
   among those kept. The chain is not signed and nothing anchors its head, so
