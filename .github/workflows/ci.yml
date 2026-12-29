@@ -92,7 +92,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.99.0
+      # The version rust-toolchain.toml pins: the hosted gate proves the
+      # code on the toolchain the repository builds with, as the rust job
+      # on the job VMs does. Keep the two in step.
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: thumbv7em-none-eabihf
           components: rustfmt, clippy
@@ -148,7 +151,7 @@ jobs:
       RENODE_SHA256: 00e113cdbd0f5354cf2f64bbe3f5a070d8958409542fca66e45ac97d982938c0
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: thumbv7em-none-eabihf
       # Its own cache: this job builds the firmware in release for the
