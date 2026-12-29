@@ -1,9 +1,32 @@
+# What runs, where, and when (owner decisions 2026-12-27 and 2026-12-30).
+#
+# When: on a push to main, and by hand. Never on a pull request. The
+# repository is public and has runners of its own (the rust job below), and
+# a pull request runs its own copy of this file: a PR-triggered job on a
+# self-hosted runner would run a stranger's code on those machines. A pull
+# request carries its evidence in its body instead: the run of
+# scripts/test.sh its author made before pushing (AGENTS.md, Gate).
+#
+# Where: rust runs on the HP's just-in-time job VMs. runs-on:
+# [self-hosted, ci-jobvm, rust] names a KIND of VM, never a machine
+# (2026-12-27); this repository's kind carries the toolchain that
+# rust-toolchain.toml pins, and ci-jobvm-check-toolchain refuses any other.
+# The kind has no sudo, no PyPI and no Go. The stories (crates/
+# signer-stories) drive pkcs11-tool, nak and pip packages, and the Renode
+# lanes need Renode, so host and renode stay on GitHub's hosted runners
+# until the kind can run them. host runs the gate itself, scripts/test.sh,
+# rather than a copy of its steps, so the two cannot drift apart. rust is
+# every cargo line of the gate in the gate's order; what the gate checks
+# without cargo (the counts, the image's symbols, the demonstration, the
+# walkthrough pages) is host's. No job uploads evidence: the demonstration
+# writes a disposable private key, and artifact storage is not a release
+# path.
 name: ci
 
 on:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,6 +36,58 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rust:
+    name: The Rust part of the gate, on the HP's job VMs
+    runs-on: [self-hosted, ci-jobvm, rust]
+    timeout-minutes: 45
+    steps:
+      # Pinned to a commit, not a moving tag: this job runs on the
+      # repository's own machines, and an action is code that runs there.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: The image's toolchain is the one this repository pins
+        run: |
+          ci-jobvm-check-toolchain
+          rustc --version
+      - name: cargo fmt --all -- --check
+        run: cargo fmt --all -- --check
+      - name: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: cargo clippy -p trusted-satochip --features mock --all-targets -- -D warnings
+        run: cargo clippy -p trusted-satochip --features mock --all-targets -- -D warnings
+      # The PKCS#11 client tests load the built module: scripts/test.sh
+      # builds it and the simulator before the tests.
+      - name: Build the module and the simulator (as scripts/test.sh does)
+        run: cargo build --locked -p trusted-sim -p signer-cli -p trusted-pkcs11
+      # The stories are the workspace's one crate that drives pkcs11-tool,
+      # nak and pip packages: excluded here, run by host.
+      - name: cargo test --workspace --locked, without the stories
+        run: cargo test --workspace --locked --exclude signer-stories
+      - name: cargo test -p trusted-satochip with the mock backend
+        run: cargo test --locked -p trusted-satochip --features mock
+      - name: The crates the firmware is made of, for thumbv7em-none-eabihf
+        run: |
+          cargo check --locked \
+            -p trusted-core -p trusted-backend -p trusted-ca -p trusted-firmware \
+            -p trusted-nostr -p trusted-ui -p trusted-card -p trusted-display \
+            --target thumbv7em-none-eabihf
+      # Both shapes, with a PIN made for this run as scripts/test.sh makes
+      # one: the PIN is fixed when the image is built, and without one there
+      # is no card in the image at all. Taken from the run's ID: the kind
+      # has no Python to draw one with, and any 4 to 8 bytes that are not
+      # 00 or FF are a PIN to the firmware.
+      - name: The firmware, in both shapes
+        run: |
+          export SIGNER_PIN="${GITHUB_RUN_ID: -6}"
+          cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins
+          cargo build --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
+            --no-default-features
+          cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins -- -D warnings
+          cargo clippy --locked -p signer-firmware --target thumbv7em-none-eabihf --bins \
+            --no-default-features -- -D warnings
+      # The seam that feeds touch samples over the console, on the host.
+      - name: cargo test -p signer-firmware with test-touch
+        run: cargo test --locked -p signer-firmware --features test-touch
+
   host:
     runs-on: ubuntu-latest
     steps:
