@@ -58,10 +58,18 @@ carries no curve code, the firmware's console on the host, the end-to-end
 demo (OpenSSL + digest + firmware manifest), and that the walkthrough pages
 in `docs/stories/` match a fresh run.
 
-CI has a second job, `renode`, that runs `scripts/renode-smoke.sh`,
-`scripts/renode-firmware.sh` and `scripts/renode-serial.sh` on every push,
-under the Renode it fetches for itself. Quote their result only from a
-run.
+CI runs on a push to `main`, and by hand; never on a pull request. The
+repository is public and has runners of its own: a pull request runs its
+own copy of the workflow, so a PR-triggered job on a self-hosted runner
+would run a stranger's code on them. A pull request carries its evidence
+in its body: the gate, quoted from a real run. CI has three jobs. `rust`
+runs every cargo line of the gate, in the gate's order, on the HP's job
+VMs (`runs-on: [self-hosted, ci-jobvm, rust]`: a kind of VM, never a
+machine). `host` runs the gate itself, `./scripts/test.sh`, and `renode`
+runs `scripts/renode-smoke.sh`, `scripts/renode-firmware.sh` and
+`scripts/renode-serial.sh`, both on GitHub's hosted runners, the Renode
+fetched by the job; they stay hosted because the VM kind has no sudo, no
+PyPI and no Go. Quote their result only from a run.
 
 A change to what judges the work (`scripts/test.sh`,
 `scripts/gate-checks.sh`, `scripts/test-gate-checks.sh`,
