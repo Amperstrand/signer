@@ -145,10 +145,10 @@ impl TrustedClock for Uptime {
 struct Serial(RefCell<Rng<'static, peripherals::RNG>>);
 
 impl SerialSource for Serial {
-    fn random_64bit(&mut self) -> u64 {
+    fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
         let mut bytes = [0u8; 8];
         self.0.borrow_mut().fill_bytes(&mut bytes);
-        u64::from_be_bytes(bytes)
+        Ok(u64::from_be_bytes(bytes))
     }
 }
 

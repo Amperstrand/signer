@@ -21,6 +21,38 @@ fn digest_signing_is_bound_to_approval_and_session() {
 }
 
 #[test]
+fn a_certificate_whose_serial_number_the_generator_refused_is_not_issued() {
+    // A generator that refused: nothing is drawn from it again.
+    struct Refusing;
+    impl trusted_core::app::SerialSource for Refusing {
+        fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
+            Err(trusted_core::rng::Refusal::RepeatedWord)
+        }
+    }
+    let mut h = Harness::with_serial(Box::new(Refusing));
+    h.open();
+    assert_eq!(h.begin(0x01, 0x01, CSR.len()).unwrap()[4..], [0x90, 0x00]);
+    for chunk in CSR.chunks(255) {
+        assert_eq!(h.chunk(chunk).unwrap(), vec![0x90, 0x00]);
+    }
+    // The request is well formed and within policy, and the device cannot
+    // act on it: its own refusal, on the wire, on the display and in the log.
+    assert_eq!(h.review().unwrap_err(), 0x6985);
+    assert!(matches!(
+        &h.card.ui,
+        Screen::Failed { code, .. } if code == "generator-refused"
+    ));
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    let last = h.log.lines().pop().unwrap();
+    assert!(last.contains(r#""op":"fail""#), "{last}");
+    assert!(last.contains(r#""decision":"reject:generator""#), "{last}");
+    // A digest needs no serial number: the device still signs one.
+    h.card.reset();
+    let (raw, digest) = digest_flow(&mut h);
+    assert!(h.card.terminal.backend().verify(1, &digest, &raw).unwrap());
+}
+
+#[test]
 fn firmware_manifest_flow_returns_der_signature() {
     let mut h = Harness::new();
     h.open();

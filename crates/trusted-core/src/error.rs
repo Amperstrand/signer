@@ -32,6 +32,9 @@ pub enum TerminalError {
     PinLocked,
     /// Backend refused or failed.
     Backend(&'static str),
+    /// The random generator refused: the reason. Nothing is drawn from it
+    /// again until the device is reset.
+    Generator(&'static str),
     /// No active session / unknown session id.
     NoSession,
     /// Session timed out on the trusted clock.
@@ -56,6 +59,7 @@ impl TerminalError {
             TerminalError::PinWrong { .. } => "pin-wrong",
             TerminalError::PinLocked => "pin-locked",
             TerminalError::Backend(_) => "backend-error",
+            TerminalError::Generator(_) => "generator-refused",
             TerminalError::NoSession => "no-session",
             TerminalError::Timeout => "timeout",
             TerminalError::Internal(_) => "internal",
@@ -69,6 +73,7 @@ impl TerminalError {
             | TerminalError::Unsupported(s)
             | TerminalError::PolicyRejected(s)
             | TerminalError::Backend(s)
+            | TerminalError::Generator(s)
             | TerminalError::Internal(s) => s,
             TerminalError::TooLarge { .. } => "content exceeds terminal bound",
             TerminalError::ChunkOutsideReceiving => "chunk outside receiving state",

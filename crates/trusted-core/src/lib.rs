@@ -322,6 +322,7 @@ impl Terminal {
                     TerminalError::Unsupported(_) => "reject:unsupported",
                     TerminalError::PolicyRejected(_) => "reject:policy",
                     TerminalError::TooLarge { .. } => "reject:too-large",
+                    TerminalError::Generator(_) => "reject:generator",
                     _ => "reject:interpretation",
                 };
                 if let Some(s) = self.session.as_mut() {

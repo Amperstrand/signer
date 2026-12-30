@@ -157,9 +157,9 @@ mod tests {
 
     struct Seq(u64);
     impl SerialSource for Seq {
-        fn random_64bit(&mut self) -> u64 {
+        fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
             self.0 += 1;
-            self.0
+            Ok(self.0)
         }
     }
 

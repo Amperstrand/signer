@@ -76,7 +76,10 @@ what fits on the panel, and a review opens on the display's first page.
 These pages are not the pages above: which page the host reads does not move
 what the user is looking at. A page beyond the end returns `6A86`. Policy
 rejection returns `6985`; malformed content `6A80`; unsupported content
-`6A86`.
+`6A86`. A certificate whose serial number the device's random generator
+refused to give is refused with `6985` too: the request was well formed,
+and the device could not act on it. Its display says `generator-refused`
+and why, and the audit log says `reject:generator`.
 
 ### TT_COMMIT — `80 57 00 00`
 

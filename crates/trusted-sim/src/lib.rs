@@ -55,10 +55,10 @@ impl TrustedClock for WallClock {
 struct OsSerial;
 
 impl SerialSource for OsSerial {
-    fn random_64bit(&mut self) -> u64 {
+    fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
         let mut b = [0u8; 8];
         let _ = getrandom::fill(&mut b);
-        u64::from_be_bytes(b)
+        Ok(u64::from_be_bytes(b))
     }
 }
 
@@ -181,7 +181,7 @@ impl Sim {
         ]);
         let now = WallClock.now_ms() / 1000;
         let tbs = tbs_der(
-            &serial_bytes_from(serial.random_64bit()),
+            &serial_bytes_from(serial.random_64bit().map_err(|_| "serial")?),
             &identity.name_der,
             &validity_der(now - 60, now + 3650 * 86400),
             &identity.name_der,

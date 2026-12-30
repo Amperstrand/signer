@@ -955,7 +955,13 @@ impl Application for CaApplication {
         let not_after = now + (self.policy.max_validity_days as u64) * 86400;
 
         // ---- authoritative TBS construction ---------------------------
-        let serial_bytes = serial_bytes_from(serial.random_64bit());
+        // A serial number from a generator that refused is no serial
+        // number: the certificate is not built.
+        let serial_bytes = serial_bytes_from(
+            serial
+                .random_64bit()
+                .map_err(|why| TerminalError::Generator(why.reason()))?,
+        );
         let bc = der_seq(&[]); // ca: FALSE (default omitted)
         let ku_ext = bitstring_der(7, &[0x80]); // digitalSignature
         let ski_ext = tlv(0x04, &self.identity.ski);
@@ -1086,9 +1092,17 @@ mod tests {
 
     struct SeqSource(u64);
     impl SerialSource for SeqSource {
-        fn random_64bit(&mut self) -> u64 {
+        fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
             self.0 += 1;
-            self.0
+            Ok(self.0)
+        }
+    }
+
+    /// A generator that refused: nothing is drawn from it again.
+    struct Refusing;
+    impl SerialSource for Refusing {
+        fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
+            Err(trusted_core::rng::Refusal::RepeatedWord)
         }
     }
 
@@ -1128,6 +1142,18 @@ mod tests {
             .payload
             .windows(b"router-001.lab.invalid".len())
             .any(|w| w == b"router-001.lab.invalid"));
+    }
+
+    #[test]
+    fn a_serial_number_the_generator_refused_refuses_the_certificate() {
+        use trusted_core::rng::Refusal;
+        let a = app();
+        let err = a.review(CSR_GOOD, 1, &clock(), &mut Refusing).unwrap_err();
+        assert_eq!(
+            err,
+            TerminalError::Generator(Refusal::RepeatedWord.reason())
+        );
+        assert_eq!(err.code(), "generator-refused");
     }
 
     #[test]

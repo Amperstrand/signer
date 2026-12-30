@@ -406,8 +406,8 @@ mod tests {
     struct Serial;
 
     impl SerialSource for Serial {
-        fn random_64bit(&mut self) -> u64 {
-            7
+        fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
+            Ok(7)
         }
     }
 

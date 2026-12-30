@@ -42,12 +42,12 @@ impl TrustedClock for Clock {
 pub struct Serial(u64);
 
 impl SerialSource for Serial {
-    fn random_64bit(&mut self) -> u64 {
+    fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        self.0
+        Ok(self.0)
     }
 }
 
@@ -83,6 +83,11 @@ impl Harness {
     /// A card with the profile's four applications over two software keys,
     /// as the simulator builds it without its fixtures.
     pub fn new() -> Self {
+        Self::with_serial(Box::new(Serial(1)))
+    }
+
+    /// The same card, with a source of serial numbers of the test's choosing.
+    pub fn with_serial(serial: Box<dyn SerialSource + Send>) -> Self {
         let p256 = SoftwareBackend::import_key(1, "ca-root", &[7u8; 32]).unwrap();
         let nostr = NostrSoftwareBackend::from_secret(2, &[0x42u8; 32], PIN).unwrap();
         let nostr_pubkey = nostr.public_xonly();
@@ -104,7 +109,7 @@ impl Harness {
             identity,
             Some((NostrPolicy::default(), nostr_pubkey)),
             Box::new(Clock),
-            Box::new(Serial(1)),
+            serial,
             Box::new(log.clone()),
         );
         let card = Card::new(terminal, "Trusted Terminal Test CA").unwrap();

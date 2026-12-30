@@ -17,9 +17,9 @@ use trusted_core::Terminal;
 struct SeqSource(u64);
 
 impl SerialSource for SeqSource {
-    fn random_64bit(&mut self) -> u64 {
+    fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
         self.0 += 1;
-        self.0
+        Ok(self.0)
     }
 }
 
