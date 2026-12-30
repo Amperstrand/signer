@@ -212,15 +212,15 @@ What each tier has actually shown, against what it has not:
 | The firmware boots on the board: on 2026-12-20 its image booted on an F469I-DISCO and the touch controller answered; on 2026-12-21 the session that needs no finger passed 34 checks there, twice ([what the board proves](docs/verification.md#what-the-board-proves)) | A second board: one was read, and its PCB revision was not |
 | Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
 | A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host; the panel has shown every page (photographed on 2026-12-21), but no tap has been made on it |
-| The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest, and its audit records form one chain (51 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
+| The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest, and its audit records form one chain (52 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
 | A device built without a PIN cannot sign: its image has no curve code in it, which the gate checks in the image's symbols | That the chip protects the key of a device built with one: its readout protection is not configured yet |
 | The device parses requests strictly and applies its policy (names, key usage, kinds, time) | A secure channel to the card: PINs travel in plain text on the simulator's socket |
 | Certificates, Nostr signatures and digest signatures verify with independent software (OpenSSL, libsecp256k1) | Tamper resistance, audit storage that cannot be rewritten (the chain in the records finds one changed, removed or reordered among those kept; it is not signed and nothing anchors its head, so a log cut short at its end verifies), any certification |
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
 | A client written from the protocol documentation alone works (the Python demonstration) | Performance, concurrency at scale, behaviour with other vendors' middleware |
 
-The gate is `./scripts/test.sh`: formatting, clippy, 149 Rust tests, 34 user
-stories (304 steps), the STM32 target check, the demonstration, and a check
+The gate is `./scripts/test.sh`: formatting, clippy, 220 Rust tests, 39 user
+stories (394 steps), the STM32 target check, the demonstration, and a check
 that the walkthrough pages match a fresh run. CI runs it on every push to
 `main`, and never on a pull request ([docs/development.md](docs/development.md)).
 
