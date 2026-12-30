@@ -370,4 +370,270 @@ mod tests {
             Err(TerminalError::MalformedContent(_))
         ));
     }
+
+    /// Read `bytes` under `policy`: the error it is refused with, which it
+    /// must be.
+    fn refusal_under(bytes: &[u8], policy: &FirmwarePolicy) -> TerminalError {
+        parse_manifest(bytes, policy).expect_err("the manifest is refused")
+    }
+
+    fn refusal(bytes: &[u8]) -> TerminalError {
+        refusal_under(bytes, &FirmwarePolicy::default())
+    }
+
+    #[test]
+    fn a_manifest_is_read_only_within_its_bytes() {
+        let policy = FirmwarePolicy::default();
+        let good = manifest("stm32f469", "1.0", 1, 0);
+        let read = parse_manifest(&good, &policy).unwrap();
+        assert_eq!(
+            (read.target.as_str(), read.release.as_str()),
+            ("stm32f469", "1.0")
+        );
+        // Every truncation is malformed, and the error says what was cut.
+        let fields = [
+            (6, "manifest too short"),
+            (8, "manifest version truncated"),
+            (9, "manifest target length truncated"),
+            (18, "manifest target truncated"),
+            (19, "manifest release length truncated"),
+            (22, "manifest release truncated"),
+            (30, "manifest image length truncated"),
+            (62, "manifest image hash truncated"),
+            (70, "manifest counter truncated"),
+        ];
+        let mut cut = 0;
+        for (until, why) in fields {
+            assert_eq!(refusal(&good[..cut]), TerminalError::MalformedContent(why));
+            cut += 1;
+            while cut < until {
+                assert_eq!(
+                    refusal(&good[..cut]),
+                    TerminalError::MalformedContent(why),
+                    "cut at {cut}"
+                );
+                cut += 1;
+            }
+        }
+        assert_eq!(cut, good.len());
+        // Anything after it.
+        for extra in [1usize, 2, 1000] {
+            let mut long = good.clone();
+            long.resize(good.len() + extra, 0);
+            assert_eq!(
+                refusal(&long),
+                TerminalError::MalformedContent("manifest trailing bytes")
+            );
+        }
+        // The magic: any one byte changed.
+        for at in 0..MAGIC.len() {
+            for byte in [0u8, b'X', 0xFF] {
+                let mut other = good.clone();
+                other[at] = byte;
+                assert_eq!(
+                    refusal(&other),
+                    TerminalError::MalformedContent("manifest magic mismatch")
+                );
+            }
+        }
+        // The version: other values, to the largest.
+        for version in [0u16, 2, 0x1234, u16::MAX] {
+            let mut other = good.clone();
+            other[6..8].copy_from_slice(&version.to_be_bytes());
+            assert_eq!(
+                refusal(&other),
+                TerminalError::Unsupported("manifest version not supported")
+            );
+        }
+    }
+
+    #[test]
+    fn a_manifest_names_no_more_text_than_it_holds() {
+        let good = manifest("stm32f469", "1.0", 1, 0);
+        // Where the two length bytes are, and the most each may name.
+        let target_len = 8;
+        let release_len = 8 + 1 + "stm32f469".len();
+        for (at, most, why) in [
+            (target_len, MAX_TARGET_LEN, "manifest target length"),
+            (release_len, MAX_RELEASE_LEN, "manifest release length"),
+        ] {
+            // Zero, one past the most, and the most a byte can name.
+            for len in [0u8, most as u8 + 1, 255] {
+                let mut other = good.clone();
+                other[at] = len;
+                assert_eq!(
+                    refusal(&other),
+                    TerminalError::MalformedContent(why),
+                    "length byte {at} = {len}"
+                );
+            }
+        }
+        // A length at its most on the short manifest. The target's 32 bytes
+        // are there (the fields after it are read as the text, and refused
+        // as not UTF-8: the hash's bytes are among them); the release's 64
+        // are not, and the manifest is found short.
+        let mut over = good.clone();
+        over[target_len] = MAX_TARGET_LEN as u8;
+        assert_eq!(
+            refusal(&over),
+            TerminalError::MalformedContent("manifest target not UTF-8")
+        );
+        let mut over = good.clone();
+        over[release_len] = MAX_RELEASE_LEN as u8;
+        assert_eq!(
+            refusal(&over),
+            TerminalError::MalformedContent("manifest release truncated")
+        );
+        // Both lengths at their most, with the bytes for them: read, under
+        // a policy that allows that target.
+        let long_target = "t".repeat(MAX_TARGET_LEN);
+        let wide = FirmwarePolicy {
+            allowed_targets: alloc::vec![long_target.clone()],
+            ..FirmwarePolicy::default()
+        };
+        let full = manifest(&long_target, &"r".repeat(MAX_RELEASE_LEN), 1, 0);
+        let read = parse_manifest(&full, &wide).unwrap();
+        assert_eq!(read.target, long_target);
+        assert_eq!(read.release, "r".repeat(MAX_RELEASE_LEN));
+        assert_eq!(read.image_sha256, [0xAB; 32]);
+        // Its target names 32 bytes: with any fewer than that in the
+        // manifest, it is found short, wherever the manifest was cut.
+        for cut in 9..9 + MAX_TARGET_LEN {
+            assert_eq!(
+                refusal(&full[..cut]),
+                TerminalError::MalformedContent("manifest target truncated"),
+                "cut at {cut}"
+            );
+        }
+        assert_eq!(
+            refusal(&full[..9 + MAX_TARGET_LEN]),
+            TerminalError::MalformedContent("manifest release length truncated")
+        );
+        // A target one byte past the most, by construction: refused by the
+        // length byte, before any text is read.
+        let over = manifest(&"t".repeat(MAX_TARGET_LEN + 1), "1.0", 1, 0);
+        assert_eq!(
+            refusal(&over),
+            TerminalError::MalformedContent("manifest target length")
+        );
+        // Text that is not UTF-8: a byte that is not text, where the
+        // target is and where the release is.
+        let target_at = 9;
+        let release_at = release_len + 1;
+        let mut other = manifest("x", "1.0", 1, 0);
+        other[target_at] = 0xFF;
+        assert_eq!(
+            refusal(&other),
+            TerminalError::MalformedContent("manifest target not UTF-8")
+        );
+        let mut other = manifest("stm32f469", "x", 1, 0);
+        other[release_at] = 0xFF;
+        assert_eq!(
+            refusal(&other),
+            TerminalError::MalformedContent("manifest release not UTF-8")
+        );
+        // Text that is UTF-8 and not printable ASCII.
+        for (target, release, why) in [
+            (
+                "\u{7F}".to_string(),
+                "1.0".to_string(),
+                "manifest target not printable ASCII",
+            ),
+            (
+                "\u{FF}".to_string(),
+                "1.0".to_string(),
+                "manifest target not printable ASCII",
+            ),
+            (
+                "stm32f469".to_string(),
+                "1\u{1F}".to_string(),
+                "manifest release not printable ASCII",
+            ),
+            (
+                "a\tb".to_string(),
+                "1.0".to_string(),
+                "manifest target not printable ASCII",
+            ),
+            (
+                "\u{4e16}".to_string(),
+                "1.0".to_string(),
+                "manifest target not printable ASCII",
+            ),
+        ] {
+            assert_eq!(
+                refusal(&manifest(&target, &release, 1, 0)),
+                TerminalError::MalformedContent(why)
+            );
+        }
+        // Every printable ASCII value is read as it is: the first half as
+        // the target, the rest as the release, under a policy that allows
+        // that target.
+        let low: String = (0x20u8..0x40).map(char::from).collect();
+        let high: String = (0x40u8..=0x7E).map(char::from).collect();
+        let ascii = FirmwarePolicy {
+            allowed_targets: alloc::vec![low.clone()],
+            ..FirmwarePolicy::default()
+        };
+        let read = parse_manifest(&manifest(&low, &high, 1, 0), &ascii).unwrap();
+        assert_eq!((read.target, read.release), (low, high));
+    }
+
+    #[test]
+    fn the_image_length_and_the_counter_are_held_to_the_policy_at_their_largest() {
+        let mut policy = FirmwarePolicy::default();
+        let max = policy.max_image_len;
+        let outside = TerminalError::PolicyRejected("manifest image length outside policy");
+        for (image_len, ok) in [
+            (0u64, false),
+            (1, true),
+            (max, true),
+            (max + 1, false),
+            (u32::MAX as u64, false),
+            (u64::MAX, false),
+        ] {
+            let answer = parse_manifest(&manifest("stm32f469", "1.0", image_len, 0), &policy);
+            assert_eq!(
+                answer.as_ref().ok().map(|m| m.image_len),
+                ok.then_some(image_len),
+                "image_len {image_len}"
+            );
+            assert_eq!(answer.as_ref().err(), (!ok).then_some(&outside));
+        }
+        // The counter against the floor, at both ends of its range.
+        let floor = TerminalError::PolicyRejected("manifest counter below policy floor");
+        let counter = |counter: u64| manifest("stm32f469", "1.0", 1, counter);
+        policy.min_counter = 0;
+        assert_eq!(parse_manifest(&counter(0), &policy).unwrap().counter, 0);
+        assert_eq!(
+            parse_manifest(&counter(u64::MAX), &policy).unwrap().counter,
+            u64::MAX
+        );
+        policy.min_counter = u64::MAX;
+        assert_eq!(
+            parse_manifest(&counter(u64::MAX - 1), &policy).err(),
+            Some(floor.clone())
+        );
+        assert_eq!(
+            parse_manifest(&counter(u64::MAX), &policy).unwrap().counter,
+            u64::MAX
+        );
+        policy.min_counter = 1;
+        assert_eq!(
+            parse_manifest(&counter(0), &policy).err(),
+            Some(TerminalError::PolicyRejected(
+                "manifest counter below policy floor"
+            ))
+        );
+        assert_eq!(parse_manifest(&counter(1), &policy).unwrap().counter, 1);
+        // A policy that allows no target at all, and one that allows no
+        // image.
+        policy.allowed_targets.clear();
+        assert_eq!(
+            refusal_under(&counter(1), &policy),
+            TerminalError::PolicyRejected("manifest target not allowed")
+        );
+        policy.allowed_targets.push("stm32f469".to_string());
+        policy.max_image_len = 0;
+        assert_eq!(refusal_under(&counter(1), &policy), outside);
+    }
 }
