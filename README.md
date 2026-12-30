@@ -74,7 +74,7 @@ what the device showed, and every check with its result.
 | Refuse something | press **REJECT** on the device | nothing is signed, and the audit log records the refusal | [Review before signing](docs/stories/review-before-signing.md) |
 | Integrate it into your own tooling | speak the card protocol: a handful of APDUs | the same reviews | [Talk to the card directly](docs/stories/talk-to-the-card-directly.md) |
 | Check what a device holds | `signer-cli keys`, `signer-cli status` | two keys: the CA's (P-256) and the Nostr key (secp256k1) | [Inspect the signer](docs/stories/inspect-the-signer.md) |
-| Check that an audit log is whole | `signer-cli audit verify evidence/audit.jsonl` | nothing: an auditor's check of a log, made with no device | [Verify the audit log](docs/stories/verify-the-audit-log.md) |
+| Check that an audit log is whole | `signer-cli audit verify evidence/audit.jsonl`, and `--expect-head <tag>` to hold it to the head tag kept when it was taken | nothing: an auditor's check of a log, made with no device | [Verify the audit log](docs/stories/verify-the-audit-log.md) |
 
 ## How it works
 
@@ -372,7 +372,7 @@ crates/trusted-display/   the trusted display: layout, drawing, touch
 crates/trusted-card/      the card: state, APDU dispatcher, local actions
 crates/trusted-client/    host client for the simulator's card surface and console
 crates/trusted-sim/       the simulator: review screens, console, TCP card surface
-crates/signer-cli/        host CLI: digest, nostr, ca, keys, status, audit verify
+crates/signer-cli/        host CLI: digest, nostr, ca, keys, status, audit verify, audit export
 crates/trusted-pkcs11/    read-only PKCS#11 2.40 module (built on native-pkcs11)
 crates/trusted-satochip/  optional Satochip Nostr APDU layer (secure-channel client pending)
 crates/signer-stories/    user stories: Gherkin features that run the real tools

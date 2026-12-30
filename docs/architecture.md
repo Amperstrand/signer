@@ -233,10 +233,15 @@ What the chain is not:
 
 - **Not a signature.** Anyone can compute a chain: a log rewritten from its
   first line verifies.
-- **Not anchored.** Nothing holds the head tag anywhere but the log. A log
-  cut short at its end verifies, to another head, and so does one whose
-  last record was changed. The head tag `audit verify` prints is what an
-  auditor keeps when a log is taken, and holds the next one to.
+- **Not anchored.** Nothing holds the head tag on the device. A log cut
+  short at its end verifies, to another head, and so does one whose
+  last record was changed. So the tag is a contract on the host side:
+  `signer-cli audit export` writes it beside a log when the log is taken,
+  and `audit verify --expect-head` holds a log to the one an auditor kept
+  ([cli.md](cli.md#holding-a-log-to-its-head-tag)). It reaches as far as
+  that tag was kept out of band: a tag rewritten beside the log passes its
+  changed log, and a log rewritten whole passes against any tag taken from
+  it.
 - **Not a store.** The simulator's sink is a plain file. The firmware keeps
   its records in a queue that is read off its console and then gone, and
   each boot starts a chain from zero.

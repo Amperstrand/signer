@@ -44,7 +44,7 @@ it, parses strictly, and rejects what it does not fully understand.
 | A7 | trick digest path into content-aware claims | digest review says DIGEST ONLY; separate mechanism; no silent fallback | `DigestApplication` |
 | A8 | bypass approval and call backend directly | backend is private to `Terminal`; no host-callable sign APDU; no APPROVE APDU | `trusted-core`, `trusted-sim` |
 | A9 | replay an issued certificate request | fresh TBS each time (serial + clock); no cert cache | `trusted-ca` |
-| A10 | tamper audit log | each record carries the tag of the one before it, and `signer-cli audit verify` names the first line that does not follow, offline. Not signed and not anchored: a log cut short at its end or rewritten whole verifies (§4) | `trusted-core::audit`, `signer-cli audit` |
+| A10 | tamper audit log | each record carries the tag of the one before it, and `signer-cli audit verify` names the first line that does not follow, offline. Not signed and not anchored: a log cut short at its end or rewritten whole verifies (§4) on its own; `audit verify --expect-head` refuses it when it is held to a head tag kept out of band | `trusted-core::audit`, `signer-cli audit` |
 | A11 | extract CA key through public interfaces | backend exposes public keys only; `NON_EXTRACTABLE` capability; virtual card keeps the scalar private | `trusted-backend` |
 | A12 | brute-force PIN | try counter, `6983` lockout; backend enforces | `trusted-backend` |
 | A13 | read a previous session's result | result is bound to the exact completed session; cleanup/new session clears it | `trusted-sim` |
@@ -64,9 +64,17 @@ it, parses strictly, and rejects what it does not fully understand.
   finds a record changed, removed or reordered among those kept; a log
   rewritten whole is not found. Nothing anchors the chain's head: a log cut
   short at its end, or with its last record changed, verifies to another
-  head tag, which is why the head tag must be kept when a log is taken. The
-  firmware's records live only until they are read off its console, and
-  each boot starts a new chain.
+  head tag. So the head tag is a contract on the host side, and not a
+  convention: `signer-cli audit export` (and `--evidence-dir`, for a run)
+  write a log's head tag beside it when the log is taken, and `audit verify
+  --expect-head` refuses a log whose head tag is not the one named, with
+  both tags shown ([cli.md](cli.md#holding-a-log-to-its-head-tag)). The
+  contract reaches as far as the tag was kept out of band: the `audit.head`
+  beside an export can be rewritten with it, and a log rewritten whole from
+  its first line verifies against itself and against any tag taken from it.
+  The head still has no home on the device. The firmware's records live
+  only until they are read off its console, and each boot starts a new
+  chain.
 - Public keys can be read without the PIN (`TT_PUBKEY`). This is accepted:
   they are public by nature. It does mean the device shows which CA it is
   and which Nostr key it holds to anyone who can reach the card.

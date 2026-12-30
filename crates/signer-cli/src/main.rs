@@ -32,7 +32,8 @@ use trusted_nostr::event::NostrEvent;
 )]
 struct Cli {
     /// Directory to copy the run's evidence to before the simulator stops:
-    /// the device audit log and the simulator's CA certificate and key.
+    /// the device audit log with its head tag, and the simulator's CA
+    /// certificate and key.
     #[arg(long, global = true, value_name = "DIR")]
     evidence_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -86,12 +87,32 @@ enum Cmd {
 enum AuditCmd {
     /// Check an audit log's hash chain: each record carries the tag of the
     /// one before it. Prints the head tag, or the first line that does not
-    /// follow from the one before it.
+    /// follow from the one before it. With --expect-head, also holds the
+    /// log's head tag to one an auditor kept.
     Verify {
         /// The audit log: one record per line, as the device wrote them
         /// (the `audit.jsonl` of an evidence directory).
         #[arg(value_name = "FILE")]
         log: PathBuf,
+        /// The head tag an auditor kept when the log was taken, as
+        /// `audit verify` printed it or `audit export` wrote it: 64 hex
+        /// digits. The command fails when the log's head tag is another
+        /// one, which is what a log cut short at its end looks like.
+        #[arg(long, value_name = "TAG")]
+        expect_head: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Copy a log that verifies, and its head tag, into a directory: what an
+    /// auditor takes. No simulator is started.
+    Export {
+        /// The audit log: one record per line, as the device wrote them.
+        #[arg(value_name = "FILE")]
+        log: PathBuf,
+        /// The directory to write the log to, as `audit.jsonl`, with its
+        /// head tag beside it in `audit.head`. Neither may be there already.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
         #[arg(long)]
         json: bool,
     },
@@ -214,17 +235,10 @@ fn with_sim<T>(
 }
 
 /// Copy what the simulator holds for this run into `dir`: the device audit
-/// log and the CA material. The simulator's private key is never written.
+/// log with its head tag, and the CA material. The simulator's private key
+/// is never written.
 fn keep_evidence(sim: &SimChild, dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    // The audit log appears with the first record; a run that stopped before
-    // reaching the device leaves an empty one, which says the same thing.
-    if sim.audit_path.exists() {
-        fs::copy(&sim.audit_path, dir.join("audit.jsonl"))
-            .map_err(|e| format!("copy audit log: {e}"))?;
-    } else {
-        fs::write(dir.join("audit.jsonl"), "").map_err(|e| format!("write audit log: {e}"))?;
-    }
+    keep_audit(&sim.audit_path, dir)?;
     let fixtures = fs::read_dir(&sim.fixtures_dir)
         .map_err(|e| format!("read {}: {e}", sim.fixtures_dir.display()))?;
     for entry in fixtures {
@@ -235,6 +249,44 @@ fn keep_evidence(sim: &SimChild, dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The two files an export holds, in any evidence directory: the log as the
+/// device wrote it, and the head tag of exactly those lines.
+const AUDIT_LOG: &str = "audit.jsonl";
+const AUDIT_HEAD: &str = "audit.head";
+
+/// Write the head tag to `dir` as [`AUDIT_HEAD`]: the tag and a line break.
+fn write_head(dir: &Path, head: &[u8; 32]) -> Result<(), String> {
+    let path = dir.join(AUDIT_HEAD);
+    fs::write(&path, format!("{}\n", hex_encode(head)))
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// Keep the audit log at `from` in the evidence directory `dir`, with its
+/// head tag beside it in [`AUDIT_HEAD`], for `audit verify --expect-head`.
+///
+/// The log appears with the first record; a run that stopped before reaching
+/// the device leaves no file, which is kept as an empty log, whose head tag
+/// is zero. A log the chain does not verify is kept as it is, to be looked
+/// at: no head tag is written for it, since the chain does not say what its
+/// head is, and the note says so on the way out.
+fn keep_audit(from: &Path, dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let text = if from.exists() {
+        fs::read_to_string(from).map_err(|e| format!("read {}: {e}", from.display()))?
+    } else {
+        String::new()
+    };
+    let log = dir.join(AUDIT_LOG);
+    fs::write(&log, text.as_bytes()).map_err(|e| format!("write {}: {e}", log.display()))?;
+    match check_log(Path::new(AUDIT_LOG), &text, None) {
+        Ok(whole) => write_head(dir, &whole.head),
+        Err(e) => {
+            eprintln!("signer-cli: {AUDIT_HEAD} not written: {e}");
+            Ok(())
+        }
+    }
 }
 
 fn prepare_event(
@@ -564,65 +616,194 @@ fn status(sim_bin: PathBuf, evidence_dir: Option<PathBuf>, json_out: bool) -> Re
     })
 }
 
-/// `audit verify`: check an audit log without the device.
+/// A head tag as `--expect-head` takes it: thirty-two bytes in hexadecimal,
+/// in either case, and nothing else.
+fn parse_head_tag(text: &str) -> Result<[u8; 32], String> {
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "--expect-head takes a head tag, 64 hexadecimal digits; {text:?} is not one"
+        ));
+    }
+    let mut tag = [0u8; 32];
+    for (i, byte) in tag.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).expect("checked hexadecimal");
+    }
+    Ok(tag)
+}
+
+/// A log whose chain is whole, and that is the one an auditor kept when it
+/// was taken, if a head tag was expected.
+#[derive(Debug)]
+struct WholeLog {
+    records: usize,
+    head: [u8; 32],
+    /// The head tag `--expect-head` named.
+    expected: Option<[u8; 32]>,
+}
+
+/// Check an audit log, without the device: its chain, and then its head tag
+/// against one an auditor kept.
 ///
 /// Each record says the tag of the record before it, and its own tag is
 /// the hash of that and of its whole line. A record changed, removed or
 /// reordered among those kept no longer follows from the one before it,
 /// and the first such line is named. The chain does not see a log cut
 /// short at its end, nor one rewritten from its first line: both verify,
-/// to another head. The head tag is printed for an auditor to keep, and to
-/// hold the next export to.
-fn audit_verify(log: &Path, json_out: bool) -> Result<(), String> {
-    let text =
-        fs::read_to_string(log).map_err(|e| format!("cannot read {}: {e}", log.display()))?;
-    // As the device wrote them, without the line breaks. Nothing else is
-    // dropped: a line that is not a record is found, not skipped.
+/// to another head. That is what a head tag expected is for: an auditor
+/// keeps it when a log is taken, and a log that verifies to another head
+/// is refused. The lines are the records as the device wrote them, without
+/// the line breaks; nothing else is dropped, so a line that is not a
+/// record is found, not skipped.
+///
+/// An error about the log names `log` first, as the command prints it.
+fn check_log(log: &Path, text: &str, expect_head: Option<&str>) -> Result<WholeLog, String> {
+    let expected = expect_head.map(parse_head_tag).transpose()?;
     let lines: Vec<&str> = text.lines().collect();
     let file = log.display();
     let total = lines.len();
-    match trusted_core::audit::verify_chain(&lines) {
-        Ok(head) => {
-            let head_tag = hex_encode(&head);
-            if json_out {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "verified": true,
-                        "records": total,
-                        "head_tag": head_tag,
-                    }))
-                    .map_err(|e| e.to_string())?
-                );
-            } else {
-                println!("audit chain OK ({total} records)");
-                println!("head tag: {head_tag}");
-                if head == GENESIS_TAG {
-                    eprintln!("signer-cli: the log holds no record, so its head tag is zero");
-                }
-            }
-            Ok(())
+    let head = trusted_core::audit::verify_chain(&lines).map_err(|break_| match break_ {
+        ChainBreak::NotARecord(i) => {
+            format!("{file}: line {} of {total} is not an audit record", i + 1)
         }
-        Err(ChainBreak::NotARecord(i)) => Err(format!(
-            "{file}: line {} of {total} is not an audit record",
-            i + 1
-        )),
-        Err(ChainBreak::Link(0)) => Err(format!(
+        ChainBreak::Link(0) => format!(
             "{file}: line 1 of {total} does not start the chain: {}",
             concat!(
                 "the first record must say zero before it, ",
                 "so records are missing before it or it was rewritten"
             )
-        )),
-        Err(ChainBreak::Link(i)) => Err(format!(
+        ),
+        ChainBreak::Link(i) => format!(
             "{file}: line {} of {total} does not follow from line {i}: {}",
             i + 1,
             concat!(
                 "a record was changed, removed or reordered ",
                 "there or before it"
             )
-        )),
+        ),
+    })?;
+    if let Some(expected) = expected {
+        if head != expected {
+            let expected_tag = hex_encode(&expected);
+            return Err(if total == 0 {
+                format!(
+                    "{file}: the log holds no record, so its head tag is zero, not the one \
+                     expected: the log is cut short at its end\n  head tag: {}\n  expected: \
+                     {expected_tag}",
+                    hex_encode(&GENESIS_TAG)
+                )
+            } else {
+                format!(
+                    "{file}: {total} records verify among themselves, but to another head tag \
+                     than the one expected: the log is cut short at its end, its last record \
+                     was changed, or it was rewritten from its first line\n  head tag: {}\n  \
+                     expected: {expected_tag}",
+                    hex_encode(&head)
+                )
+            });
+        }
     }
+    Ok(WholeLog {
+        records: total,
+        head,
+        expected,
+    })
+}
+
+/// Export a log into the directory `dir`: [`AUDIT_LOG`], the text byte for
+/// byte as it was read, and [`AUDIT_HEAD`], the head tag of exactly those
+/// lines. The log is written as it was, never from its lines again, so that
+/// `audit verify --expect-head` on the export holds the same bytes to the
+/// tag.
+///
+/// A log that does not verify is not exported, and nothing is written. The
+/// head tag is a file beside the log, not a last line of it: whatever could
+/// cut the log could rewrite a line in it, and the tag is what tells.
+///
+/// With `replace`, an evidence directory a run keeps writes over its own
+/// files, as the run is what the directory is evidence of. Without it, an
+/// export does not replace an earlier one: evidence is not silently lost.
+fn export_log(dir: &Path, log: &Path, text: &str, replace: bool) -> Result<WholeLog, String> {
+    let whole = check_log(log, text, None)?;
+    let target = dir.join(AUDIT_LOG);
+    let head = dir.join(AUDIT_HEAD);
+    if !replace {
+        for path in [&target, &head] {
+            if path.exists() {
+                return Err(format!(
+                    "{} already exists: an export does not replace an earlier one; \
+                     name another directory with --out",
+                    path.display()
+                ));
+            }
+        }
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    fs::write(&target, text.as_bytes()).map_err(|e| format!("write {}: {e}", target.display()))?;
+    write_head(dir, &whole.head)?;
+    Ok(whole)
+}
+
+/// `audit verify`: check an audit log without the device, and hold its head
+/// tag to one an auditor kept when [`export_log`] wrote it.
+fn audit_verify(log: &Path, expect_head: Option<&str>, json_out: bool) -> Result<(), String> {
+    let text =
+        fs::read_to_string(log).map_err(|e| format!("cannot read {}: {e}", log.display()))?;
+    let whole = check_log(log, &text, expect_head)?;
+    let head_tag = hex_encode(&whole.head);
+    if json_out {
+        let mut out = json!({
+            "verified": true,
+            "records": whole.records,
+            "head_tag": head_tag,
+        });
+        if let Some(expected) = whole.expected {
+            out["expected_head"] = json!(hex_encode(&expected));
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("audit chain OK ({} records)", whole.records);
+        println!("head tag: {head_tag}");
+        if whole.expected.is_some() {
+            println!("head tag is the one expected");
+        }
+        if whole.head == GENESIS_TAG {
+            eprintln!("signer-cli: the log holds no record, so its head tag is zero");
+        }
+    }
+    Ok(())
+}
+
+/// `audit export`: take a log that verifies, with its head tag, into a
+/// directory of an auditor's.
+fn audit_export(log: &Path, out: &Path, json_out: bool) -> Result<(), String> {
+    let text =
+        fs::read_to_string(log).map_err(|e| format!("cannot read {}: {e}", log.display()))?;
+    let whole = export_log(out, log, &text, false)?;
+    let head_tag = hex_encode(&whole.head);
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "verified": true,
+                "records": whole.records,
+                "head_tag": head_tag,
+                "log": out.join(AUDIT_LOG),
+                "head": out.join(AUDIT_HEAD),
+            }))
+            .map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("audit chain OK ({} records)", whole.records);
+        println!("head tag: {head_tag}");
+        println!("exported to {}: {AUDIT_LOG}, {AUDIT_HEAD}", out.display());
+        if whole.head == GENESIS_TAG {
+            eprintln!("signer-cli: the log holds no record, so its head tag is zero");
+        }
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -676,7 +857,12 @@ fn main() -> ExitCode {
         Cmd::Keys { sim_bin, json } => keys(sim_bin, evidence_dir, json),
         Cmd::Status { sim_bin, json } => status(sim_bin, evidence_dir, json),
         Cmd::Audit { cmd } => match cmd {
-            AuditCmd::Verify { log, json } => audit_verify(&log, json),
+            AuditCmd::Verify {
+                log,
+                expect_head,
+                json,
+            } => audit_verify(&log, expect_head.as_deref(), json),
+            AuditCmd::Export { log, out, json } => audit_export(&log, &out, json),
         },
     };
     match result {
@@ -685,5 +871,343 @@ fn main() -> ExitCode {
             eprintln!("signer-cli: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trusted_core::audit::{chain_tag, AuditEvent, OpKind, GENESIS_TAG};
+
+    /// A scratch directory, removed when the test ends, passed or panicked.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default();
+            let dir = std::env::temp_dir()
+                .join(format!("signer-cli-{name}-{}-{nanos}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("create the scratch directory");
+            Scratch(dir)
+        }
+
+        fn read(&self, name: &str) -> String {
+            std::fs::read_to_string(self.0.join(name))
+                .unwrap_or_else(|e| panic!("read {}: {e}", self.0.join(name).display()))
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A record as the device writes one, saying the tag of the one before it.
+    fn record(seq: u64, op: OpKind, prev_tag: [u8; 32]) -> AuditEvent {
+        AuditEvent {
+            seq,
+            op,
+            app: None,
+            key_id: Some(1),
+            session: Some(1),
+            op_id: Some(1),
+            content_fp: None,
+            decision: Some("approved"),
+            signing: None,
+            ts_ms: seq,
+            ts_provenance: "test-clock",
+            prev_tag,
+        }
+    }
+
+    /// A chain of `n` records as a device's log holds them, one per line,
+    /// each ended by a line break: the file's text, and its head tag.
+    fn chain(n: usize) -> (String, [u8; 32]) {
+        let mut tag = GENESIS_TAG;
+        let mut text = String::new();
+        for seq in 1..=n {
+            let op = match seq % 3 {
+                1 => OpKind::Auth,
+                2 => OpKind::Approve,
+                _ => OpKind::Sign,
+            };
+            let line = record(seq as u64, op, tag).to_json_line();
+            tag = chain_tag(&tag, &line);
+            text.push_str(&line);
+            text.push('\n');
+        }
+        (text, tag)
+    }
+
+    /// The text with one line taken out, the rest as they were.
+    fn without_line(text: &str, index: usize) -> String {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.remove(index);
+        lines.join("\n") + "\n"
+    }
+
+    /// The head tag the text's lines verify to.
+    fn head_of(text: &str) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        hex_encode(&trusted_core::audit::verify_chain(&lines).expect("a whole chain"))
+    }
+
+    const LOG: &str = "audit.jsonl";
+    const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+    const OTHER_HEAD: &str = concat!(
+        "records verify among themselves, but to another head tag than the one expected: ",
+        "the log is cut short at its end, its last record was changed, ",
+        "or it was rewritten from its first line\n",
+        "  head tag: "
+    );
+
+    #[test]
+    fn a_log_cut_short_at_its_end_is_refused_by_the_head_tag_expected() {
+        let (text, head) = chain(6);
+        let expected = hex_encode(&head);
+        // Whole, the log is the one the tag was kept from.
+        let whole =
+            check_log(Path::new(LOG), &text, Some(&expected)).expect("the whole log verifies");
+        assert_eq!(
+            (whole.records, whole.head, whole.expected),
+            (6, head, Some(head))
+        );
+        // Cut short, it verifies on its own: nothing after the last record
+        // says its tag.
+        let cut = without_line(&text, 5);
+        assert!(check_log(Path::new(LOG), &cut, None).is_ok());
+        // Held to the tag kept from the whole log, it is refused, and the
+        // message says what that means and shows both tags.
+        let error = check_log(Path::new(LOG), &cut, Some(&expected)).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "{LOG}: 5 {OTHER_HEAD}{}\n  expected: {expected}",
+                head_of(&cut)
+            )
+        );
+    }
+
+    #[test]
+    fn a_log_cut_to_nothing_is_refused_by_the_head_tag_expected() {
+        let (_, head) = chain(3);
+        let expected = hex_encode(&head);
+        let error = check_log(Path::new(LOG), "", Some(&expected)).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "{LOG}: the log holds no record, so its head tag is zero, not the one expected: \
+                 the log is cut short at its end\n  head tag: {ZERO}\n  expected: {expected}"
+            )
+        );
+        // Zero is the head of a log that holds no record, and of nothing else.
+        assert!(check_log(Path::new(LOG), "", Some(ZERO)).is_ok());
+        let (text, _) = chain(1);
+        assert!(check_log(Path::new(LOG), &text, Some(ZERO)).is_err());
+    }
+
+    #[test]
+    fn a_log_whose_last_record_changed_is_refused_by_the_head_tag_expected() {
+        let (text, head) = chain(6);
+        let expected = hex_encode(&head);
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let last = lines.len() - 1;
+        lines[last] = lines[last].replace("\"decision\":\"approved\"", "\"decision\":\"forged\"");
+        let forged = lines.join("\n") + "\n";
+        // The chain alone does not see it: no record after the last says its tag.
+        let other = check_log(Path::new(LOG), &forged, None).expect("verifies on its own");
+        assert_ne!(other.head, head);
+        let error = check_log(Path::new(LOG), &forged, Some(&expected)).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "{LOG}: 6 {OTHER_HEAD}{}\n  expected: {expected}",
+                head_of(&forged)
+            )
+        );
+    }
+
+    #[test]
+    fn the_head_tag_expected_is_read_as_bytes_and_must_be_a_tag() {
+        let (text, head) = chain(4);
+        let expected = hex_encode(&head);
+        // The same thirty-two bytes in upper case are the same tag.
+        assert!(check_log(Path::new(LOG), &text, Some(&expected.to_uppercase())).is_ok());
+        // Anything that is not sixty-four hexadecimal digits is refused, before
+        // the log is looked at: a tag almost right must not pass or fail by accident.
+        let short: String = expected[..63].to_string();
+        let spaced = format!("{expected} ");
+        let prefixed = format!("0x{expected}");
+        let wrong = "0".repeat(63) + "g";
+        for bad in ["", "abc", &short, &spaced, &prefixed, &wrong] {
+            let error = check_log(Path::new(LOG), &text, Some(bad)).unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "--expect-head takes a head tag, 64 hexadecimal digits; {bad:?} is not one"
+                )
+            );
+        }
+        // So is a tag that is not the log's head, when the log is whole.
+        assert!(check_log(Path::new(LOG), &text, Some(ZERO)).is_err());
+    }
+
+    #[test]
+    fn a_broken_chain_is_named_as_before_whatever_head_is_expected() {
+        let (text, head) = chain(6);
+        let expected = hex_encode(&head);
+        let removed = without_line(&text, 3);
+        let with = check_log(Path::new(LOG), &removed, Some(&expected)).unwrap_err();
+        let without = check_log(Path::new(LOG), &removed, None).unwrap_err();
+        // The break is the finding; there is no head to hold to the tag.
+        assert_eq!(with, without);
+        assert!(
+            with.contains("line 4 of 5 does not follow from line 3"),
+            "{with}"
+        );
+        // A line that is not a record, too.
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        lines[1] = "not a record".into();
+        let garbled = lines.join("\n") + "\n";
+        assert_eq!(
+            check_log(Path::new(LOG), &garbled, Some(&expected)).unwrap_err(),
+            format!("{LOG}: line 2 of 6 is not an audit record")
+        );
+    }
+
+    #[test]
+    fn an_export_holds_the_log_byte_for_byte_and_its_head_tag() {
+        let scratch = Scratch::new("export");
+        let (text, head) = chain(6);
+        let taken = scratch.0.join("taken");
+        let whole = export_log(&taken, Path::new(LOG), &text, false).expect("the log verifies");
+        assert_eq!((whole.records, whole.head), (6, head));
+        assert_eq!(
+            std::fs::read(taken.join(AUDIT_LOG)).unwrap(),
+            text.as_bytes()
+        );
+        assert_eq!(
+            scratch.read("taken/audit.head"),
+            format!("{}\n", hex_encode(&head))
+        );
+        // The export verifies to the tag written beside it, as an auditor
+        // reads it off that file.
+        let (exported, noted) = (
+            scratch.read("taken/audit.jsonl"),
+            scratch.read("taken/audit.head"),
+        );
+        assert!(check_log(Path::new(LOG), &exported, Some(noted.trim())).is_ok());
+        // The log is copied, not written again from its lines: one whose last
+        // line has no line break is exported the same way, to the same head.
+        let no_break = text.trim_end();
+        let whole =
+            export_log(&scratch.0.join("no-break"), Path::new(LOG), no_break, false).unwrap();
+        assert_eq!(whole.head, head);
+        assert_eq!(
+            std::fs::read(scratch.0.join("no-break").join(AUDIT_LOG)).unwrap(),
+            no_break.as_bytes()
+        );
+        // A log that holds no record is exported as empty, with the zero head.
+        let whole = export_log(&scratch.0.join("empty"), Path::new(LOG), "", false).unwrap();
+        assert_eq!((whole.records, whole.head), (0, GENESIS_TAG));
+        assert_eq!(scratch.read("empty/audit.head"), format!("{ZERO}\n"));
+    }
+
+    #[test]
+    fn an_export_refuses_a_log_that_does_not_verify_and_writes_nothing() {
+        let scratch = Scratch::new("export-broken");
+        let (text, _) = chain(6);
+        let out = scratch.0.join("broken");
+        let error = export_log(
+            &out,
+            Path::new("broken.jsonl"),
+            &without_line(&text, 0),
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            error.starts_with("broken.jsonl: line 1 of 5 does not start the chain"),
+            "{error}"
+        );
+        assert!(
+            !out.exists(),
+            "nothing is written for a log that does not verify"
+        );
+    }
+
+    #[test]
+    fn an_export_does_not_replace_an_earlier_one() {
+        let scratch = Scratch::new("export-twice");
+        let (text, head) = chain(2);
+        let (later, later_head) = chain(3);
+        let out = scratch.0.join("taken");
+        export_log(&out, Path::new(LOG), &text, false).unwrap();
+        let error = export_log(&out, Path::new("later.jsonl"), &later, false).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "{} already exists: an export does not replace an earlier one; name another directory with --out",
+                out.join(AUDIT_LOG).display()
+            )
+        );
+        // The earlier export is as it was.
+        assert_eq!(scratch.read("taken/audit.jsonl"), text);
+        assert_eq!(
+            scratch.read("taken/audit.head"),
+            format!("{}\n", hex_encode(&head))
+        );
+        // A head tag without its log is an earlier export too.
+        let only_head = scratch.0.join("only-head");
+        std::fs::create_dir_all(&only_head).unwrap();
+        std::fs::write(only_head.join(AUDIT_HEAD), "something\n").unwrap();
+        let error = export_log(&only_head, Path::new(LOG), &later, false).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "{} already exists",
+                only_head.join(AUDIT_HEAD).display()
+            )),
+            "{error}"
+        );
+        // An evidence directory a run keeps writes over its own files, as it
+        // always did: the run is what the directory is evidence of.
+        export_log(&out, Path::new(LOG), &later, true).unwrap();
+        assert_eq!(scratch.read("taken/audit.jsonl"), later);
+        assert_eq!(
+            scratch.read("taken/audit.head"),
+            format!("{}\n", hex_encode(&later_head))
+        );
+    }
+
+    #[test]
+    fn an_evidence_directory_keeps_the_head_tag_beside_the_log() {
+        let scratch = Scratch::new("evidence");
+        // A run that reached the device: the log and its head tag.
+        let (text, head) = chain(4);
+        std::fs::write(scratch.0.join("sim.jsonl"), &text).unwrap();
+        keep_audit(&scratch.0.join("sim.jsonl"), &scratch.0.join("kept")).unwrap();
+        assert_eq!(scratch.read("kept/audit.jsonl"), text);
+        assert_eq!(
+            scratch.read("kept/audit.head"),
+            format!("{}\n", hex_encode(&head))
+        );
+        // A run that stopped before the device: an empty log, whose head is zero.
+        keep_audit(
+            &scratch.0.join("never-written.jsonl"),
+            &scratch.0.join("early"),
+        )
+        .unwrap();
+        assert_eq!(scratch.read("early/audit.jsonl"), "");
+        assert_eq!(scratch.read("early/audit.head"), format!("{ZERO}\n"));
+        // A log the device should never write is kept as it is, for it to be
+        // looked at: no head tag is written for it.
+        let (text, _) = chain(4);
+        std::fs::write(scratch.0.join("broken.jsonl"), without_line(&text, 1)).unwrap();
+        keep_audit(&scratch.0.join("broken.jsonl"), &scratch.0.join("odd")).unwrap();
+        assert_eq!(scratch.read("odd/audit.jsonl"), without_line(&text, 1));
+        assert!(!scratch.0.join("odd").join(AUDIT_HEAD).exists());
     }
 }

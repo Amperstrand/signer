@@ -11,8 +11,12 @@ device.
 
 What the chain cannot see is shown with the rest. A log cut short at its
 end, or one rewritten from its first line, verifies, to another head tag.
-The head tag is what an auditor keeps when a log is taken, and holds the
-next one to.
+The head tag is what tells, so it is a contract and not a convention: an
+export writes it beside the log, and `audit verify --expect-head` refuses
+a log whose head tag is not the one the auditor kept. What that does not
+close is shown too: the tag is worth where it was kept. One read from
+beside the log says nothing about a log changed together with it, and the
+head still has no home on the device.
 
 _Source: [verify-the-audit-log.feature](../../crates/signer-stories/features/verify-the-audit-log.feature) · [step definitions](../../crates/signer-stories/src/steps.rs)_
 
@@ -23,6 +27,9 @@ _Source: [verify-the-audit-log.feature](../../crates/signer-stories/features/ver
 | [A record removed is found](#a-record-removed-is-found) | passed |
 | [The first record gone, the order changed, or a line that is not a record](#the-first-record-gone-the-order-changed-or-a-line-that-is-not-a-record) | passed |
 | [What the chain does not see: a log cut short, or its last record changed](#what-the-chain-does-not-see-a-log-cut-short-or-its-last-record-changed) | passed |
+| [The head tag kept is a contract: a log cut short at its end is refused by --expect-head](#the-head-tag-kept-is-a-contract-a-log-cut-short-at-its-end-is-refused-by-expect-head) | passed |
+| [An export holds the log and its head tag together](#an-export-holds-the-log-and-its-head-tag-together) | passed |
+| [What the contract does not close: a tag taken from beside the log](#what-the-contract-does-not-close-a-tag-taken-from-beside-the-log) | passed |
 
 ## Before each scenario
 
@@ -108,7 +115,7 @@ head tag: <hex>
 
 **And** I note the head tag
 
-- ✓ The head tag is noted, to hold this log to later: `<hex>`.
+- ✓ The head tag is noted, to hold this log to later: `<hex>`. A command after names it as `<head>`.
 
 **When** I run "signer-cli audit verify --json <tmp>/evidence/audit.jsonl"
 
@@ -447,7 +454,7 @@ head tag: <hex>
 
 **And** I note the head tag
 
-- ✓ The head tag is noted, to hold this log to later: `<hex>`.
+- ✓ The head tag is noted, to hold this log to later: `<hex>`. A command after names it as `<head>`.
 
 **When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/last.jsonl"
 
@@ -500,3 +507,496 @@ head tag: <hex>
 **And** the head tag is another one
 
 - ✓ The head tag is another one. The chain did not see the change; the tag noted when the log was whole does.
+
+## The head tag kept is a contract: a log cut short at its end is refused by --expect-head
+
+The chain of the lines present is whole whether the log ended there or
+was cut. The head tag an auditor kept when the log was taken is what
+tells: `--expect-head` holds the log to it, and a log that verifies to
+another head is refused, with both tags shown.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+
+```console
+$ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
+{
+  "ca_pubkey": "<hex>",
+  "evidence_dir": "<tmp>/evidence",
+  "hash": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5",
+  "review": [
+    {
+      "name": "Signing key",
+      "value": "id 1, sha256 <hex> (8 of 32 bytes)"
+    },
+    {
+      "name": "Operation",
+      "value": "Sign a 32-byte digest (digest approval)"
+    },
+    {
+      "name": "Digest (hex)",
+      "value": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5"
+    },
+    {
+      "name": "Coverage",
+      "value": "DIGEST ONLY - the terminal has NOT seen any content"
+    }
+  ],
+  "signature": "<hex>",
+  "signature_len": 64,
+  "verified": true
+}
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**When** I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit verify <tmp>/evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <hex>
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** I note the head tag
+
+- ✓ The head tag is noted, to hold this log to later: `<hex>`. A command after names it as `<head>`.
+
+**And** the file "<tmp>/evidence/audit.head" holds the head tag noted
+
+- ✓ <tmp>/evidence/audit.head holds the head tag noted, and a line break.
+
+**When** I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <hex>
+head tag is the one expected
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** stdout contains "audit chain OK (6 records)"
+
+- ✓ stdout contains `audit chain OK (6 records)`
+
+**And** stdout contains "head tag is the one expected"
+
+- ✓ stdout contains `head tag is the one expected`
+
+**When** I run "signer-cli audit verify --expect-head <head> --json <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit verify --expect-head <head> --json <tmp>/evidence/audit.jsonl
+{
+  "expected_head": "<hex>",
+  "head_tag": "<hex>",
+  "records": 6,
+  "verified": true
+}
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** the JSON has:
+
+- ✓ verified is true
+- ✓ records is 6
+- ✓ expected_head matches /[0-9a-f]{64}/
+
+**And** the JSON field "expected_head" is the head tag noted
+
+- ✓ expected_head is the head tag noted.
+
+**When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/whole.jsonl"
+
+`<tmp>/whole.jsonl` is a copy of `<tmp>/evidence/audit.jsonl`, to change while the original stays as the device wrote it.
+
+**And** I cut the last record off "<tmp>/evidence/audit.jsonl"
+
+`<tmp>/evidence/audit.jsonl` is changed: the last record is cut off. The log holds 5 records.
+
+**And** I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl
+signer-cli: <tmp>/evidence/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+  head tag: <hex>
+  expected: <hex>
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line"
+
+- ✓ stderr contains `audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line`
+
+**When** I empty the log "<tmp>/evidence/audit.jsonl"
+
+`<tmp>/evidence/audit.jsonl` is changed: every record is taken out. The log holds 0 records.
+
+**And** I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl
+signer-cli: <tmp>/evidence/audit.jsonl: the log holds no record, so its head tag is zero, not the one expected: the log is cut short at its end
+  head tag: <hex>
+  expected: <hex>
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "audit.jsonl: the log holds no record, so its head tag is zero, not the one expected: the log is cut short at its end"
+
+- ✓ stderr contains `audit.jsonl: the log holds no record, so its head tag is zero, not the one expected: the log is cut short at its end`
+
+**When** I change the decision of record 6 in "<tmp>/whole.jsonl" to "forged"
+
+`<tmp>/whole.jsonl` is changed: record 6 said `signed`; it is made to say `forged`. The log holds 6 records.
+
+**And** I run "signer-cli audit verify --expect-head <head> <tmp>/whole.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit verify --expect-head <head> <tmp>/whole.jsonl
+signer-cli: <tmp>/whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+  head tag: <hex>
+  expected: <hex>
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected"
+
+- ✓ stderr contains `whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected`
+
+**When** I run "signer-cli audit verify --expect-head not-a-tag <tmp>/whole.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit verify --expect-head not-a-tag <tmp>/whole.jsonl
+signer-cli: --expect-head takes a head tag, 64 hexadecimal digits; "not-a-tag" is not one
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "--expect-head takes a head tag, 64 hexadecimal digits"
+
+- ✓ stderr contains `--expect-head takes a head tag, 64 hexadecimal digits`
+
+## An export holds the log and its head tag together
+
+`audit export` copies a log that verifies into a directory of an
+auditor's, byte for byte, and writes its head tag beside it. The same
+two files are what `--evidence-dir` keeps for a run. A log that does
+not verify is not exported, and an export does not replace an earlier
+one.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+
+```console
+$ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
+{
+  "ca_pubkey": "<hex>",
+  "evidence_dir": "<tmp>/evidence",
+  "hash": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5",
+  "review": [
+    {
+      "name": "Signing key",
+      "value": "id 1, sha256 <hex> (8 of 32 bytes)"
+    },
+    {
+      "name": "Operation",
+      "value": "Sign a 32-byte digest (digest approval)"
+    },
+    {
+      "name": "Digest (hex)",
+      "value": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5"
+    },
+    {
+      "name": "Coverage",
+      "value": "DIGEST ONLY - the terminal has NOT seen any content"
+    }
+  ],
+  "signature": "<hex>",
+  "signature_len": 64,
+  "verified": true
+}
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**When** I run "signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <hex>
+exported to <tmp>/taken: audit.jsonl, audit.head
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** stdout contains "audit chain OK (6 records)"
+
+- ✓ stdout contains `audit chain OK (6 records)`
+
+**And** stdout contains "/exported to .*\/taken: audit\.jsonl, audit\.head/"
+
+- ✓ stdout contains `/exported to .*\/taken: audit\.jsonl, audit\.head/`
+
+**And** I note the head tag
+
+- ✓ The head tag is noted, to hold this log to later: `<hex>`. A command after names it as `<head>`.
+
+**Then** the file "<tmp>/taken/audit.jsonl" is the log "<tmp>/evidence/audit.jsonl", byte for byte
+
+- ✓ <tmp>/taken/audit.jsonl is <tmp>/evidence/audit.jsonl, byte for byte: 1687 bytes.
+
+**And** the file "<tmp>/taken/audit.head" holds the head tag noted
+
+- ✓ <tmp>/taken/audit.head holds the head tag noted, and a line break.
+
+**When** I run "signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl"
+
+```console
+$ signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl
+audit chain OK (6 records)
+head tag: <hex>
+head tag is the one expected
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**When** I run "signer-cli audit export --json --out <tmp>/again <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit export --json --out <tmp>/again <tmp>/evidence/audit.jsonl
+{
+  "head": "<tmp>/again/audit.head",
+  "head_tag": "<hex>",
+  "log": "<tmp>/again/audit.jsonl",
+  "records": 6,
+  "verified": true
+}
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** the JSON has:
+
+- ✓ verified is true
+- ✓ records is 6
+- ✓ head_tag matches /[0-9a-f]{64}/
+
+**And** the head tag is the one noted
+
+- ✓ The head tag is the one noted: the same lines hash to the same tag.
+
+**When** I run "signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl
+signer-cli: <tmp>/taken/audit.jsonl already exists: an export does not replace an earlier one; name another directory with --out
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "already exists: an export does not replace an earlier one; name another directory with --out"
+
+- ✓ stderr contains `already exists: an export does not replace an earlier one; name another directory with --out`
+
+**And** the file "<tmp>/taken/audit.jsonl" is the log "<tmp>/evidence/audit.jsonl", byte for byte
+
+- ✓ <tmp>/taken/audit.jsonl is <tmp>/evidence/audit.jsonl, byte for byte: 1687 bytes.
+
+**When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/nofirst.jsonl"
+
+`<tmp>/nofirst.jsonl` is a copy of `<tmp>/evidence/audit.jsonl`, to change while the original stays as the device wrote it.
+
+**And** I cut the first record off "<tmp>/nofirst.jsonl"
+
+`<tmp>/nofirst.jsonl` is changed: the first record is cut off. The log holds 5 records.
+
+**And** I run "signer-cli audit export --out <tmp>/broken <tmp>/nofirst.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit export --out <tmp>/broken <tmp>/nofirst.jsonl
+signer-cli: <tmp>/nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten"
+
+- ✓ stderr contains `nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten`
+
+**And** the file "<tmp>/broken/audit.jsonl" does not exist
+
+- ✓ <tmp>/broken/audit.jsonl does not exist.
+
+## What the contract does not close: a tag taken from beside the log
+
+`--expect-head` holds a log to the tag it is given, and no further. A
+tag read from beside the log says nothing about a log changed together
+with it: here the export is cut, its `audit.head` is rewritten by the
+same hand, and the pair verifies. The tag kept from the whole log, out
+of band, still refuses it. The head has no home on the device.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+
+```console
+$ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
+{
+  "ca_pubkey": "<hex>",
+  "evidence_dir": "<tmp>/evidence",
+  "hash": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5",
+  "review": [
+    {
+      "name": "Signing key",
+      "value": "id 1, sha256 <hex> (8 of 32 bytes)"
+    },
+    {
+      "name": "Operation",
+      "value": "Sign a 32-byte digest (digest approval)"
+    },
+    {
+      "name": "Digest (hex)",
+      "value": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5"
+    },
+    {
+      "name": "Coverage",
+      "value": "DIGEST ONLY - the terminal has NOT seen any content"
+    }
+  ],
+  "signature": "<hex>",
+  "signature_len": 64,
+  "verified": true
+}
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**When** I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit verify <tmp>/evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <hex>
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** I note the head tag
+
+- ✓ The head tag is noted, to hold this log to later: `<hex>`. A command after names it as `<head>`.
+
+**When** I run "signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl
+audit chain OK (6 records)
+head tag: <hex>
+exported to <tmp>/taken: audit.jsonl, audit.head
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**When** I cut the last record off "<tmp>/taken/audit.jsonl"
+
+`<tmp>/taken/audit.jsonl` is changed: the last record is cut off. The log holds 5 records.
+
+**And** I write the head tag of the log "<tmp>/taken/audit.jsonl" to "<tmp>/taken/audit.head"
+
+```console
+$ signer-cli audit verify <tmp>/taken/audit.jsonl
+audit chain OK (5 records)
+head tag: <hex>
+```
+
+`<tmp>/taken/audit.head` is rewritten with the head tag `<tmp>/taken/audit.jsonl` verifies to now, as an export would have written it.
+
+**And** I run "signer-cli audit verify --expect-head <beside> <tmp>/taken/audit.jsonl"
+
+```console
+$ signer-cli audit verify --expect-head <beside> <tmp>/taken/audit.jsonl
+audit chain OK (5 records)
+head tag: <hex>
+head tag is the one expected
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** stdout contains "audit chain OK (5 records)"
+
+- ✓ stdout contains `audit chain OK (5 records)`
+
+**And** stdout contains "head tag is the one expected"
+
+- ✓ stdout contains `head tag is the one expected`
+
+**When** I run "signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl"
+
+_exits with status 1_
+```console
+$ signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl
+signer-cli: <tmp>/taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+  head tag: <hex>
+  expected: <hex>
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected"
+
+- ✓ stderr contains `taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected`

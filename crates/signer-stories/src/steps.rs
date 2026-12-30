@@ -1024,8 +1024,9 @@ async fn evidence_audit(
 
 // --------------------------------------------------------- the audit chain
 
-/// The head tag the last command printed: `signer-cli audit verify` ends
-/// with it, and with `--json` it is the `head_tag` field.
+/// The head tag the last command printed: `signer-cli audit verify` and
+/// `signer-cli audit export` end with it, and with `--json` it is the
+/// `head_tag` field.
 fn head_tag(w: &Story) -> String {
     let stdout = &w.last().stdout;
     if stdout.trim_start().starts_with('{') {
@@ -1048,9 +1049,10 @@ async fn note_head_tag(w: &mut Story, step: &cucumber::gherkin::Step) {
     let head = head_tag(w);
     assert_eq!(head.len(), 64, "a tag is thirty-two bytes in hexadecimal");
     w.check(format!(
-        "The head tag is noted, to hold this log to later: `{head}`."
+        "The head tag is noted, to hold this log to later: `{head}`. A command after names it as `<head>`."
     ));
-    w.head = Some(head);
+    w.head = Some(head.clone());
+    w.token("head", head);
 }
 
 #[then(expr = "the head tag is the one noted")]
@@ -1065,6 +1067,68 @@ async fn head_tag_is_the_one_noted(w: &mut Story, step: &cucumber::gherkin::Step
     w.check("The head tag is the one noted: the same lines hash to the same tag.");
 }
 
+#[then(expr = "the JSON field {string} is the head tag noted")]
+async fn json_field_is_the_head_tag_noted(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    path: String,
+) {
+    w.begin(step);
+    let value = text(at(&w.json(), &path).unwrap_or_else(|| panic!("{path} is missing")));
+    assert_eq!(
+        Some(value.as_str()),
+        w.head.as_deref(),
+        "{path} is not the head tag noted"
+    );
+    w.check(format!("{path} is the head tag noted."));
+}
+
+#[then(expr = "the file {string} holds the head tag noted")]
+async fn file_holds_the_head_tag(w: &mut Story, step: &cucumber::gherkin::Step, file: String) {
+    w.begin(step);
+    let path = w.expand(&file);
+    let content = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {file}: {e}"));
+    let held = content.trim();
+    assert_eq!(
+        Some(held),
+        w.head.as_deref(),
+        "{file} does not hold the head tag noted"
+    );
+    // The tag and a line break: as `--expect-head "$(cat FILE)"` takes it.
+    assert_eq!(
+        content,
+        format!("{held}\n"),
+        "{file} is not one tag and a line break"
+    );
+    w.check(format!(
+        "{file} holds the head tag noted, and a line break."
+    ));
+}
+
+#[then(expr = "the file {string} is the log {string}, byte for byte")]
+async fn file_is_the_log(w: &mut Story, step: &cucumber::gherkin::Step, file: String, log: String) {
+    w.begin(step);
+    let (file_path, log_path) = (w.expand(&file), w.expand(&log));
+    let (file_bytes, log_bytes) = (
+        std::fs::read(&file_path).unwrap_or_else(|e| panic!("read {file}: {e}")),
+        std::fs::read(&log_path).unwrap_or_else(|e| panic!("read {log}: {e}")),
+    );
+    assert_eq!(file_bytes, log_bytes, "{file} is not {log}, byte for byte");
+    w.check(format!(
+        "{file} is {log}, byte for byte: {} bytes.",
+        file_bytes.len()
+    ));
+}
+
+#[then(expr = "the file {string} does not exist")]
+async fn file_does_not_exist(w: &mut Story, step: &cucumber::gherkin::Step, file: String) {
+    w.begin(step);
+    let expanded = w.expand(&file);
+    let path = Path::new(&expanded);
+    assert!(!path.exists(), "{} exists", path.display());
+    w.check(format!("{file} does not exist."));
+}
+
 #[then(expr = "the head tag is another one")]
 async fn head_tag_is_another(w: &mut Story, step: &cucumber::gherkin::Step) {
     w.begin(step);
@@ -1077,15 +1141,17 @@ async fn head_tag_is_another(w: &mut Story, step: &cucumber::gherkin::Step) {
 }
 
 /// Read a log, change its lines, and write it back as a log: one record
-/// per line, everything not changed byte for byte as it was. Returns how
-/// many records it holds afterwards.
+/// per line, everything not changed byte for byte as it was; with no
+/// record left, no bytes. Returns how many records it holds afterwards.
 fn edit_log(w: &Story, log: &str, edit: impl FnOnce(&mut Vec<String>)) -> usize {
     let path = w.expand(log);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {log}: {e}"));
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     edit(&mut lines);
     let mut out = lines.join("\n");
-    out.push('\n');
+    if !lines.is_empty() {
+        out.push('\n');
+    }
     std::fs::write(&path, out).unwrap_or_else(|e| panic!("write {log}: {e}"));
     lines.len()
 }
@@ -1178,6 +1244,40 @@ async fn cut_first(w: &mut Story, step: &cucumber::gherkin::Step, log: String) {
     });
     w.note(format!(
         "`{log}` is changed: the first record is cut off. The log holds {count} records."
+    ));
+}
+
+#[when(expr = "I empty the log {string}")]
+async fn empty_log(w: &mut Story, step: &cucumber::gherkin::Step, log: String) {
+    w.begin(step);
+    let count = edit_log(w, &log, |lines| {
+        lines.clear();
+    });
+    w.note(format!(
+        "`{log}` is changed: every record is taken out. The log holds {count} records."
+    ));
+}
+
+/// The hand that changed a log writes its head tag beside it too: what
+/// `audit verify` now prints, into the file an export wrote. The tag is
+/// named `<beside>` to the commands after.
+#[when(expr = "I write the head tag of the log {string} to {string}")]
+async fn write_head_beside(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    log: String,
+    head_file: String,
+) {
+    w.begin(step);
+    w.run(&format!("signer-cli audit verify {log}"));
+    expect_status(w, 0);
+    let head = head_tag(w);
+    let path = w.expand(&head_file);
+    std::fs::write(&path, format!("{head}\n")).unwrap_or_else(|e| panic!("write {head_file}: {e}"));
+    w.token("beside", head.clone());
+    w.note(format!(
+        "`{head_file}` is rewritten with the head tag `{log}` verifies to now, \
+         as an export would have written it."
     ));
 }
 

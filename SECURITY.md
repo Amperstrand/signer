@@ -14,9 +14,14 @@ production HSM or CA.
   only under Renode.
 - No secure channel has been implemented. The audit log is hash-chained:
   `signer-cli audit verify` finds a record changed, removed or reordered
-  among those kept. The chain is not signed and nothing anchors its head, so
-  a log cut short at its end, or rewritten whole, verifies; and the
-  firmware's records live only until they are read off its console.
+  among those kept. The chain is not signed and nothing anchors its head on
+  the device, so a log cut short at its end, or rewritten whole, verifies on
+  its own. A head tag the auditor kept is what tells: `signer-cli audit
+  export` writes it beside a log when the log is taken, and `audit verify
+  --expect-head` refuses a log whose head tag differs from it. The tag is
+  worth where it was kept: one rewritten beside the log, by the hand that
+  changed the log, says nothing. The firmware's records live only until
+  they are read off its console.
 - The firmware's PIN is fixed when its image is built (for development it
   is `1234`, by the owner's rule of 2026-12-20; a PIN set on the device is
   a roadmap item) and its clock counts from boot: a certificate it issues
