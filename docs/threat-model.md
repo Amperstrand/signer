@@ -52,6 +52,7 @@ it, parses strictly, and rejects what it does not fully understand.
 | A15 | learn a secret or a signature through `TT_PUBKEY`, which needs no PIN | it returns public points only, changes no state and reaches no backend method that signs; signing still needs `VERIFY` | `trusted-card::apdu` |
 | A16 | keep using a login after the host that owns it has finished | `TT_DEAUTH` ends the session, the result and the PIN state on the device, and is recorded; the PKCS#11 module sends it at logout | `Terminal::deauthenticate`, `trusted-pkcs11` |
 | A17 | have a request approved that the person never saw, by changing the display while a finger is on approve | a tap is made on one page: the finger must go down on the page it comes up on, and a finger that was down when the page changed taps nothing until it is lifted | `trusted-display::Pointer` |
+| A18 | have the device make its key, or a serial number, from a generator that is stuck or asking to be reset | the generator is read through one checked read: a word that repeats the one before it refuses it for good; a fault is recovered from by a reset and counted, and past three resets it is refused for good; what the generator did when the key was made is the device's first audit record. Not a proof of the generator's health (§4) | `trusted-core::rng`, `signer-firmware::device` |
 
 ## 4. Explicit gaps
 
@@ -108,6 +109,13 @@ it, parses strictly, and rejects what it does not fully understand.
 - Approve is on every page of a review. A person can approve from the first
   page without turning to the rest: the device does not make anyone read to
   the end, and only says that there is more (`page 1/2` in the footer).
+- The random generator's health is not proven. The firmware reads it
+  through the two checks the reference manual of the STM32F4 leaves to
+  software, refuses to make a key from a generator that fails either, and
+  records what the generator did (A18). Those checks are tested with a
+  scripted generator and under Renode's model of it; they are not a
+  statistical test of its output, and they have not run on the board's
+  generator since they were written.
 
 ## 5. Design invariants
 
@@ -132,7 +140,11 @@ it, parses strictly, and rejects what it does not fully understand.
 - Audit records that survive: the hash chain is in every record (A10); the
   reserved flash sector, and an anchor for the chain's head, are not.
 - Secure messaging (SCP02-style or ECDH+AES).
-- Hardware RNG for serials/nonces.
+- The random generator, beyond the checks the manual leaves to software:
+  the firmware reads it through those, for its key and its serial numbers,
+  and refuses a generator that fails them; what remains is a run on the
+  board with that code, and any statistical test of the generator's output,
+  which nothing here makes.
 - An idle timeout for a verified PIN, so a login does not outlive the host
   that made it.
 - Independent review of the key-storage and boot paths before production.

@@ -166,11 +166,13 @@ separate application; it must not reuse the CA parser. See
 
 ## 7. Hardening
 
-- The random generator: the firmware's blocking read resets it when an
-  error flag is set and carries on without a word said, and it does not
-  make the continuous comparison the manual leaves to software. The device's
-  key is made from it at every boot
-  ([the research of 2026-12-21, §2.5](research/2026-12-21-hsm-practice-and-option-bytes.md#25-the-random-generator)).
+- The random generator: the firmware reads it through the checks the
+  manual leaves to software, refuses a generator that fails them, and its
+  first audit record says what the generator did
+  ([architecture.md, §6.1](architecture.md#61-where-a-devices-key-comes-from);
+  [the research of 2026-12-21, §2.5](research/2026-12-21-hsm-practice-and-option-bytes.md#25-the-random-generator)).
+  What remains: a run on the board with that code, and any statistical test
+  of the generator's output.
 - Audit records that cannot be rewritten. The chain is in every record, and
   `signer-cli audit verify` checks a log offline
   ([the story](stories/verify-the-audit-log.md)). What remains is what makes

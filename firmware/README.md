@@ -32,7 +32,14 @@ the board image.
 - **Its key** is a P-256 software key made from the hardware random
   generator at every boot. It exists for that boot only, is not
   hardware-backed, and the display says so: `Device CA (software key, new at
-  every boot)`.
+  every boot)`. The generator is read through the checks the chip's manual
+  leaves to software ([`trusted_core::rng`](../crates/trusted-core/src/rng.rs),
+  [`device.rs`](src/device.rs)): each word must differ from the one before
+  it, each fault is recovered from by a reset and counted, and past three
+  resets no key is made. The device's first audit record says which
+  generator the key came from, how many resets it took, and that the test
+  passed; the serial numbers it issues come from the same generator, through
+  the same checks. This is not a proof that the generator is healthy.
 - **Its PIN** is fixed when the image is built, from the `SIGNER_PIN`
   environment variable (4 to 8 bytes, none `00` or `FF`). There is no
   default: an image built without one boots, says
@@ -87,10 +94,14 @@ The device also says what it does, one line each:
 
 - at boot, `{"event":"boot","board":...,"version":...,"profile":...,"heap":true,"panel":...,"pin":true}`
   (with the panel: also `"touch"`, whether the touch controller answered),
-  or `{"event":"fatal","why":...}` when it cannot offer its card, after
-  which it stays up, blinking, and answers every line it is sent with that
-  same line;
-- every audit record of the card, in the card's own JSON;
+  or `{"event":"fatal","why":...}` when it cannot offer its card (no PIN;
+  the SDRAM behind the display failed its test; the random generator
+  refused, and why), after which it stays up, blinking, and answers every
+  line it is sent with that same line;
+- every audit record of the card, in the card's own JSON. The first is the
+  key's, `{"seq":1,"op":"keygen",...,"key_id":1,...,"rng_source":"stm32f4-rng","rng_resets":0,"rng_test":"passed",...}`,
+  and it is said after the first line the host sends, whatever that line
+  is;
 - `{"event":"screen",...}` whenever what the display should show changes.
 
 A console opened after the device has booted, as on a board after a flash,
@@ -171,7 +182,8 @@ anything USB.
 | the console protocol around the card, including the session timeout and the touch seam; and, over five hundred sessions with the heap counted, nothing of a session, a tick or a tap is kept | that the image boots on the board |
 | the display's layout, paging and touch zones (`trusted-display`), and that a tap is made on the page the finger went down on | that the panel shows anything, or that the touch controller answers — each seen once on a board, on 2026-12-21, by a camera and by the console ([verification.md](../docs/verification.md#what-the-board-proves)); by neither the gate nor the emulator |
 | both images compile, link and pass clippy for the target, built with a PIN so that the card is in them; and an image built without a PIN carries no curve code | the real random generator, the real UART, the SDRAM |
-| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key; and the image built without a PIN says why it has no card, and says it again to a console that asks | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
+| the device's key made from a scripted generator through the code the board uses: the first record says how, the refusals (a repeated word; more resets than allowed) make no card, and a generator that refuses after the key refuses the next certificate while a digest still signs | that the register reads under it work on the chip; that the checks find anything wrong with a real generator; that the generator's output is unpredictable. The checks are the two the manual leaves to software, not a statistical test |
+| under Renode: the image boots, makes a key, answers the card protocol, refuses without approval, approves on a tap, signs a digest, a certificate and a manifest, each once and each verifying under the published key; its first audit record says the key came from `stm32f4-rng` with no reset and the test passed (against Renode's model of the generator, which sets no flag); and the image built without a PIN says why it has no card, and says it again to a console that asks | USB CCID, a wall clock, a PIN set on the device, a hardware-backed key |
 
 ## Bring-up on the board
 

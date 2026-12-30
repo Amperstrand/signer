@@ -5,7 +5,10 @@ production HSM or CA.
 
 - Every key is a software key, in the simulator or made from the chip's
   random generator by the firmware at boot; it is extractable or exists for
-  one boot. There is no secure key storage.
+  one boot. There is no secure key storage. The firmware reads the
+  generator through checks that refuse a repeated word or a generator asking
+  to be reset too often, and its first audit record says what the generator
+  did; that is not a proof that the generator is healthy.
 - The firmware has run on one board, on 2026-12-20 and 2026-12-21: it
   booted, the touch controller answered, the checks that need no finger
   passed (34 on the second day), and a bench camera photographed the

@@ -41,8 +41,8 @@ digest-only signing.
 
 | crate | std? | role |
 |---|---|---|
-| `trusted-core` | no_std + alloc | `Terminal` dispatcher, `Application` trait, authorization state machine, approval binding, audit records, trusted clock |
-| `trusted-backend` | no_std + alloc | `SignBackend` contract; `SoftwareBackend`, `VirtualCardBackend`, `MockBackend` |
+| `trusted-core` | no_std + alloc | `Terminal` dispatcher, `Application` trait, authorization state machine, approval binding, audit records, trusted clock; the checked read of a random generator (`rng`) |
+| `trusted-backend` | no_std + alloc | `SignBackend` contract; `SoftwareBackend` (a key imported, or made from a generator), `VirtualCardBackend`, `MockBackend` |
 | `trusted-ca` | no_std + alloc | strict PKCS#10 parsing, proof of possession, issuance policy, authoritative TBSCertificate, DER certificate assembly |
 | `trusted-firmware` | no_std + alloc | firmware-release manifest parser, semantic review, policy, DER signature output |
 | `trusted-nostr` | no_std + alloc (+ host software backend) | strict NIP-01 event parser, configurable policy, event-ID computation, BIP340 signing through `SignBackend` |
@@ -214,12 +214,50 @@ A backend must never be presented as hardware-backed unless its key
 material is actually protected by hardware. The current demo uses the
 software backend and says so.
 
+### 6.1 Where a device's key comes from
+
+The firmware's device makes its key at every boot, and the simulator at
+every run, from a generator: the chip's random generator on the board, the
+operating system's in the simulator. Both read it through one wrapper,
+`trusted_core::rng::Checked`, over a `WordSource` that knows the generator
+(the firmware's reads the RNG's registers; the simulator's calls
+`getrandom`). The wrapper makes the two checks the reference manual of
+the STM32F4 leaves to software
+([the research of 2026-12-21, §2.5](research/2026-12-21-hsm-practice-and-option-bytes.md#25-the-random-generator)):
+
+- **The continuous test.** Every word is compared with the one before it.
+  A word that repeats it refuses the read, for good.
+- **Recovery, counted.** A fault the generator reports is recovered from
+  as the manual asks, by a reset and a word not used, and counted; past
+  `MAX_RESETS` (3, since the device started) the read is refused, for good.
+
+A refused read makes no key: the firmware says why it has no card to
+offer, the simulator says why and writes nothing. A read that passes gives
+a `GeneratorReport` with it, and `Terminal::record_key_generation` writes
+it as the device's first audit record (§7). The generator then stays with
+the card as the source of serial numbers, through the same wrapper: a
+refusal there fails the certificate (`6985`, `reject:generator`), and a
+digest, which needs no serial number, is unaffected.
+
+What this is not: a statistical test of the generator's output, or a
+proof that it is healthy. A word that differs from the one before it can
+still be predictable, and a generator that never faults can still be
+biased. The checks find a generator that is stuck, or that is asking to be
+reset, and refuse to make a key from it.
+
 ## 7. Audit and clock
 
 Audit records carry a monotonic sequence, operation kind, app, key id,
 session id, content fingerprint, policy decision, signing outcome, trusted
 clock timestamp, provenance, and the tag of the record before them. The
 schema has no free-text field fed from request bytes.
+
+One kind of record, `keygen`, is written once by a device, before it
+answers anything, and says how its key was made: three typed fields, the
+generator's name (compiled into the binary), the count of its resets, and
+the continuous test's result (`passed`: a key is made only when it did).
+Nothing of the key is in it. On every other record the three are `null`,
+as every field that does not apply is.
 
 The records form a hash chain. A record's tag is `SHA-256(tag of the record
 before it ‖ the record's whole line)`, and the first record a terminal
@@ -259,6 +297,12 @@ wall clock and labels it `host-sim-wall`.
   property-style mutation loops.
 - `trusted-card` integration tests drive `apdu()`, the one dispatcher the
   simulator and the firmware both use, with no simulator, TCP or files.
+- The checked read of a generator is tested by fault injection, with a
+  scripted source: a repeated word, a reset, a fault in the word after a
+  reset, a generator at fault on every word, resets adding up over the
+  life of the device. The firmware's device is made from such a source on
+  the host, through the code the board uses, and its refusals are seen
+  there. Nothing of the chip's generator is in these tests.
 - The Python demo drives the TCP card surface, generates a disposable CA and
   CSR, captures PNG screens, exercises reject/cancel/duplicate/malformed/
   oversized/digest/firmware-manifest/Nostr/lockout paths, and verifies the
@@ -294,6 +338,11 @@ exact boundary between host proof and hardware proof.
   open decision.
 - The firmware's device has no wall clock, no PIN set on the device (it is
   fixed when the image is built) and no Nostr key.
+- The firmware reads its random generator through checks the manual leaves
+  to software, and refuses to make a key from one that fails them; that
+  those checks run on the chip's generator, and anything about that
+  generator's health, is not proven ([§6.1](#61-where-a-devices-key-comes-from),
+  [verification.md](verification.md#what-is-not-proven)).
 - The Nostr key is a host software key in the simulator. The optional
   Satochip adapter is implemented as an APDU layer plus a card trait, but the
   real secure-channel client is not wired yet.
