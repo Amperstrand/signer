@@ -17,12 +17,19 @@
 //! the record of what the generator did as the first line of its audit
 //! log. Its generator is the operating system's; `--rng` can put a faulty
 //! one in its place, to see the device refuse to make a key from it.
+//!
+//! Its clock is the host's wall clock, which the console can move forward
+//! (`advance-time`) and nothing can move back: a test or a story lets the
+//! device's bounds pass, the idle bound of a login and a session's own,
+//! without waiting for them to. The firmware has no such command: its clock
+//! runs on its own timer.
 
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
 use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,14 +53,32 @@ use trusted_ui::Screen;
 pub const CARD_PORT_DEFAULT: u16 = 7432;
 pub const SIM_PIN: &str = "123456";
 // ------------------------------------------------------------- clock/rng
-struct WallClock;
+/// The host's wall clock, in milliseconds.
+fn wall_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
-impl TrustedClock for WallClock {
+/// The simulator's clock: the host's wall clock, moved forward by what the
+/// console's `advance-time` asked for, and never back. It is one clock for
+/// the card and for the certificate the simulator dates at start-up.
+#[derive(Clone, Default)]
+pub struct SimClock {
+    ahead_ms: Arc<AtomicU64>,
+}
+
+impl SimClock {
+    /// Let `ms` pass. They add to whatever was let pass before.
+    pub fn advance(&self, ms: u64) {
+        self.ahead_ms.fetch_add(ms, Ordering::Relaxed);
+    }
+}
+
+impl TrustedClock for SimClock {
     fn now_ms(&self) -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0)
+        wall_ms().saturating_add(self.ahead_ms.load(Ordering::Relaxed))
     }
     fn source(&self) -> &'static str {
         "host-sim-wall"
@@ -150,6 +175,7 @@ pub struct Sim {
     pub card: Card,
     ca_pem: String,
     nostr_pubkey: [u8; 32],
+    clock: SimClock,
 }
 
 impl std::ops::Deref for Sim {
@@ -254,7 +280,8 @@ impl Sim {
             &ext_der("2.5.29.15", true, &ku),
             &ext_der("2.5.29.14", false, &ski_ext),
         ]);
-        let now = WallClock.now_ms() / 1000;
+        let clock = SimClock::default();
+        let now = clock.now_ms() / 1000;
         let tbs = tbs_der(
             &serial_bytes_from(
                 serial
@@ -302,7 +329,7 @@ impl Sim {
                 ski,
             },
             Some((nostr_policy, nostr_pubkey)),
-            Box::new(WallClock),
+            Box::new(clock.clone()),
             Box::new(serial),
             Box::new(FileAudit {
                 path: audit_path.to_string(),
@@ -317,6 +344,7 @@ impl Sim {
             card,
             ca_pem,
             nostr_pubkey,
+            clock,
         })
     }
 }
@@ -330,6 +358,19 @@ impl Sim {
     /// The x-only Nostr public key of the simulator's software key.
     pub fn nostr_pubkey(&self) -> &[u8; 32] {
         &self.nostr_pubkey
+    }
+
+    /// Let `ms` pass on the simulator's clock, and give the card what it
+    /// gets on a tick of the firmware: its clock is checked.
+    pub fn advance_time(&mut self, ms: u64) {
+        self.clock.advance(ms);
+        self.card.check_timeout();
+        self.card.check_idle();
+    }
+
+    /// What the simulator's clock says, in milliseconds.
+    pub fn now_ms(&self) -> u64 {
+        self.clock.now_ms()
     }
 }
 
@@ -357,11 +398,33 @@ pub fn console_command(sim: &mut Sim, line: &str) -> String {
     match cmd {
         "status" => {
             let data = alloc::format!(
-                "{{\"screen\":\"{}\",\"session\":\"{}\"}}",
+                "{{\"screen\":\"{}\",\"session\":\"{}\",\"pin\":{}}}",
                 sim.ui.name(),
-                fmt_session(&sim.terminal)
+                fmt_session(&sim.terminal),
+                sim.pin_verified
             );
             json_ev("state", None, Some(alloc::format!("\"data\":{data}")))
+        }
+        // Let time pass, as the firmware's clock does on its own: `ms` is
+        // how many milliseconds. The device then gets what it gets on each
+        // of the firmware's ticks, so that a session or a login whose bound
+        // has passed ends here, without the host asking for anything. Time
+        // only moves forward.
+        "advance-time" => {
+            let Some(ms) = v.get("ms").and_then(serde_json::Value::as_u64) else {
+                return json_ev("error", Some("advance-time needs ms, a whole number"), None);
+            };
+            sim.advance_time(ms);
+            json_ev(
+                "time",
+                None,
+                Some(alloc::format!(
+                    "\"advanced_ms\":{ms},\"now_ms\":{},\"screen\":\"{}\",\"pin\":{}",
+                    sim.now_ms(),
+                    sim.ui.name(),
+                    sim.pin_verified
+                )),
+            )
         }
         // The local actions, as the device's touch panel makes them.
         "approve" => match sim.card.approve() {

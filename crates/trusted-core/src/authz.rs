@@ -18,8 +18,15 @@ use crate::content::{AppId, ContentView};
 pub const MAX_CONTENT: usize = 65536;
 /// Profile APDU chunk size (ISO 7816-4 short APDU Lc limit).
 pub const MAX_CHUNK: usize = 255;
-/// Session timeout on the trusted clock (authorization windows are bounded).
+/// Session timeout on the trusted clock (authorization windows are bounded):
+/// a session that has been open this long ends, and takes the PIN with it.
 pub const SESSION_TIMEOUT_MS: u64 = 120_000;
+/// The idle bound on the trusted clock, the same number: a login that has
+/// been given no APDU for this long, with no session open, is over. One
+/// number bounds a login, whichever way it is left: a login never outlives
+/// the host's last APDU by more than this. A device constant, not a host
+/// parameter.
+pub const IDLE_TIMEOUT_MS: u64 = 120_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {

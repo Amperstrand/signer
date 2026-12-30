@@ -403,16 +403,34 @@ impl Story {
     pub fn console(&mut self, command: &str) -> Result<serde_json::Value, String> {
         let sim = self.sim.as_mut().ok_or("no simulator is running")?;
         let reply = sim.console(command)?;
-        let text = serde_json::to_string_pretty(&reply).unwrap_or_default();
+        self.record_console(vec![command.into()], &reply);
+        Ok(reply)
+    }
+
+    /// Let `seconds` pass on the device's clock. The simulator's console
+    /// moves it forward, and gives the card a tick as it does: on the
+    /// firmware the device's timer does both by itself.
+    pub fn pass_time(&mut self, seconds: u64) -> Result<serde_json::Value, String> {
+        let sim = self.sim.as_mut().ok_or("no simulator is running")?;
+        let reply = sim.console_json(serde_json::json!({
+            "cmd": "advance-time",
+            "ms": seconds * 1000,
+        }))?;
+        self.record_console(vec!["advance-time".into(), format!("{seconds} s")], &reply);
+        Ok(reply)
+    }
+
+    /// Keep what a command on the device's console said.
+    fn record_console(&mut self, args: Vec<String>, reply: &serde_json::Value) {
+        let text = serde_json::to_string_pretty(reply).unwrap_or_default();
         self.record(Evidence::Command(Run {
             program: "device-console".into(),
-            args: vec![command.into()],
+            args,
             env: BTreeMap::new(),
             exit: Some(0),
             stdout: text,
             stderr: String::new(),
         }));
-        Ok(reply)
     }
 
     /// Capture the simulator's display for the walkthrough. The picture is

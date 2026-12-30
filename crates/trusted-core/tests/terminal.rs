@@ -466,3 +466,124 @@ fn backend_failure_leaves_no_result() {
     );
     assert!(matches!(t.result(), Err(TerminalError::BadState(_))));
 }
+
+/// A login, and nothing else: no session, the clock the test moves.
+fn idle_login() -> (Terminal, Arc<AtomicU64>, LineLog) {
+    let log = LineLog::default();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let t = Terminal::new(
+        vec![Box::new(DigestApplication)],
+        Box::new(TestBackend::new()),
+        Box::new(TestClock(Arc::clone(&clock))),
+        Box::new(SeqSource(0)),
+        Box::new(log.clone()),
+    );
+    (t, clock, log)
+}
+
+fn past(clock: &AtomicU64, ms: u64) {
+    clock.store(1_000 + ms, Ordering::SeqCst);
+}
+
+#[test]
+fn an_idle_login_ends_and_takes_the_pin() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+    let (mut t, clock, log) = idle_login();
+    t.verify_pin(b"123456").unwrap();
+
+    // To the last moment of the bound the login holds.
+    past(&clock, IDLE_TIMEOUT_MS);
+    assert!(!t.check_idle());
+    assert_eq!(t.backend().auth_state(1).unwrap(), AuthState::Verified);
+
+    // Beyond it, with nothing heard from the host: the login is over, one
+    // record says why, and it ends once.
+    past(&clock, IDLE_TIMEOUT_MS + 1);
+    assert!(t.check_idle());
+    assert_eq!(t.backend().auth_state(1).unwrap(), AuthState::NeedsPin);
+    let lines = log.0.lock().unwrap().clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let last: serde_json::Value = serde_json::from_str(&lines[1]).unwrap();
+    assert_eq!(last["op"], "expire");
+    assert_eq!(last["decision"], "idle");
+    assert_eq!(last["session"], serde_json::Value::Null);
+    assert_eq!(last["key_id"], serde_json::Value::Null);
+    assert!(!t.check_idle());
+    assert_eq!(log.0.lock().unwrap().len(), 2, "nothing more is written");
+
+    // The PIN given again opens a new login, and its bound counts from there.
+    past(&clock, 10 * IDLE_TIMEOUT_MS);
+    t.verify_pin(b"123456").unwrap();
+    past(&clock, 11 * IDLE_TIMEOUT_MS);
+    assert!(!t.check_idle());
+}
+
+#[test]
+fn anything_the_host_sends_starts_the_idle_bound_again() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+    let (mut t, clock, _log) = idle_login();
+    t.verify_pin(b"123456").unwrap();
+
+    // Halfway through the bound the host sends an APDU, and nothing after.
+    past(&clock, IDLE_TIMEOUT_MS / 2);
+    t.host_activity();
+    past(&clock, IDLE_TIMEOUT_MS);
+    assert!(
+        !t.check_idle(),
+        "half a bound since the host was last heard"
+    );
+    past(&clock, IDLE_TIMEOUT_MS / 2 + IDLE_TIMEOUT_MS + 1);
+    assert!(t.check_idle());
+}
+
+#[test]
+fn an_open_session_is_governed_by_the_session_timeout_not_the_idle_bound() {
+    use trusted_core::authz::{IDLE_TIMEOUT_MS, SESSION_TIMEOUT_MS};
+    let (mut t, clock, log) = idle_login();
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+
+    // Past the idle bound with the review waiting: the idle check leaves
+    // it alone, and nothing can be approved or signed by it.
+    past(&clock, IDLE_TIMEOUT_MS + 1);
+    assert!(!t.check_idle());
+    assert_eq!(t.session_state(), Some(SessionState::Reviewing));
+    assert_eq!(t.backend().auth_state(1).unwrap(), AuthState::Verified);
+
+    // The session's own bound ends it, and takes the PIN with it.
+    past(&clock, SESSION_TIMEOUT_MS + 1);
+    assert!(matches!(t.check_timeout(), Err(TerminalError::Timeout)));
+    assert_eq!(t.active_session(), None);
+    assert_eq!(t.backend().auth_state(1).unwrap(), AuthState::NeedsPin);
+    assert!(matches!(t.approve(), Err(TerminalError::NoSession)));
+    assert!(!t.check_idle(), "the login is already over");
+    let lines = log.0.lock().unwrap().clone();
+    let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    assert_eq!(
+        (last["op"].clone(), last["decision"].clone()),
+        (serde_json::json!("expire"), serde_json::json!("timeout"))
+    );
+}
+
+#[test]
+fn a_logout_ends_the_idle_bound_with_the_login() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+    let (mut t, clock, log) = idle_login();
+    t.verify_pin(b"123456").unwrap();
+    t.deauthenticate();
+    past(&clock, IDLE_TIMEOUT_MS + 1);
+    assert!(!t.check_idle());
+    assert_eq!(
+        log.0.lock().unwrap().len(),
+        2,
+        "the PIN's record and the logout's"
+    );
+
+    // A login that was never made has no bound to run.
+    let (mut t2, clock2, log2) = idle_login();
+    past(&clock2, IDLE_TIMEOUT_MS + 1);
+    assert!(!t2.check_idle());
+    assert!(log2.0.lock().unwrap().is_empty());
+}

@@ -518,6 +518,17 @@ async fn host_deauthenticates(w: &mut Story, step: &cucumber::gherkin::Step) {
     w.exchange(apdu(0x80, INS_DEAUTH, 0x00, 0x00, &[])).unwrap();
 }
 
+#[when(expr = "{int} seconds pass without the host")]
+async fn time_passes(w: &mut Story, step: &cucumber::gherkin::Step, seconds: u64) {
+    w.begin(step);
+    let reply = w.pass_time(seconds).unwrap();
+    assert_eq!(reply["event"], "time", "{reply}");
+    assert_eq!(reply["advanced_ms"], seconds * 1000, "{reply}");
+    w.check(format!(
+        "{seconds} s passed on the device's clock, with nothing sent to the card."
+    ));
+}
+
 #[when(expr = "the host begins a digest request")]
 async fn host_begins_digest(w: &mut Story, step: &cucumber::gherkin::Step) {
     w.begin(step);
@@ -825,6 +836,65 @@ async fn audit_sign(w: &mut Story, step: &cucumber::gherkin::Step, expected: usi
         "every signature needs exactly one approval"
     );
     w.check(format!("The audit log holds {}.", audit.describe()));
+}
+
+/// Ask the device's console, which is not the card, how things stand.
+fn device_state(w: &mut Story) -> Value {
+    let reply = w.console("status").unwrap();
+    assert_eq!(reply["event"], "state", "{reply}");
+    reply["data"].clone()
+}
+
+#[then(expr = "the device says its login is over")]
+async fn login_over(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let state = device_state(w);
+    assert_eq!(
+        state["pin"],
+        Value::Bool(false),
+        "the PIN is still verified: {state}"
+    );
+    assert_eq!(state["screen"], "failed", "{state}");
+    w.check(String::from(
+        "The device says its login is over: the PIN is not verified, and the display shows `failed`.",
+    ));
+}
+
+#[then(expr = "the device says its login holds")]
+async fn login_holds(w: &mut Story, step: &cucumber::gherkin::Step) {
+    w.begin(step);
+    let state = device_state(w);
+    assert_eq!(
+        state["pin"],
+        Value::Bool(true),
+        "the PIN is not verified: {state}"
+    );
+    w.check("The device says its login holds: the PIN is still verified.");
+}
+
+/// Check a count of the audit log's, and say the count in the walkthrough:
+/// the step names what it counts, so the check does too.
+fn audit_count(w: &mut Story, what: &str, found: usize, expected: usize) {
+    let audit = w.audit().unwrap();
+    assert_eq!(found, expected, "the audit log holds {}", audit.describe());
+    w.check(format!(
+        "The audit log holds {expected} {what}{}.",
+        if expected == 1 { "" } else { "s" }
+    ));
+}
+
+#[then(expr = "the audit log holds {int} idle timeout(s)")]
+async fn audit_idle(w: &mut Story, step: &cucumber::gherkin::Step, expected: usize) {
+    w.begin(step);
+    let audit = w.audit().unwrap();
+    audit_count(w, "idle timeout", audit.idle, expected);
+}
+
+#[then(expr = "the audit log holds {int} session timeout(s)")]
+async fn audit_timed_out(w: &mut Story, step: &cucumber::gherkin::Step, expected: usize) {
+    w.begin(step);
+    let audit = w.audit().unwrap();
+    audit_count(w, "session timeout", audit.timed_out, expected);
 }
 
 #[then(expr = "nothing was signed")]

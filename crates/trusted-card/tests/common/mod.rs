@@ -1,9 +1,10 @@
 //! The card's test harness, shared by its test files: a software backend, a
-//! clock that stands still, and an audit log in memory. Every APDU goes
+//! clock that stands still until a test moves it, and an audit log in memory. Every APDU goes
 //! through the one dispatcher that the firmware uses too, and the local
 //! actions are called the way a touch panel would call them.
 #![allow(dead_code)]
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
@@ -26,12 +27,13 @@ pub const PIN_APDU: [u8; 13] = [
 ];
 pub const CSR: &[u8] = include_bytes!("../../../trusted-ca/fixtures/csr_good.der");
 
-/// A clock that does not move, so that reviews do not time out.
-pub struct Clock;
+/// The card's clock, where a test leaves it: it stands at `NOW_MS` until
+/// the test lets time pass, so that reviews do not time out on their own.
+pub struct Clock(Arc<AtomicU64>);
 
 impl TrustedClock for Clock {
     fn now_ms(&self) -> u64 {
-        NOW_MS
+        self.0.load(Ordering::SeqCst)
     }
     fn source(&self) -> &'static str {
         "test-clock"
@@ -77,6 +79,8 @@ pub struct Harness {
     pub card: Card,
     pub log: Log,
     pub nostr_pubkey: [u8; 32],
+    /// The card's clock, in milliseconds.
+    pub clock: Arc<AtomicU64>,
 }
 
 impl Harness {
@@ -104,11 +108,12 @@ impl Harness {
             ski,
         };
         let log = Log::default();
+        let clock = Arc::new(AtomicU64::new(NOW_MS));
         let terminal = standard_terminal(
             Box::new(backend),
             identity,
             Some((NostrPolicy::default(), nostr_pubkey)),
-            Box::new(Clock),
+            Box::new(Clock(Arc::clone(&clock))),
             serial,
             Box::new(log.clone()),
         );
@@ -117,7 +122,13 @@ impl Harness {
             card,
             log,
             nostr_pubkey,
+            clock,
         }
+    }
+
+    /// Let `ms` pass on the card's clock, as a device's clock would.
+    pub fn time_passes(&self, ms: u64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
     }
 
     pub fn select(&mut self) -> Result<Vec<u8>, u16> {

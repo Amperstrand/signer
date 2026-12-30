@@ -341,3 +341,77 @@ fn the_card_surface_port_is_the_documented_default() {
     assert_eq!(CARD_PORT_DEFAULT, 7432);
     assert_eq!(trusted_sim::SIM_PIN, "123456");
 }
+
+#[test]
+fn the_console_lets_time_pass_and_an_idle_login_ends() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+
+    fn said(h: &mut Harness, ms: u64) -> serde_json::Value {
+        let reply = h.console(&format!(r#"{{"cmd":"advance-time","ms":{ms}}}"#));
+        serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{reply}: {e}"))
+    }
+
+    let mut h = Harness::new("idle");
+    h.open();
+    let began = h.sim.now_ms();
+
+    // Time passes as the console says it does, and never back: the answer
+    // says how far the clock stands and what the device is now.
+    let half = said(&mut h, IDLE_TIMEOUT_MS / 2);
+    assert_eq!(half["event"], "time");
+    assert_eq!(half["advanced_ms"], IDLE_TIMEOUT_MS / 2);
+    assert_eq!(half["pin"], true);
+    assert_eq!(half["screen"], "idle");
+    assert!(half["now_ms"].as_u64().unwrap() - began >= IDLE_TIMEOUT_MS / 2);
+
+    // To the last moment of the idle bound the login holds, and a status
+    // says so.
+    assert_eq!(said(&mut h, IDLE_TIMEOUT_MS / 2)["pin"], true);
+    let status = h.console(r#"{"cmd":"status"}"#);
+    assert!(status.contains(r#""pin":true"#), "{status}");
+
+    // One tick past it: the login is over, though the host asked nothing.
+    let past = said(&mut h, 1);
+    assert_eq!(past["pin"], false);
+    assert_eq!(past["screen"], "failed");
+    let status = h.console(r#"{"cmd":"status"}"#);
+    assert!(status.contains(r#""pin":false"#), "{status}");
+
+    // The host's next request is refused, until the PIN is given again.
+    let mut begin = vec![0x80u8, 0x50, 0x02, 0x02, 0x04];
+    begin.extend_from_slice(&32u32.to_be_bytes());
+    assert_eq!(apdu(&mut h.sim, &begin).unwrap_err(), 0x6982);
+    let verify = [
+        0x80u8, 0x20, 0x00, 0x00, 0x08, b'1', b'2', b'3', b'4', b'5', b'6', 0xFF, 0xFF,
+    ];
+    assert_eq!(apdu(&mut h.sim, &verify).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &begin).unwrap()[4..], [0x90, 0x00]);
+
+    // The log holds one record of why, and no signature.
+    let text = std::fs::read_to_string(h.dir.join("audit.jsonl")).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("every audit line is JSON"))
+        .collect();
+    let idle: Vec<_> = lines.iter().filter(|v| v["decision"] == "idle").collect();
+    assert_eq!(idle.len(), 1, "{text}");
+    assert_eq!(idle[0]["op"], "expire");
+    assert!(lines.iter().all(|v| v["op"] != "sign"), "{text}");
+    assert!(
+        lines.iter().all(|v| v["ts_provenance"] == "host-sim-wall"),
+        "{text}"
+    );
+
+    // Time is asked for in whole milliseconds; anything else moves nothing.
+    let before = h.sim.now_ms();
+    assert!(h
+        .console(r#"{"cmd":"advance-time"}"#)
+        .contains(r#""event":"error""#));
+    assert!(h
+        .console(r#"{"cmd":"advance-time","ms":-1}"#)
+        .contains(r#""event":"error""#));
+    assert!(h
+        .console(r#"{"cmd":"advance-time","ms":"1"}"#)
+        .contains(r#""event":"error""#));
+    assert!(h.sim.now_ms() - before < 1_000, "nothing was let pass");
+}

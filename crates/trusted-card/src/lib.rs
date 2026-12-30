@@ -202,6 +202,27 @@ impl Card {
         true
     }
 
+    /// End a login that has heard nothing from the host for longer than
+    /// the idle bound, as the terminal's clock counts it. Returns whether
+    /// one was ended; the PIN has to be verified again, and the display
+    /// says what happened. It touches no session: one that is open is
+    /// [`Self::check_timeout`]'s.
+    pub fn check_idle(&mut self) -> bool {
+        if !self.terminal.check_idle() {
+            return false;
+        }
+        self.clear_result();
+        self.pin_verified = false;
+        self.ui = Screen::Failed {
+            code: "idle-timeout".into(),
+            detail: alloc::format!(
+                "no APDU for over {} s; verify the PIN again",
+                trusted_core::authz::IDLE_TIMEOUT_MS / 1000
+            ),
+        };
+        true
+    }
+
     /// Turn the display to the next page of the review. `pages` is how many
     /// the layout made of it.
     pub fn next_page(&mut self, pages: usize) {
@@ -249,7 +270,18 @@ fn key_lines(terminal: &Terminal) -> Result<Vec<String>, String> {
 // ------------------------------------------------------------ APDU layer
 /// Process one profile APDU; returns response bytes (data + SW) and changes
 /// the card exactly as the firmware does.
+///
+/// The clock comes first: a session that has been open too long has ended,
+/// and so has a login that has heard nothing for longer than the idle
+/// bound, before the card answers, as each has on the firmware, whose every
+/// tick ends them. So the simulator's card and the firmware's agree on what
+/// an APDU finds, without a tick of their own. Then the host is heard: for
+/// a login still verified the idle bound counts again from now, whatever
+/// the APDU is, well formed or not.
 pub fn apdu(card: &mut Card, apdu: &[u8]) -> Result<Vec<u8>, u16> {
+    card.check_timeout();
+    card.check_idle();
+    card.terminal.host_activity();
     if apdu.len() < 4 {
         return Err(0x6E00);
     }

@@ -95,6 +95,13 @@ Enforced invariants:
 - **Result is session-bound.** The simulator only serves a result while the
   exact completed session is still active; a new session or cleanup clears
   it.
+- **A login is bounded.** The idle bound (`IDLE_TIMEOUT_MS`, two minutes,
+  the session timeout's number) counts on the trusted clock from the
+  `VERIFY` and from every APDU since; with no session open, past it the
+  terminal deauthenticates and writes one `expire` record (`idle`). A
+  session that is open is `check_timeout`'s instead. `trusted-card` checks
+  both before it answers an APDU, and the firmware's tick checks both
+  without being asked ([apdu.md](apdu.md#a-login-that-is-left-idle)).
 
 ## 4. Applications
 
@@ -288,8 +295,14 @@ A record ring in a reserved flash sector, with an anchor for the head, is
 the design still to build ([roadmap.md](roadmap.md#7-hardening)).
 
 The terminal never treats a host timestamp as authoritative. Certificate
-validity is computed from the `TrustedClock`; the simulator uses the host
-wall clock and labels it `host-sim-wall`.
+validity is computed from the `TrustedClock`, and so are the session
+timeout and the idle bound, each as a difference between two readings of
+one clock. The simulator uses the host wall clock and labels it
+`host-sim-wall`; its console can move that clock forward (`advance-time`),
+which is how a test or a story lets a bound pass, and nothing can move it
+back. The firmware's clock counts from boot and labels every record
+`firmware-uptime-no-rtc`; it runs on the device's timer, and nothing moves
+it.
 
 ## 8. Testing strategy
 
@@ -317,7 +330,7 @@ wall clock and labels it `host-sim-wall`.
   nothing is dropped and that only the buttons take a touch; its `preview`
   example writes the screens as PNGs to look at.
 - `signer-firmware`'s console is tested on the host with no hardware,
-  including the session timeout and the touch seam.
+  including the session timeout, the idle bound and the touch seam.
 - `cargo check --target thumbv7em-none-eabihf` proves the no_std crates
   compile for the STM32F469 target, and the gate builds the firmware's two
   images. Neither proves the board runs.

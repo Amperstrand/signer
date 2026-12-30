@@ -67,6 +67,7 @@ $ signer-cli status --json
   "card_sw": "0x9000",
   "console": {
     "data": {
+      "pin": false,
       "screen": "idle",
       "session": "none"
     },
