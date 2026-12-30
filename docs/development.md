@@ -165,6 +165,12 @@ code with the Rust client. It exercises fifteen protocol rules, including
 those a host could try to break, and renders screenshots. If the protocol and
 its documentation drift apart, this script is what fails.
 
+Each of its checks is verified, verified false, or could not verify
+([verification.md](verification.md#what-the-demo-proves)); a check that could
+not run, because the library that verifies is not installed, is said on
+stderr and does not fail the run. `scripts/trusted/test_demo_cert_issue.py`
+holds that rule, against the simulator and with verifiers of its own.
+
 ## Where things are
 
 | Crate | Role |
