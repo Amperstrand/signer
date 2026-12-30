@@ -6,6 +6,12 @@
 //! records keys, PINs or request content: the schema has no free-text
 //! field fed from request bytes.
 //!
+//! One kind of record says how a key was made: a [`OpKind::KeyGen`] record
+//! carries, in its three generator fields, which generator the key came
+//! from, how many times that generator had been reset, and that every word
+//! differed from the one before it ([`crate::rng::GeneratorReport`]). On
+//! every other record the three are `null`. Nothing of the key is in it.
+//!
 //! The records form a hash chain. Each carries [`AuditEvent::prev_tag`],
 //! and the tag of a record is [`chain_tag`] over the tag before it and the
 //! record's own line. A record changed, removed or reordered among those
@@ -36,10 +42,13 @@ pub enum OpKind {
     Expire,
     Cleanup,
     Auth,
+    /// A key was made, and the record says from which generator. The first
+    /// record a device writes, before it answers anything.
+    KeyGen,
 }
 
 /// Every kind of record the device writes.
-pub const OP_KINDS: [OpKind; 11] = [
+pub const OP_KINDS: [OpKind; 12] = [
     OpKind::Begin,
     OpKind::Review,
     OpKind::Approve,
@@ -51,6 +60,7 @@ pub const OP_KINDS: [OpKind; 11] = [
     OpKind::Expire,
     OpKind::Cleanup,
     OpKind::Auth,
+    OpKind::KeyGen,
 ];
 
 impl OpKind {
@@ -67,6 +77,7 @@ impl OpKind {
             OpKind::Expire => "expire",
             OpKind::Cleanup => "cleanup",
             OpKind::Auth => "auth",
+            OpKind::KeyGen => "keygen",
         }
     }
 }
@@ -93,6 +104,11 @@ pub struct AuditEvent {
     pub ts_ms: u64,
     /// Provenance of the timestamp.
     pub ts_provenance: &'static str,
+    /// The generator a key was made from, how often it had been reset, and
+    /// that every word differed from the one before it: on a
+    /// [`OpKind::KeyGen`] record, and `None` on every other. Nothing of
+    /// the key is in it.
+    pub generator: Option<crate::rng::GeneratorReport>,
     /// The tag of the record before this one in the chain, thirty-two
     /// bytes in hexadecimal; [`GENESIS_TAG`] for the first record a
     /// terminal writes. The record's own tag is not in it: it is
@@ -109,6 +125,12 @@ impl AuditEvent {
     /// reader parses every line of a log the same way. Nothing in a line comes
     /// from a request: the text fields are the `'static` strings the terminal
     /// and its applications were compiled with.
+    ///
+    /// The three generator fields are `rng_source`, `rng_resets` and
+    /// `rng_test`, in that order, and the test is `passed` wherever they are
+    /// set: a key is made only when every word differed from the one before
+    /// it, and a generator that failed is refused before there is a device
+    /// to write a record.
     pub fn to_json_line(&self) -> alloc::string::String {
         let mut line = Line(alloc::string::String::with_capacity(192));
         line.0.push('{');
@@ -136,6 +158,9 @@ impl AuditEvent {
         line.text("signing", self.signing);
         line.number("ts_ms", Some(self.ts_ms));
         line.text("ts_provenance", Some(self.ts_provenance));
+        line.text("rng_source", self.generator.map(|g| g.source));
+        line.number("rng_resets", self.generator.map(|g| u64::from(g.resets)));
+        line.text("rng_test", self.generator.map(|_| "passed"));
         line.tag("prev_tag", &self.prev_tag);
         line.0.push('}');
         line.0
@@ -224,7 +249,7 @@ pub fn chain_tag(prev_tag: &[u8; 32], record_line: &str) -> [u8; 32] {
 
 /// The fields of a record, in the order [`AuditEvent::to_json_line`]
 /// writes them, each with its colon.
-const FIELDS: [&str; 12] = [
+const FIELDS: [&str; 15] = [
     "\"seq\":",
     "\"op\":",
     "\"app\":",
@@ -236,6 +261,9 @@ const FIELDS: [&str; 12] = [
     "\"signing\":",
     "\"ts_ms\":",
     "\"ts_provenance\":",
+    "\"rng_source\":",
+    "\"rng_resets\":",
+    "\"rng_test\":",
     "\"prev_tag\":",
 ];
 
@@ -302,7 +330,7 @@ fn tag(bytes: &[u8], at: usize) -> Option<([u8; 32], usize)> {
 ///
 /// The terminal has no JSON parser, and a log is checked without one: the
 /// line is read strictly, from its bytes, as exactly what
-/// [`AuditEvent::to_json_line`] writes. An object of the twelve fields, in
+/// [`AuditEvent::to_json_line`] writes. An object of the fifteen fields, in
 /// their order. Each with a value that is a number, a string or `null`.
 /// `seq` a number, and `op` one of the names the device writes. Last, the
 /// tag: thirty-two bytes in hexadecimal. Nothing after the closing brace.
@@ -440,6 +468,10 @@ mod tests {
             signing: full.then_some("ok"),
             ts_ms: if full { 1_700_000_000_000 } else { 0 },
             ts_provenance: "test-clock",
+            generator: full.then_some(crate::rng::GeneratorReport {
+                source: "test-words",
+                resets: 2,
+            }),
             prev_tag: if full { [0xCD; 32] } else { GENESIS_TAG },
         }
     }
@@ -466,12 +498,15 @@ mod tests {
                     "signing": event.signing,
                     "ts_ms": event.ts_ms,
                     "ts_provenance": "test-clock",
+                    "rng_source": event.generator.map(|g| g.source),
+                    "rng_resets": event.generator.map(|g| g.resets),
+                    "rng_test": event.generator.map(|_| "passed"),
                     "prev_tag": hex(&event.prev_tag),
                 });
                 assert_eq!(value, expected, "{line}");
                 assert_eq!(
                     value.as_object().unwrap().len(),
-                    12,
+                    15,
                     "the field set is fixed"
                 );
             }
@@ -486,7 +521,8 @@ mod tests {
         ));
         assert!(line.ends_with(&format!(
             "\"decision\":\"accepted\",\"signing\":\"ok\",\"ts_ms\":1700000000000,\
-             \"ts_provenance\":\"test-clock\",\"prev_tag\":\"{}\"}}",
+             \"ts_provenance\":\"test-clock\",\"rng_source\":\"test-words\",\"rng_resets\":2,\
+             \"rng_test\":\"passed\",\"prev_tag\":\"{}\"}}",
             "cd".repeat(32)
         )));
     }
@@ -506,6 +542,7 @@ mod tests {
             signing: None,
             ts_ms: 0,
             ts_provenance: "p\u{7f}",
+            generator: None,
             prev_tag: GENESIS_TAG,
         }
         .to_json_line();
@@ -543,6 +580,7 @@ mod chain_tests {
             signing: Some("ok"),
             ts_ms: 1,
             ts_provenance: "test-clock",
+            generator: None,
             prev_tag,
         }
     }
@@ -675,6 +713,18 @@ mod chain_tests {
             good.replace(
                 "\"key_id\":null,\"session\":null",
                 "\"session\":null,\"key_id\":null",
+            ),
+            // A generator field missing, out of order, or not the last
+            // three before the tag.
+            good.replace("\"rng_resets\":null,", ""),
+            good.replace(
+                "\"rng_source\":null,\"rng_resets\":null",
+                "\"rng_resets\":null,\"rng_source\":null",
+            ),
+            good.replace("\"rng_test\":null,", ""),
+            good.replace(
+                "\"rng_test\":null,\"prev_tag\":",
+                "\"prev_tag\":\"rng_test\":null,",
             ),
             // A sequence that is not a number, or an operation the device
             // does not write.
@@ -836,6 +886,46 @@ mod chain_tests {
     }
 
     #[test]
+    fn a_keygen_record_says_which_generator_and_holds_nothing_of_the_key() {
+        let line = AuditEvent {
+            seq: 1,
+            op: OpKind::KeyGen,
+            app: None,
+            key_id: Some(1),
+            session: None,
+            op_id: None,
+            content_fp: None,
+            decision: Some("made"),
+            signing: None,
+            ts_ms: 12,
+            ts_provenance: "test-clock",
+            generator: Some(crate::rng::GeneratorReport {
+                source: "test-words",
+                resets: 1,
+            }),
+            prev_tag: GENESIS_TAG,
+        }
+        .to_json_line();
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["op"], "keygen");
+        assert_eq!(value["key_id"], 1);
+        assert_eq!(value["decision"], "made");
+        assert_eq!(value["rng_source"], "test-words");
+        assert_eq!(value["rng_resets"], 1);
+        assert_eq!(value["rng_test"], "passed");
+        // Nothing of the key: no fingerprint of anything, and the fifteen
+        // fields and no more.
+        assert_eq!(value["content_fp"], serde_json::Value::Null);
+        assert_eq!(value.as_object().unwrap().len(), 15);
+        // It is a record as the device writes one, and it starts a chain.
+        assert_eq!(record_tag_of(&line), Some(GENESIS_TAG));
+        assert_eq!(
+            verify_chain(&[line.as_str()]),
+            Ok(chain_tag(&GENESIS_TAG, &line))
+        );
+    }
+
+    #[test]
     fn every_field_is_read_in_the_order_it_is_written() {
         // The reader's list of fields is the writer's: a record of every
         // kind, with every optional field set, is read as a record.
@@ -852,6 +942,10 @@ mod chain_tests {
                 signing: Some("ok"),
                 ts_ms: 1,
                 ts_provenance: "test-clock",
+                generator: Some(crate::rng::GeneratorReport {
+                    source: "test-words",
+                    resets: 0,
+                }),
                 prev_tag: [0xCD; 32],
             }
             .to_json_line();

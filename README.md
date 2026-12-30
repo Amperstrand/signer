@@ -160,9 +160,14 @@ no device:
 
 ```console
 $ target/debug/signer-cli audit verify /tmp/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <64 hex digits>
 ```
+
+The first record is the key's: every run of the simulator makes a new key
+from the operating system's generator, and says so, with how many times
+that generator was reset and that every word differed from the one before
+it ([Verify the audit log](docs/stories/verify-the-audit-log.md)).
 
 What that does and does not find is in
 [Verify the audit log](docs/stories/verify-the-audit-log.md).
@@ -260,7 +265,10 @@ today's `main` has not yet been run on the board
 
 - **No key is hardware-backed.** Every key is a software key: in the
   simulator, or made by the firmware from the chip's random generator at
-  boot and gone at reset. The chip's readout protection is not configured
+  boot and gone at reset. The generator is read through checks that refuse
+  a repeated word or a generator asking to be reset too often, and the
+  device's first audit record says what it did; that is not a proof that
+  the generator is healthy. The chip's readout protection is not configured
   ([docs/key-storage.md](docs/key-storage.md)).
 - **No USB.** On the board the card speaks over the ST-Link's console
   only; USB CCID is planned, not built ([docs/roadmap.md](docs/roadmap.md)).

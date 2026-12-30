@@ -35,6 +35,7 @@ surface on a TCP port on localhost. Its options:
 | `--audit FILE` | the device audit log |
 | `--nostr-policy FILE` | the device's Nostr policy as JSON |
 | `--auto-approve` | approve every request without the console; for unattended tests only |
+| `--rng KIND` | the generator the key is made from: `os` (default), or a faulty one that fails the checks on the key, `repeating` or `faulting`, to see the device refuse to make a key; for tests only |
 
 Console commands: `status`, `approve`, `reject`, `cancel`, `page-next`,
 `page-prev` (each answers with the page the display is on, `turned` saying

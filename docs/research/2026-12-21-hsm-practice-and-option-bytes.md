@@ -171,6 +171,17 @@ piece of work — compare each word with the last, count the resets, and say
 both in the boot line — and it belongs beside "a hardware RNG for serials
 and nonces" in the hardening backlog, with a Renode check.
 
+*Update, 2026-12-30.* Done, as
+[`trusted_core::rng`](../../crates/trusted-core/src/rng.rs) and the
+firmware's [`device.rs`](../../firmware/stm32f469/src/device.rs)
+([architecture.md, §6.1](../architecture.md#61-where-a-devices-key-comes-from)):
+each word compared with the last, each reset counted with a bound of three,
+a refusal kept; the firmware reads the generator's registers so that an
+error flag is reported, not reset unseen; what the generator did when the
+key was made is the device's first audit record, not the boot line. Tested
+on the host with a scripted generator and under Renode with its model; not
+on the board's generator.
+
 ### 2.6 Two addresses and one section number
 
 - The 96-bit unique device ID of the STM32F4 is at `0x1FFF7A10` (RM0090

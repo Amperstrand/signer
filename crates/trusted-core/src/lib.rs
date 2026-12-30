@@ -18,6 +18,7 @@ pub mod backend;
 pub mod clock;
 pub mod content;
 pub mod error;
+pub mod rng;
 pub mod sig;
 
 use alloc::boxed::Box;
@@ -34,6 +35,7 @@ use crate::backend::{AuthState, Mechanism, SignBackend};
 use crate::clock::TrustedClock;
 use crate::content::{AppId, Field};
 use crate::error::{BackendError, TerminalError};
+use crate::rng::GeneratorReport;
 
 /// The trusted terminal. One active session at a time; the whole path is
 /// strictly sequential by construction (mirrors the firmware's single-slot
@@ -83,11 +85,9 @@ impl Terminal {
         self.chain_tag
     }
 
-    /// Write one audit record, after the last one in the chain: the record
-    /// says the tag of the one before it, and the head becomes the tag of
-    /// this one, taken over the exact line the sink is given.
+    /// Write one audit record of the session, after the last one in the
+    /// chain.
     fn audit(&mut self, op: OpKind, decision: Option<&'static str>, signing: Option<&'static str>) {
-        self.seq += 1;
         let (app, key_id, session, op_id, content_fp) = match &self.session {
             Some(s) => (
                 Some(s.app),
@@ -98,8 +98,8 @@ impl Terminal {
             ),
             None => (None, None, None, None, None),
         };
-        let ev = AuditEvent {
-            seq: self.seq,
+        self.write(AuditEvent {
+            seq: 0,
             op,
             app,
             key_id,
@@ -108,10 +108,51 @@ impl Terminal {
             content_fp,
             decision,
             signing,
-            ts_ms: self.clock.now_ms(),
-            ts_provenance: self.clock.source(),
-            prev_tag: self.chain_tag,
-        };
+            ts_ms: 0,
+            ts_provenance: "",
+            generator: None,
+            prev_tag: audit::GENESIS_TAG,
+        });
+    }
+
+    /// Write the record of a key's creation: the key, the generator it was
+    /// made from, how many times that generator had been reset, and that
+    /// every word of it differed from the one before it. Nothing of the key
+    /// is in the record.
+    ///
+    /// A device calls it once, for each key it makes before it answers
+    /// anything, so that the record is the first of its chain and every
+    /// other record follows from it. The report exists only for a generator
+    /// that passed its checks ([`crate::rng::Checked::report`]): a device
+    /// whose generator refused has no key to write about.
+    pub fn record_key_generation(&mut self, key_id: u8, generator: GeneratorReport) {
+        self.write(AuditEvent {
+            seq: 0,
+            op: OpKind::KeyGen,
+            app: None,
+            key_id: Some(key_id),
+            session: None,
+            op_id: None,
+            content_fp: None,
+            decision: Some("made"),
+            signing: None,
+            ts_ms: 0,
+            ts_provenance: "",
+            generator: Some(generator),
+            prev_tag: audit::GENESIS_TAG,
+        });
+    }
+
+    /// Write one audit record, after the last one in the chain: it says the
+    /// tag of the one before it, and the head becomes the tag of this one,
+    /// taken over the exact line the sink is given. The sequence number and
+    /// the clock are the terminal's.
+    fn write(&mut self, mut ev: AuditEvent) {
+        self.seq += 1;
+        ev.seq = self.seq;
+        ev.ts_ms = self.clock.now_ms();
+        ev.ts_provenance = self.clock.source();
+        ev.prev_tag = self.chain_tag;
         self.chain_tag = audit::chain_tag(&self.chain_tag, &ev.to_json_line());
         self.audit.record(&ev);
     }
@@ -281,6 +322,7 @@ impl Terminal {
                     TerminalError::Unsupported(_) => "reject:unsupported",
                     TerminalError::PolicyRejected(_) => "reject:policy",
                     TerminalError::TooLarge { .. } => "reject:too-large",
+                    TerminalError::Generator(_) => "reject:generator",
                     _ => "reject:interpretation",
                 };
                 if let Some(s) = self.session.as_mut() {

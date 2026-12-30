@@ -16,9 +16,13 @@ use crate::error::TerminalError;
 
 /// Source of randomness for per-issuance uniqueness (serial numbers).
 /// On device this is the STM32 hardware RNG; the simulator uses the OS RNG;
-/// tests inject a deterministic source.
+/// tests inject a deterministic source. Both read their generator through
+/// [`crate::rng::Checked`], which is why a serial number can be refused:
+/// a generator that failed one of its checks gives nothing more.
 pub trait SerialSource {
-    fn random_64bit(&mut self) -> u64;
+    /// A serial number, or the generator's refusal: the certificate is
+    /// then not built, rather than built on a number nothing vouches for.
+    fn random_64bit(&mut self) -> Result<u64, crate::rng::Refusal>;
 }
 
 pub trait Application {

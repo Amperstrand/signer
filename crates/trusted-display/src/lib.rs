@@ -919,6 +919,7 @@ mod tests {
             TerminalError::PinWrong { tries_left: 1 },
             TerminalError::PinLocked,
             TerminalError::Backend(""),
+            TerminalError::Generator(""),
             TerminalError::NoSession,
             TerminalError::Timeout,
             TerminalError::Internal(""),

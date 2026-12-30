@@ -9,6 +9,11 @@ device wrote it. Each record carries the tag of the record before it, and
 `signer-cli audit verify` checks the chain from the lines alone, with no
 device.
 
+The first record of a log is the key's: before the device answers
+anything, it writes how it made its key, from which generator, with how
+many resets of that generator on the way. A device whose generator fails
+one of the checks makes no key and writes no record, and says why.
+
 What the chain cannot see is shown with the rest. A log cut short at its
 end, or one rewritten from its first line, verifies, to another head tag.
 The head tag is what tells, so it is a contract and not a convention: an
@@ -22,6 +27,8 @@ _Source: [verify-the-audit-log.feature](../../crates/signer-stories/features/ver
 
 | Scenario | Result |
 |---|---|
+| [The first record says how the device's key was made](#the-first-record-says-how-the-device-s-key-was-made) | passed |
+| [A generator that fails the checks makes no key, and writes no record](#a-generator-that-fails-the-checks-makes-no-key-and-writes-no-record) | passed |
 | [A log the device wrote verifies](#a-log-the-device-wrote-verifies) | passed |
 | [A record changed after the device wrote it is found](#a-record-changed-after-the-device-wrote-it-is-found) | passed |
 | [A record removed is found](#a-record-removed-is-found) | passed |
@@ -48,6 +55,120 @@ $ openssl dgst -sha256 -binary -out <tmp>/message.sha256 <tmp>/message
 $ openssl dgst -sha256 <tmp>/message
 SHA2-256(<tmp>/message)= 2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5
 ```
+
+## The first record says how the device's key was made
+
+The device makes its key from its generator before it answers anything,
+and the first record of its log says which generator, how many times it
+had been reset, and that every word differed from the one before it.
+The simulator's generator is the operating system's; the firmware's is
+the chip's own. Nothing of the key is in the record.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+
+```console
+$ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
+{
+  "ca_pubkey": "<hex>",
+  "evidence_dir": "<tmp>/evidence",
+  "hash": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5",
+  "review": [
+    {
+      "name": "Signing key",
+      "value": "id 1, sha256 <hex> (8 of 32 bytes)"
+    },
+    {
+      "name": "Operation",
+      "value": "Sign a 32-byte digest (digest approval)"
+    },
+    {
+      "name": "Digest (hex)",
+      "value": "2a2e8e35fdc84ca051ea42bbb84b138cdf795a9ef26a218c3a854403192607d5"
+    },
+    {
+      "name": "Coverage",
+      "value": "DIGEST ONLY - the terminal has NOT seen any content"
+    }
+  ],
+  "signature": "<hex>",
+  "signature_len": 64,
+  "verified": true
+}
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** the first record of "<tmp>/evidence/audit.jsonl" says key 1 was made from "host-os" after 0 resets, the continuous test passed
+
+- ✓ The first record of `<tmp>/evidence/audit.jsonl`: key 1 was made from `host-os`, after 0 resets of that generator, the continuous test passed; it says zero before it, and nothing of the key is in it.
+
+**When** I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
+
+```console
+$ signer-cli audit verify <tmp>/evidence/audit.jsonl
+audit chain OK (7 records)
+head tag: <hex>
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** stdout contains "audit chain OK (7 records)"
+
+- ✓ stdout contains `audit chain OK (7 records)`
+
+## A generator that fails the checks makes no key, and writes no record
+
+The simulator can be started on a generator that fails a check, to see
+what a device does then: it makes no key, writes no root and no record,
+and says why.
+
+_The steps under [before each scenario](#before-each-scenario) ran first._
+
+**When** I run "trusted-sim --card-port 0 --fixtures <tmp>/faulty/fixtures --audit <tmp>/faulty/audit.jsonl --rng repeating"
+
+_exits with status 1_
+```console
+$ trusted-sim --card-port 0 --fixtures <tmp>/faulty/fixtures --audit <tmp>/faulty/audit.jsonl --rng repeating
+trusted-sim: the random generator refused: a word repeated the one before it
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "trusted-sim: the random generator refused: a word repeated the one before it"
+
+- ✓ stderr contains `trusted-sim: the random generator refused: a word repeated the one before it`
+
+**And** the file "<tmp>/faulty/audit.jsonl" does not exist
+
+- ✓ <tmp>/faulty/audit.jsonl does not exist.
+
+**When** I run "trusted-sim --card-port 0 --fixtures <tmp>/faulty/fixtures --audit <tmp>/faulty/audit.jsonl --rng faulting"
+
+_exits with status 1_
+```console
+$ trusted-sim --card-port 0 --fixtures <tmp>/faulty/fixtures --audit <tmp>/faulty/audit.jsonl --rng faulting
+trusted-sim: the random generator refused: it reported a fault after being reset more times than allowed
+```
+
+**Then** it fails
+
+- ✓ exit status 1
+
+**And** stderr contains "trusted-sim: the random generator refused: it reported a fault after being reset more times than allowed"
+
+- ✓ stderr contains `trusted-sim: the random generator refused: it reported a fault after being reset more times than allowed`
+
+**And** the file "<tmp>/faulty/audit.jsonl" does not exist
+
+- ✓ <tmp>/faulty/audit.jsonl does not exist.
 
 ## A log the device wrote verifies
 
@@ -97,7 +218,7 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 ```
 
@@ -105,9 +226,9 @@ head tag: <hex>
 
 - ✓ exit status 0
 
-**And** stdout contains "audit chain OK (6 records)"
+**And** stdout contains "audit chain OK (7 records)"
 
-- ✓ stdout contains `audit chain OK (6 records)`
+- ✓ stdout contains `audit chain OK (7 records)`
 
 **And** stdout contains "/head tag: [0-9a-f]{64}/"
 
@@ -123,7 +244,7 @@ head tag: <hex>
 $ signer-cli audit verify --json <tmp>/evidence/audit.jsonl
 {
   "head_tag": "<hex>",
-  "records": 6,
+  "records": 7,
   "verified": true
 }
 ```
@@ -135,7 +256,7 @@ $ signer-cli audit verify --json <tmp>/evidence/audit.jsonl
 **And** the JSON has:
 
 - ✓ verified is true
-- ✓ records is 6
+- ✓ records is 7
 
 **And** the head tag is the one noted
 
@@ -181,25 +302,25 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 - ✓ exit status 0
 
-**When** I change the decision of record 4 in "<tmp>/evidence/audit.jsonl" to "overruled"
+**When** I change the decision of record 5 in "<tmp>/evidence/audit.jsonl" to "overruled"
 
-`<tmp>/evidence/audit.jsonl` is changed: record 4 said `approved`; it is made to say `overruled`. The log holds 6 records.
+`<tmp>/evidence/audit.jsonl` is changed: record 5 said `approved`; it is made to say `overruled`. The log holds 7 records.
 
 **And** I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-signer-cli: <tmp>/evidence/audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it
+signer-cli: <tmp>/evidence/audit.jsonl: line 6 of 7 does not follow from line 5: a record was changed, removed or reordered there or before it
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it"
+**And** stderr contains "audit.jsonl: line 6 of 7 does not follow from line 5: a record was changed, removed or reordered there or before it"
 
-- ✓ stderr contains `audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it`
+- ✓ stderr contains `audit.jsonl: line 6 of 7 does not follow from line 5: a record was changed, removed or reordered there or before it`
 
 ## A record removed is found
 
@@ -241,25 +362,25 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 - ✓ exit status 0
 
-**When** I remove record 4 from "<tmp>/evidence/audit.jsonl"
+**When** I remove record 5 from "<tmp>/evidence/audit.jsonl"
 
-`<tmp>/evidence/audit.jsonl` is changed: record 4 is taken out. The log holds 5 records.
+`<tmp>/evidence/audit.jsonl` is changed: record 5 is taken out. The log holds 6 records.
 
 **And** I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-signer-cli: <tmp>/evidence/audit.jsonl: line 4 of 5 does not follow from line 3: a record was changed, removed or reordered there or before it
+signer-cli: <tmp>/evidence/audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "audit.jsonl: line 4 of 5 does not follow from line 3: a record was changed, removed or reordered there or before it"
+**And** stderr contains "audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it"
 
-- ✓ stderr contains `audit.jsonl: line 4 of 5 does not follow from line 3: a record was changed, removed or reordered there or before it`
+- ✓ stderr contains `audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it`
 
 ## The first record gone, the order changed, or a line that is not a record
 
@@ -307,23 +428,23 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 **And** I cut the first record off "<tmp>/nofirst.jsonl"
 
-`<tmp>/nofirst.jsonl` is changed: the first record is cut off. The log holds 5 records.
+`<tmp>/nofirst.jsonl` is changed: the first record is cut off. The log holds 6 records.
 
 **And** I run "signer-cli audit verify <tmp>/nofirst.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify <tmp>/nofirst.jsonl
-signer-cli: <tmp>/nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
+signer-cli: <tmp>/nofirst.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten"
+**And** stderr contains "nofirst.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten"
 
-- ✓ stderr contains `nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten`
+- ✓ stderr contains `nofirst.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten`
 
 **When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/reversed.jsonl"
 
@@ -331,23 +452,23 @@ signer-cli: <tmp>/nofirst.jsonl: line 1 of 5 does not start the chain: the first
 
 **And** I reverse the records of "<tmp>/reversed.jsonl"
 
-`<tmp>/reversed.jsonl` is changed: the records are reversed, the last first. The log holds 6 records.
+`<tmp>/reversed.jsonl` is changed: the records are reversed, the last first. The log holds 7 records.
 
 **And** I run "signer-cli audit verify <tmp>/reversed.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify <tmp>/reversed.jsonl
-signer-cli: <tmp>/reversed.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
+signer-cli: <tmp>/reversed.jsonl: line 1 of 7 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "reversed.jsonl: line 1 of 6 does not start the chain"
+**And** stderr contains "reversed.jsonl: line 1 of 7 does not start the chain"
 
-- ✓ stderr contains `reversed.jsonl: line 1 of 6 does not start the chain`
+- ✓ stderr contains `reversed.jsonl: line 1 of 7 does not start the chain`
 
 **When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/garbled.jsonl"
 
@@ -355,23 +476,23 @@ signer-cli: <tmp>/reversed.jsonl: line 1 of 6 does not start the chain: the firs
 
 **And** I replace record 2 in "<tmp>/garbled.jsonl" with the line "not a record"
 
-`<tmp>/garbled.jsonl` is changed: record 2 is replaced by the line `not a record`. The log holds 6 records.
+`<tmp>/garbled.jsonl` is changed: record 2 is replaced by the line `not a record`. The log holds 7 records.
 
 **And** I run "signer-cli audit verify <tmp>/garbled.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify <tmp>/garbled.jsonl
-signer-cli: <tmp>/garbled.jsonl: line 2 of 6 is not an audit record
+signer-cli: <tmp>/garbled.jsonl: line 2 of 7 is not an audit record
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "garbled.jsonl: line 2 of 6 is not an audit record"
+**And** stderr contains "garbled.jsonl: line 2 of 7 is not an audit record"
 
-- ✓ stderr contains `garbled.jsonl: line 2 of 6 is not an audit record`
+- ✓ stderr contains `garbled.jsonl: line 2 of 7 is not an audit record`
 
 **When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/tail.jsonl"
 
@@ -379,23 +500,23 @@ signer-cli: <tmp>/garbled.jsonl: line 2 of 6 is not an audit record
 
 **And** I replace record 2 in "<tmp>/tail.jsonl" with the line "not a record, \"prev_tag\":\"0000000000000000000000000000000000000000000000000000000000000000\"}"
 
-`<tmp>/tail.jsonl` is changed: record 2 is replaced by the line `not a record, \"prev_tag\":\"<hex>\"}`. The log holds 6 records.
+`<tmp>/tail.jsonl` is changed: record 2 is replaced by the line `not a record, \"prev_tag\":\"<hex>\"}`. The log holds 7 records.
 
 **And** I run "signer-cli audit verify <tmp>/tail.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify <tmp>/tail.jsonl
-signer-cli: <tmp>/tail.jsonl: line 2 of 6 is not an audit record
+signer-cli: <tmp>/tail.jsonl: line 2 of 7 is not an audit record
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "tail.jsonl: line 2 of 6 is not an audit record"
+**And** stderr contains "tail.jsonl: line 2 of 7 is not an audit record"
 
-- ✓ stderr contains `tail.jsonl: line 2 of 6 is not an audit record`
+- ✓ stderr contains `tail.jsonl: line 2 of 7 is not an audit record`
 
 ## What the chain does not see: a log cut short, or its last record changed
 
@@ -444,7 +565,7 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 ```
 
@@ -462,36 +583,12 @@ head tag: <hex>
 
 **And** I cut the last record off "<tmp>/evidence/audit.jsonl"
 
-`<tmp>/evidence/audit.jsonl` is changed: the last record is cut off. The log holds 5 records.
+`<tmp>/evidence/audit.jsonl` is changed: the last record is cut off. The log holds 6 records.
 
 **And** I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
 
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-audit chain OK (5 records)
-head tag: <hex>
-```
-
-**Then** it succeeds
-
-- ✓ exit status 0
-
-**And** stdout contains "audit chain OK (5 records)"
-
-- ✓ stdout contains `audit chain OK (5 records)`
-
-**And** the head tag is another one
-
-- ✓ The head tag is another one. The chain did not see the change; the tag noted when the log was whole does.
-
-**When** I change the decision of record 6 in "<tmp>/last.jsonl" to "forged"
-
-`<tmp>/last.jsonl` is changed: record 6 said `signed`; it is made to say `forged`. The log holds 6 records.
-
-**And** I run "signer-cli audit verify <tmp>/last.jsonl"
-
-```console
-$ signer-cli audit verify <tmp>/last.jsonl
 audit chain OK (6 records)
 head tag: <hex>
 ```
@@ -503,6 +600,30 @@ head tag: <hex>
 **And** stdout contains "audit chain OK (6 records)"
 
 - ✓ stdout contains `audit chain OK (6 records)`
+
+**And** the head tag is another one
+
+- ✓ The head tag is another one. The chain did not see the change; the tag noted when the log was whole does.
+
+**When** I change the decision of record 7 in "<tmp>/last.jsonl" to "forged"
+
+`<tmp>/last.jsonl` is changed: record 7 said `signed`; it is made to say `forged`. The log holds 7 records.
+
+**And** I run "signer-cli audit verify <tmp>/last.jsonl"
+
+```console
+$ signer-cli audit verify <tmp>/last.jsonl
+audit chain OK (7 records)
+head tag: <hex>
+```
+
+**Then** it succeeds
+
+- ✓ exit status 0
+
+**And** stdout contains "audit chain OK (7 records)"
+
+- ✓ stdout contains `audit chain OK (7 records)`
 
 **And** the head tag is another one
 
@@ -557,7 +678,7 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 ```
 
@@ -577,7 +698,7 @@ head tag: <hex>
 
 ```console
 $ signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 head tag is the one expected
 ```
@@ -586,9 +707,9 @@ head tag is the one expected
 
 - ✓ exit status 0
 
-**And** stdout contains "audit chain OK (6 records)"
+**And** stdout contains "audit chain OK (7 records)"
 
-- ✓ stdout contains `audit chain OK (6 records)`
+- ✓ stdout contains `audit chain OK (7 records)`
 
 **And** stdout contains "head tag is the one expected"
 
@@ -601,7 +722,7 @@ $ signer-cli audit verify --expect-head <head> --json <tmp>/evidence/audit.jsonl
 {
   "expected_head": "<hex>",
   "head_tag": "<hex>",
-  "records": 6,
+  "records": 7,
   "verified": true
 }
 ```
@@ -613,7 +734,7 @@ $ signer-cli audit verify --expect-head <head> --json <tmp>/evidence/audit.jsonl
 **And** the JSON has:
 
 - ✓ verified is true
-- ✓ records is 6
+- ✓ records is 7
 - ✓ expected_head matches /[0-9a-f]{64}/
 
 **And** the JSON field "expected_head" is the head tag noted
@@ -626,14 +747,14 @@ $ signer-cli audit verify --expect-head <head> --json <tmp>/evidence/audit.jsonl
 
 **And** I cut the last record off "<tmp>/evidence/audit.jsonl"
 
-`<tmp>/evidence/audit.jsonl` is changed: the last record is cut off. The log holds 5 records.
+`<tmp>/evidence/audit.jsonl` is changed: the last record is cut off. The log holds 6 records.
 
 **And** I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl
-signer-cli: <tmp>/evidence/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+signer-cli: <tmp>/evidence/audit.jsonl: 6 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
   head tag: <hex>
   expected: <hex>
 ```
@@ -642,9 +763,9 @@ signer-cli: <tmp>/evidence/audit.jsonl: 5 records verify among themselves, but t
 
 - ✓ exit status 1
 
-**And** stderr contains "audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line"
+**And** stderr contains "audit.jsonl: 6 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line"
 
-- ✓ stderr contains `audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line`
+- ✓ stderr contains `audit.jsonl: 6 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line`
 
 **When** I empty the log "<tmp>/evidence/audit.jsonl"
 
@@ -668,16 +789,16 @@ signer-cli: <tmp>/evidence/audit.jsonl: the log holds no record, so its head tag
 
 - ✓ stderr contains `audit.jsonl: the log holds no record, so its head tag is zero, not the one expected: the log is cut short at its end`
 
-**When** I change the decision of record 6 in "<tmp>/whole.jsonl" to "forged"
+**When** I change the decision of record 7 in "<tmp>/whole.jsonl" to "forged"
 
-`<tmp>/whole.jsonl` is changed: record 6 said `signed`; it is made to say `forged`. The log holds 6 records.
+`<tmp>/whole.jsonl` is changed: record 7 said `signed`; it is made to say `forged`. The log holds 7 records.
 
 **And** I run "signer-cli audit verify --expect-head <head> <tmp>/whole.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit verify --expect-head <head> <tmp>/whole.jsonl
-signer-cli: <tmp>/whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+signer-cli: <tmp>/whole.jsonl: 7 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
   head tag: <hex>
   expected: <hex>
 ```
@@ -686,9 +807,9 @@ signer-cli: <tmp>/whole.jsonl: 6 records verify among themselves, but to another
 
 - ✓ exit status 1
 
-**And** stderr contains "whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected"
+**And** stderr contains "whole.jsonl: 7 records verify among themselves, but to another head tag than the one expected"
 
-- ✓ stderr contains `whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected`
+- ✓ stderr contains `whole.jsonl: 7 records verify among themselves, but to another head tag than the one expected`
 
 **When** I run "signer-cli audit verify --expect-head not-a-tag <tmp>/whole.jsonl"
 
@@ -756,7 +877,7 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 ```console
 $ signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 exported to <tmp>/taken: audit.jsonl, audit.head
 ```
@@ -765,9 +886,9 @@ exported to <tmp>/taken: audit.jsonl, audit.head
 
 - ✓ exit status 0
 
-**And** stdout contains "audit chain OK (6 records)"
+**And** stdout contains "audit chain OK (7 records)"
 
-- ✓ stdout contains `audit chain OK (6 records)`
+- ✓ stdout contains `audit chain OK (7 records)`
 
 **And** stdout contains "/exported to .*\/taken: audit\.jsonl, audit\.head/"
 
@@ -779,7 +900,7 @@ exported to <tmp>/taken: audit.jsonl, audit.head
 
 **Then** the file "<tmp>/taken/audit.jsonl" is the log "<tmp>/evidence/audit.jsonl", byte for byte
 
-- ✓ <tmp>/taken/audit.jsonl is <tmp>/evidence/audit.jsonl, byte for byte: 1687 bytes.
+- ✓ <tmp>/taken/audit.jsonl is <tmp>/evidence/audit.jsonl, byte for byte: 2314 bytes.
 
 **And** the file "<tmp>/taken/audit.head" holds the head tag noted
 
@@ -789,7 +910,7 @@ exported to <tmp>/taken: audit.jsonl, audit.head
 
 ```console
 $ signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 head tag is the one expected
 ```
@@ -806,7 +927,7 @@ $ signer-cli audit export --json --out <tmp>/again <tmp>/evidence/audit.jsonl
   "head": "<tmp>/again/audit.head",
   "head_tag": "<hex>",
   "log": "<tmp>/again/audit.jsonl",
-  "records": 6,
+  "records": 7,
   "verified": true
 }
 ```
@@ -818,7 +939,7 @@ $ signer-cli audit export --json --out <tmp>/again <tmp>/evidence/audit.jsonl
 **And** the JSON has:
 
 - ✓ verified is true
-- ✓ records is 6
+- ✓ records is 7
 - ✓ head_tag matches /[0-9a-f]{64}/
 
 **And** the head tag is the one noted
@@ -843,7 +964,7 @@ signer-cli: <tmp>/taken/audit.jsonl already exists: an export does not replace a
 
 **And** the file "<tmp>/taken/audit.jsonl" is the log "<tmp>/evidence/audit.jsonl", byte for byte
 
-- ✓ <tmp>/taken/audit.jsonl is <tmp>/evidence/audit.jsonl, byte for byte: 1687 bytes.
+- ✓ <tmp>/taken/audit.jsonl is <tmp>/evidence/audit.jsonl, byte for byte: 2314 bytes.
 
 **When** I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/nofirst.jsonl"
 
@@ -851,23 +972,23 @@ signer-cli: <tmp>/taken/audit.jsonl already exists: an export does not replace a
 
 **And** I cut the first record off "<tmp>/nofirst.jsonl"
 
-`<tmp>/nofirst.jsonl` is changed: the first record is cut off. The log holds 5 records.
+`<tmp>/nofirst.jsonl` is changed: the first record is cut off. The log holds 6 records.
 
 **And** I run "signer-cli audit export --out <tmp>/broken <tmp>/nofirst.jsonl"
 
 _exits with status 1_
 ```console
 $ signer-cli audit export --out <tmp>/broken <tmp>/nofirst.jsonl
-signer-cli: <tmp>/nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
+signer-cli: <tmp>/nofirst.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten
 ```
 
 **Then** it fails
 
 - ✓ exit status 1
 
-**And** stderr contains "nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten"
+**And** stderr contains "nofirst.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten"
 
-- ✓ stderr contains `nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten`
+- ✓ stderr contains `nofirst.jsonl: line 1 of 6 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten`
 
 **And** the file "<tmp>/broken/audit.jsonl" does not exist
 
@@ -923,7 +1044,7 @@ $ signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence
 
 ```console
 $ signer-cli audit verify <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 ```
 
@@ -939,7 +1060,7 @@ head tag: <hex>
 
 ```console
 $ signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <hex>
 exported to <tmp>/taken: audit.jsonl, audit.head
 ```
@@ -950,13 +1071,13 @@ exported to <tmp>/taken: audit.jsonl, audit.head
 
 **When** I cut the last record off "<tmp>/taken/audit.jsonl"
 
-`<tmp>/taken/audit.jsonl` is changed: the last record is cut off. The log holds 5 records.
+`<tmp>/taken/audit.jsonl` is changed: the last record is cut off. The log holds 6 records.
 
 **And** I write the head tag of the log "<tmp>/taken/audit.jsonl" to "<tmp>/taken/audit.head"
 
 ```console
 $ signer-cli audit verify <tmp>/taken/audit.jsonl
-audit chain OK (5 records)
+audit chain OK (6 records)
 head tag: <hex>
 ```
 
@@ -966,7 +1087,7 @@ head tag: <hex>
 
 ```console
 $ signer-cli audit verify --expect-head <beside> <tmp>/taken/audit.jsonl
-audit chain OK (5 records)
+audit chain OK (6 records)
 head tag: <hex>
 head tag is the one expected
 ```
@@ -975,9 +1096,9 @@ head tag is the one expected
 
 - ✓ exit status 0
 
-**And** stdout contains "audit chain OK (5 records)"
+**And** stdout contains "audit chain OK (6 records)"
 
-- ✓ stdout contains `audit chain OK (5 records)`
+- ✓ stdout contains `audit chain OK (6 records)`
 
 **And** stdout contains "head tag is the one expected"
 
@@ -988,7 +1109,7 @@ head tag is the one expected
 _exits with status 1_
 ```console
 $ signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl
-signer-cli: <tmp>/taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+signer-cli: <tmp>/taken/audit.jsonl: 6 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
   head tag: <hex>
   expected: <hex>
 ```
@@ -997,6 +1118,6 @@ signer-cli: <tmp>/taken/audit.jsonl: 5 records verify among themselves, but to a
 
 - ✓ exit status 1
 
-**And** stderr contains "taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected"
+**And** stderr contains "taken/audit.jsonl: 6 records verify among themselves, but to another head tag than the one expected"
 
-- ✓ stderr contains `taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected`
+- ✓ stderr contains `taken/audit.jsonl: 6 records verify among themselves, but to another head tag than the one expected`

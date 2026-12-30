@@ -569,7 +569,9 @@ fn review_err(e: &TerminalError) -> u16 {
     match e {
         TerminalError::MalformedContent(_) => 0x6A80,
         TerminalError::Unsupported(_) => 0x6A86,
-        TerminalError::PolicyRejected(_) => 0x6985,
+        // A refusal of the device's own, like a policy rejection: the
+        // request was well formed, and the device cannot act on it.
+        TerminalError::PolicyRejected(_) | TerminalError::Generator(_) => 0x6985,
         _ => 0x6A80,
     }
 }

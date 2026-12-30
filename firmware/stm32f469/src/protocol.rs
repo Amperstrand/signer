@@ -60,6 +60,15 @@ pub struct AuditTap(Arc<SpinMutex<VecDeque<String>>>);
 
 const QUEUE: usize = 64;
 
+#[cfg(test)]
+impl AuditTap {
+    /// The records it holds, in the order they were written: what the
+    /// console will say, and has not yet.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        self.0.lock().iter().cloned().collect()
+    }
+}
+
 impl AuditSink for AuditTap {
     fn record(&mut self, event: &AuditEvent) {
         let mut queue = self.0.lock();
@@ -382,13 +391,8 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
 
-    use sha2::{Digest, Sha256};
-    use trusted_backend::SoftwareBackend;
-    use trusted_ca::{build_name, CaIdentity, OID_O};
-    use trusted_card::standard_terminal;
-    use trusted_core::app::SerialSource;
-    use trusted_core::backend::SignBackend;
     use trusted_core::clock::TrustedClock;
+    use trusted_core::rng::{Checked, WordSource};
 
     /// A clock the test sets.
     #[derive(Clone, Default)]
@@ -403,40 +407,44 @@ mod tests {
         }
     }
 
-    struct Serial;
+    /// A generator whose words differ: one, two, three... Its first
+    /// eight make the key, and the console tests do not care which.
+    struct Counting(u32);
 
-    impl SerialSource for Serial {
-        fn random_64bit(&mut self) -> u64 {
-            7
+    impl WordSource for Counting {
+        fn next_word(&mut self) -> Result<u32, trusted_core::rng::Fault> {
+            self.0 += 1;
+            Ok(self.0)
+        }
+        fn recover(&mut self) {}
+        fn source(&self) -> &'static str {
+            "test-words"
         }
     }
 
-    /// A console over a card with the device's key and applications, on a
-    /// clock the test sets. As the firmware builds it, without a Nostr key.
-    fn console() -> (Console, AuditTap, Clock) {
-        let p256 = SoftwareBackend::import_key(1, "device-ca", &[7u8; 32]).unwrap();
-        let mut ski = [0u8; 32];
-        ski.copy_from_slice(&Sha256::digest(p256.public_key(1).unwrap().point));
+    /// A console over the device's card as the firmware makes it (crate
+    /// `device`): the key from a generator through the checked read, the
+    /// record of that waiting to be said, no Nostr key, on a clock the test
+    /// sets.
+    fn console_with_key_record() -> (Console, AuditTap, Clock) {
         let audit = AuditTap::default();
         let clock = Clock::default();
-        let terminal = standard_terminal(
-            Box::new(p256),
-            CaIdentity {
-                name_der: build_name(&[
-                    (OID_O, "Trusted Terminal Device CA"),
-                    ("2.5.4.3", "Trusted Terminal Device CA"),
-                ]),
-                display: "Device CA (software key)".into(),
-                key_id: 1,
-                ski,
-            },
-            None,
+        let card = crate::device::device_card(
+            Checked::new(Box::new(Counting(0))),
+            "123456",
             Box::new(clock.clone()),
-            Box::new(Serial),
-            Box::new(audit.clone()),
-        );
-        let card = Card::new(terminal, "Device CA (software key)").unwrap();
+            audit.clone(),
+        )
+        .unwrap();
         (Console::new(card, audit.clone(), BOOT), audit, clock)
+    }
+
+    /// The same console, with the key's record already said: most of these
+    /// tests are about the lines after it.
+    fn console() -> (Console, AuditTap, Clock) {
+        let (console, audit, clock) = console_with_key_record();
+        audit.0.lock().clear();
+        (console, audit, clock)
     }
 
     /// Select the applet and verify the PIN.
@@ -471,7 +479,38 @@ mod tests {
     const BOOT: &str =
         "{\"event\":\"boot\",\"board\":\"test\",\"heap\":true,\"panel\":false,\"pin\":true}";
 
-    const PIN_OK: &str = "{\"seq\":1,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\",\"prev_tag\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
+    /// The record the device writes first, how its key was made, with the
+    /// clock standing at zero. It says zero before it.
+    const KEY_MADE: &str = "{\"seq\":1,\"op\":\"keygen\",\"app\":null,\"key_id\":1,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"made\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\",\"rng_source\":\"test-words\",\"rng_resets\":0,\"rng_test\":\"passed\",\"prev_tag\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
+
+    /// The record of the PIN, the second the device writes: it says the
+    /// tag of the key's record, over that whole line.
+    fn pin_ok() -> String {
+        let tag = trusted_core::audit::chain_tag(&trusted_core::audit::GENESIS_TAG, KEY_MADE);
+        let tag: String = tag
+            .iter()
+            .map(|byte| alloc::format!("{byte:02x}"))
+            .collect();
+        alloc::format!(
+            "{{\"seq\":2,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\",\"rng_source\":null,\"rng_resets\":null,\"rng_test\":null,\"prev_tag\":\"{tag}\"}}"
+        )
+    }
+
+    #[test]
+    fn the_key_record_is_said_first_then_once() {
+        let (mut console, audit, _) = console_with_key_record();
+        // The first line the host sends, whatever it is, is answered, and
+        // then the record of how the key was made is said.
+        let out = console.host("B");
+        assert_eq!(
+            out,
+            format!("{BOOT}\n{KEY_MADE}\n"),
+            "the boot line, then the record that was waiting"
+        );
+        assert!(audit.0.lock().is_empty(), "said once");
+        // And never again: the boot line is the boot line.
+        assert_eq!(console.host("B"), format!("{BOOT}\n"));
+    }
 
     #[test]
     fn hexadecimal_round_trips_and_refuses_the_rest() {
@@ -679,7 +718,7 @@ mod tests {
         assert!(console.redraw().is_none(), "selecting changes no screen");
 
         let out = console.host("A 8020000008313233343536FFFF");
-        assert_eq!(out, format!("R 9000\n{PIN_OK}\n"));
+        assert_eq!(out, format!("R 9000\n{}\n", pin_ok()));
         // The audit tap is drained as it goes.
         assert!(audit.0.lock().is_empty());
 
@@ -1012,9 +1051,9 @@ mod tests {
     #[test]
     fn the_audit_records_the_console_says_form_one_chain() {
         // A session over the console, with every line the device said kept:
-        // its answers to what the host sent, and what it said on its own
-        // when it was approved.
-        let (mut console, _, _) = console();
+        // the record of the key, its answers to what the host sent, and
+        // what it said on its own when it was approved.
+        let (mut console, _, _) = console_with_key_record();
         let mut said = String::new();
         say(&mut said, &mut console, "A 00A4040005F054545001");
         say(&mut said, &mut console, "A 8020000008313233343536FFFF");
@@ -1038,26 +1077,27 @@ mod tests {
         assert_eq!(
             ops,
             [
-                "auth", "begin", "review", "approve", "sign", "complete",
+                // How the key was made comes first, and everything the
+                // device does follows from it.
+                "keygen", "auth", "begin", "review", "approve", "sign", "complete",
                 // A logout is a cleanup, then the record that says it was one.
                 "cleanup", "auth",
             ],
             "{said}"
         );
         // Every record the device said follows from the one before it,
-        // from a first that says zero before it. The first line of the
-        // session says so, as the console's own test constant does.
-        assert!(lines[0].ends_with(&format!("\"prev_tag\":\"{}\"}}", "0".repeat(64))));
+        // from a first that says zero before it: the key's record.
+        assert_eq!(lines[0], KEY_MADE);
         let head = trusted_core::audit::verify_chain(&lines).expect("one chain");
         assert_ne!(head, trusted_core::audit::GENESIS_TAG);
         // A record changed on its way to the auditor is found, at the line
         // after it.
         let mut changed: Vec<String> = lines.iter().map(|line| (*line).to_string()).collect();
-        changed[2] = changed[2].replace("\"policy-allow\"", "\"forged\"");
+        changed[3] = changed[3].replace("\"policy-allow\"", "\"forged\"");
         let changed = changed.iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(
             trusted_core::audit::verify_chain(&changed),
-            Err(trusted_core::audit::ChainBreak::Link(3))
+            Err(trusted_core::audit::ChainBreak::Link(4))
         );
     }
 
@@ -1078,6 +1118,7 @@ mod tests {
                 signing: None,
                 ts_ms: 0,
                 ts_provenance: "test",
+                generator: None,
                 prev_tag: trusted_core::audit::GENESIS_TAG,
             });
         }
