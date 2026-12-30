@@ -120,6 +120,7 @@ impl NostrPolicy {
 mod tests {
     use super::*;
     use crate::event::parse_unsigned;
+    use alloc::format;
 
     const EVENT_JSON: &str = r#"{"pubkey":"3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d","created_at":1734567890,"kind":1,"tags":[["t","signer"],["client","signer-demo"]],"content":"Hello"}"#;
 
@@ -167,6 +168,51 @@ mod tests {
         let policy =
             NostrPolicy::from_json(include_bytes!("../../../config/nostr-policy.json")).unwrap();
         assert_eq!(policy, NostrPolicy::default());
+    }
+
+    #[test]
+    fn a_policy_is_read_whole_or_refused() {
+        // The policy is the device's own configuration, read once at start;
+        // a document cut at any byte is refused, never half applied.
+        let json = NostrPolicy::default().to_json().unwrap();
+        assert_eq!(
+            NostrPolicy::from_json(json.as_bytes()).unwrap(),
+            NostrPolicy::default()
+        );
+        for cut in 0..json.len() {
+            assert!(
+                NostrPolicy::from_json(&json.as_bytes()[..cut]).is_err(),
+                "cut at {cut}"
+            );
+        }
+        // Nested without end, where a list goes and where no field may;
+        // bytes that are not text.
+        let open = "[".repeat(100_000);
+        let close = "]".repeat(100_000);
+        for text in [
+            format!("{{\"allowed_kinds\":{open}{close}}}"),
+            format!("{{\"allowed_kinds\":{open}"),
+            format!("{{\"x\":{open}{close}}}"),
+            open.clone(),
+        ] {
+            assert_eq!(
+                NostrPolicy::from_json(text.as_bytes()).err(),
+                Some(TerminalError::MalformedContent(
+                    "nostr policy is not valid JSON"
+                )),
+                "{} bytes",
+                text.len()
+            );
+        }
+        assert!(NostrPolicy::from_json(&[0xFF, 0xFE]).is_err());
+        // Each field of another kind, and one missing.
+        for text in [
+            json.replace("\"max_tags\":8", "\"max_tags\":\"8\""),
+            json.replace("\"require_client_tag\":false", "\"require_client_tag\":0"),
+            json.replace("\"name\":\"default\",", ""),
+        ] {
+            assert!(NostrPolicy::from_json(text.as_bytes()).is_err(), "{text}");
+        }
     }
 
     #[test]
