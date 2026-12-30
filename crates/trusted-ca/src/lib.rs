@@ -129,15 +129,44 @@ fn tlv_of<'a>(input: &'a [u8], expect: u8, why: &'static str) -> Result<Tlv<'a>,
     Ok(t)
 }
 
-fn walk_children<'a>(content: &'a [u8]) -> Result<Vec<Tlv<'a>>, TerminalError> {
-    let mut out = Vec::new();
-    let mut rest = content;
-    while !rest.is_empty() {
-        let (t, r) = read_tlv(rest)?;
-        out.push(t);
-        rest = r;
+/// The elements of a constructed value, one at a time, as [`read_tlv`]
+/// reads them. Nothing is kept until it is asked for, so a level made of
+/// many elements is refused at the first that does not belong, without a
+/// list of them being built first.
+struct Children<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = Result<Tlv<'a>, TerminalError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        Some(read_tlv(self.rest).map(|(tlv, rest)| {
+            self.rest = rest;
+            tlv
+        }))
     }
-    Ok(out)
+}
+
+fn children(content: &[u8]) -> Children<'_> {
+    Children { rest: content }
+}
+
+/// The first elements of a constructed value, at most `max`: one more than
+/// a caller that counts them expects, enough to tell that there are too
+/// many. A level with more is not read to its end.
+fn walk_at_most<'a>(content: &'a [u8], max: usize) -> Result<Vec<Tlv<'a>>, TerminalError> {
+    children(content).take(max).collect()
+}
+
+/// Every element of a constructed value the walker has already read within
+/// its bounds, and whose shape it knows: a level of the profile holds a
+/// handful of elements, and the caller has counted them.
+fn walk_children<'a>(content: &'a [u8]) -> Result<Vec<Tlv<'a>>, TerminalError> {
+    children(content).collect()
 }
 
 fn oid_to_string(content: &[u8]) -> Option<String> {
@@ -388,19 +417,19 @@ pub fn build_name(pairs: &[(&str, &str)]) -> Vec<u8> {
 /// the only control over them.
 fn subject_cn_only(name_der: &[u8]) -> Result<String, TerminalError> {
     let name = tlv_of(name_der, 0x30, "subject not SEQUENCE")?;
-    let rdns = walk_children(name.content)?;
+    let rdns = walk_at_most(name.content, 2)?;
     if rdns.len() != 1 || rdns[0].tag != 0x31 {
         return Err(TerminalError::PolicyRejected(
             "subject must contain exactly one CN",
         ));
     }
-    let atvs = walk_children(rdns[0].content)?;
+    let atvs = walk_at_most(rdns[0].content, 2)?;
     if atvs.len() != 1 || atvs[0].tag != 0x30 {
         return Err(TerminalError::PolicyRejected(
             "subject must contain exactly one CN",
         ));
     }
-    let kids = walk_children(atvs[0].content)?;
+    let kids = walk_at_most(atvs[0].content, 3)?;
     if kids.len() != 2 || kids[0].tag != 0x06 || kids[1].tag != 0x0C {
         return Err(TerminalError::PolicyRejected(
             "subject must contain exactly one CN",
@@ -569,7 +598,7 @@ pub struct CsrData {
 /// algorithms only.
 pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
     let req = tlv_of(content, 0x30, "csr not a SEQUENCE")?;
-    let parts = walk_children(req.content)?;
+    let parts = walk_at_most(req.content, 4)?;
     if parts.len() != 3 {
         return Err(TerminalError::MalformedContent("csr must have 3 elements"));
     }
@@ -581,7 +610,7 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
     let signature = parts[2];
 
     // Signature algorithm allowlist.
-    let alg_parts = walk_children(sig_alg.content)?;
+    let alg_parts = walk_at_most(sig_alg.content, 2)?;
     if alg_parts.len() != 1 || alg_parts[0].tag != 0x06 {
         return Err(TerminalError::Unsupported(
             "signature algorithm not allowed",
@@ -597,7 +626,7 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
     }
 
     // certificationRequestInfo: INTEGER ver, Name, SPKI, [0] attributes
-    let info_parts = walk_children(info.content)?;
+    let info_parts = walk_at_most(info.content, 5)?;
     if info_parts.len() != 4 {
         return Err(TerminalError::MalformedContent(
             "certificationRequestInfo malformed",
@@ -616,11 +645,11 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
     let attrs = info_parts[3];
 
     // SPKI: SEQUENCE { SEQ{OID ecpubkey, OID curve}, BITSTRING point }
-    let spki_parts = walk_children(spki.content)?;
+    let spki_parts = walk_at_most(spki.content, 3)?;
     if spki_parts.len() != 2 || spki_parts[0].tag != 0x30 || spki_parts[1].tag != 0x03 {
         return Err(TerminalError::MalformedContent("spki malformed"));
     }
-    let alg_ids = walk_children(spki_parts[0].content)?;
+    let alg_ids = walk_at_most(spki_parts[0].content, 3)?;
     if alg_ids.len() != 2 || alg_ids[0].tag != 0x06 || alg_ids[1].tag != 0x06 {
         return Err(TerminalError::MalformedContent("spki algorithm malformed"));
     }
@@ -656,11 +685,12 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
     let mut seen_ext_req = false;
     let mut seen_san = false;
     let mut seen_ku = false;
-    for attr in walk_children(attrs.content)? {
+    for attr in children(attrs.content) {
+        let attr = attr?;
         if attr.tag != 0x30 {
             return Err(TerminalError::MalformedContent("attribute not SEQUENCE"));
         }
-        let ap = walk_children(attr.content)?;
+        let ap = walk_at_most(attr.content, 3)?;
         if ap.len() != 2 || ap[0].tag != 0x06 || ap[1].tag != 0x31 {
             return Err(TerminalError::MalformedContent("attribute malformed"));
         }
@@ -676,16 +706,18 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
             ));
         }
         seen_ext_req = true;
-        for value in walk_children(ap[1].content)? {
+        for value in children(ap[1].content) {
             // value = SEQUENCE OF Extension (the ExtensionReq)
+            let value = value?;
             if value.tag != 0x30 {
                 return Err(TerminalError::MalformedContent("extensionReq not SEQUENCE"));
             }
-            for ext in walk_children(value.content)? {
+            for ext in children(value.content) {
+                let ext = ext?;
                 if ext.tag != 0x30 {
                     return Err(TerminalError::MalformedContent("extension not SEQUENCE"));
                 }
-                let ep = walk_children(ext.content)?;
+                let ep = walk_at_most(ext.content, 4)?;
                 if ep.is_empty() || ep[0].tag != 0x06 {
                     return Err(TerminalError::MalformedContent("extension malformed"));
                 }
@@ -735,8 +767,10 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
         }
     }
 
-    // Proof of possession: SHA-256 over the exact info TLV bytes.
-    let info_der = info_tlv_bytes(content);
+    // Proof of possession: SHA-256 over the exact info TLV bytes. The reader
+    // takes only the minimal encoding of a length, so the tag and the
+    // content it read write back to the bytes the request carried.
+    let info_der = tlv(info.tag, info.content);
     let digest: [u8; 32] = Sha256::digest(&info_der).into();
     let sig_der_tlv = signature.content;
     if sig_der_tlv.is_empty() || sig_der_tlv[0] != 0 {
@@ -765,27 +799,12 @@ pub fn parse_and_verify_csr(content: &[u8]) -> Result<CsrData, TerminalError> {
     })
 }
 
-/// Extract the exact TLV bytes of element `idx` of the CSR SEQUENCE.
-fn tlv_bytes_from(content: &[u8], idx: usize) -> Result<Vec<u8>, TerminalError> {
-    let (req, _) = read_tlv(content)?;
-    let parts = walk_children(req.content)?;
-    let p = parts
-        .get(idx)
-        .ok_or(TerminalError::MalformedContent("csr element missing"))?;
-    Ok(tlv(p.tag, p.content))
-}
-
-/// The certificationRequestInfo TLV bytes (element 0).
-fn info_tlv_bytes(content: &[u8]) -> Vec<u8> {
-    tlv_bytes_from(content, 0).unwrap_or_default()
-}
-
 /// Convert a DER ECDSA signature (SEQ{INT r, INT s}) to raw 64-byte r||s.
 /// DER integer minimality and non-negativity are enforced: a non-canonical
 /// signature is rejected rather than normalized silently.
 fn der_sig_to_raw64(der: &[u8]) -> Result<Vec<u8>, TerminalError> {
     let seq = tlv_of(der, 0x30, "signature not SEQUENCE")?;
-    let parts = walk_children(seq.content)?;
+    let parts = walk_at_most(seq.content, 3)?;
     if parts.len() != 2 || parts[0].tag != 0x02 || parts[1].tag != 0x02 {
         return Err(TerminalError::MalformedContent("signature malformed"));
     }
@@ -833,7 +852,8 @@ fn der_positive_int_fixed32(v: &[u8]) -> Result<[u8; 32], TerminalError> {
 fn parse_sans(bytes: &[u8]) -> Result<Vec<String>, TerminalError> {
     let seq = tlv_of(bytes, 0x30, "SAN not SEQUENCE")?;
     let mut out = Vec::new();
-    for gn in walk_children(seq.content)? {
+    for gn in children(seq.content) {
+        let gn = gn?;
         if gn.tag != 0x82 {
             return Err(TerminalError::Unsupported(
                 "SAN type not allowed (DNS only)",
@@ -1433,6 +1453,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn at_most_the_elements_asked_for_are_read() {
+        let many = [0x05u8, 0x00].repeat(100);
+        for max in 0..=6 {
+            let read = walk_at_most(&many, max).unwrap();
+            assert_eq!(read.len(), max);
+            assert!(read.iter().all(|t| t.tag == 0x05));
+        }
+        // An element that is not whole stops the walk, as the first error.
+        let broken = [0x05u8, 0x00, 0x30, 0x02, 0x00];
+        assert_eq!(
+            walk_at_most(&broken, 4).err(),
+            Some(TerminalError::MalformedContent(
+                "der: content out of bounds"
+            ))
+        );
+        assert_eq!(walk_at_most(&broken, 1).unwrap().len(), 1, "not reached");
     }
 
     /// Why the walker refuses `request` as a CSR.
