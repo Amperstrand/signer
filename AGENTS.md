@@ -56,7 +56,10 @@ with a PIN made for the run: without one the card is compiled out) and
 that neither carries a test feature, that an image built without a PIN
 carries no curve code, the firmware's console on the host, the end-to-end
 demo (OpenSSL + digest + firmware manifest), and that the walkthrough pages
-in `docs/stories/` match a fresh run.
+in `docs/stories/` match a fresh run. A check of the demo that cannot run,
+because the library that verifies is not installed, says so on stderr and
+in its results and does not fail the gate; one that verified false does
+(`docs/verification.md`, "What the demo proves").
 
 CI runs on a push to `main`, and by hand; never on a pull request. The
 repository is public and has runners of its own: a pull request runs its
