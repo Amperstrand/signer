@@ -258,7 +258,7 @@ used without an owner-authorized window ([labgrid.md](labgrid.md)).
   wrapper, the unwrapper and the counters in `trusted-card`; the policy bit;
   the host side in `trusted-client`, which the CLI uses, and in the
   PKCS#11 module's adapter, which runs the digest flow on the card itself
-  ([key-roles.md, §3.1](key-roles.md#3-the-request)); the stories. The
+  ([key-roles.md, §3.1](key-roles.md#31-the-request)); the stories. The
   standard tools need nothing: `pkcs11-tool` and OpenSSL talk to the module,
   and the module wraps. A story that sends raw APDUs with no first-party
   client keeps running with the bit clear, and a new story runs with it set
