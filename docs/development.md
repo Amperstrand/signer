@@ -52,8 +52,8 @@ It runs, in order:
 
 1. `cargo fmt --check` and clippy with `-D warnings`, for the host and for
    the firmware target.
-2. The Rust tests: 149 unit and integration tests.
-3. The user stories: 34 scenarios, 304 steps, which run the real tools.
+2. The Rust tests: 193 unit and integration tests.
+3. The user stories: 37 scenarios, 378 steps, which run the real tools.
 4. A check that the STM32F469 target still compiles for the `no_std` crates,
    that the firmware images link in both shapes with a PIN in them, and
    that an image built without a PIN carries no curve code.
@@ -80,6 +80,27 @@ slower:
 
 A claim belongs to the lowest tier that supports it, and no higher. See
 [verification.md](verification.md) for what is claimed where.
+
+## Parsing untrusted bytes
+
+Every parser that reads a length the host or the card supplied — a count of
+bytes, of elements, of characters — walks its input with a cursor and checks
+what remains before every slice. Nothing is placed by arithmetic on a length
+(`len - 2`, `pos + n` compared with the whole): on the firmware's 32-bit
+`usize` a sum with a four-byte length wraps, and a subtraction runs past the
+start, so the check is "at least `n` bytes remain", and a length that does
+not fit is an explicit error, never a panic. Nothing is set aside to a size a
+length names before the bytes arrive: `Vec::with_capacity(n)` of an untrusted
+`n` is an abort where the allocation fails, and the firmware's heap is
+192 KiB. A parser reads what is there and lets its buffer grow, or takes at
+most a bound it can name.
+
+Each parser has a test beside it that feeds it what breaks a reader: every
+truncation, a length larger than its buffer, zero, the largest a field can
+name, nesting as deep as the input allows, and every byte value. The test
+names the error for each, and reads a valid input afterwards.
+[verification.md](verification.md#what-the-rust-tests-prove) says which
+parsers were found safe and which were fixed.
 
 ## User stories
 
