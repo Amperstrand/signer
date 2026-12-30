@@ -184,13 +184,21 @@ fn sim_path(explicit: PathBuf) -> PathBuf {
     }
 }
 
+/// Hexadecimal as the command line gives it: pairs of digits, read as
+/// bytes. Text that is not hexadecimal is refused whole, whatever its
+/// bytes: a pair that is not text is refused before it is read as digits.
 fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
-    if !s.len().is_multiple_of(2) {
+    let (pairs, rest) = s.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return Err("hex string has odd length".into());
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string()))
+    pairs
+        .iter()
+        .map(|pair| {
+            let digits = std::str::from_utf8(pair)
+                .map_err(|_| "hex string is not hexadecimal".to_string())?;
+            u8::from_str_radix(digits, 16).map_err(|e| e.to_string())
+        })
         .collect()
 }
 
@@ -1209,5 +1217,61 @@ mod tests {
         keep_audit(&scratch.0.join("broken.jsonl"), &scratch.0.join("odd")).unwrap();
         assert_eq!(scratch.read("odd/audit.jsonl"), without_line(&text, 1));
         assert!(!scratch.0.join("odd").join(AUDIT_HEAD).exists());
+    }
+
+    /// Hexadecimal as the command line takes it: `--hash`, and the `sig`
+    /// of an event. Read as bytes, in pairs, or refused: text that is not
+    /// hexadecimal is refused whole, whatever its bytes. It used to be cut
+    /// two bytes at a time as a string, which panics where a cut falls
+    /// inside a character of more than one byte: `--hash aéa` did.
+    #[test]
+    fn hexadecimal_on_the_command_line_is_read_as_bytes_or_refused() {
+        assert_eq!(hex_decode(""), Ok(Vec::<u8>::new()));
+        assert_eq!(hex_decode("00aAFF10"), Ok(vec![0x00, 0xAA, 0xFF, 0x10]));
+        assert_eq!(hex_decode(&"ab".repeat(10_000)), Ok(vec![0xAB; 10_000]));
+        let odd = "hex string has odd length";
+        let refused = "text that is not hexadecimal";
+        for (text, bytes, why) in [
+            ("0", 1, odd),
+            ("000", 3, odd),
+            ("aé", 3, odd),
+            ("éa", 3, odd),
+            ("a世a", 5, odd),
+            ("0é0", 4, refused),
+            ("aéa", 4, refused),
+            ("é", 2, refused),
+            ("éé", 4, refused),
+            ("a世", 4, refused),
+            ("世a", 4, refused),
+            ("世世", 6, refused),
+            ("\u{FF}\u{FF}", 4, refused),
+            ("0g", 2, refused),
+            ("g0", 2, refused),
+            (" 00", 3, odd),
+            ("00 ", 3, odd),
+            ("0 0", 3, odd),
+            ("0x00", 4, refused),
+            ("-1", 2, refused),
+            ("00\n", 3, odd),
+            ("\0\0", 2, refused),
+        ] {
+            assert_eq!(text.len(), bytes, "{text:?}");
+            let answer = hex_decode(text);
+            assert!(answer.is_err(), "{text:?}: {answer:?}");
+            if why == odd {
+                assert_eq!(answer.unwrap_err(), odd, "{text:?}");
+            }
+        }
+        // Every two-byte cut of a text of three-byte characters falls
+        // inside one: none of them is read as a byte.
+        for count in 1..=8 {
+            let text = "\u{4e16}".repeat(count);
+            let answer = hex_decode(&text);
+            if text.len() % 2 == 1 {
+                assert_eq!(answer.unwrap_err(), odd);
+            } else {
+                assert!(answer.is_err(), "{} bytes", text.len());
+            }
+        }
     }
 }

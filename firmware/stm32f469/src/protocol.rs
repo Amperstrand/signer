@@ -14,6 +14,10 @@
 //! | `B` | the line said at boot, again |
 //! | anything else | `E unknown line` |
 //!
+//! The card ends every answer with its status word. An answer that did not
+//! carry one, which the card does not make, would be `E card answer without
+//! a status word`: said so, not read past its end.
+//!
 //! A build with the `test-touch` feature also takes `T <x> <y>`, a finger
 //! down at a point of the panel, and `T`, the finger lifted. The finger stays
 //! where it was put until it is lifted, and the device reads it on every
@@ -200,17 +204,7 @@ impl Console {
             return;
         };
         match apdu(&mut self.card, &request) {
-            Ok(response) => {
-                let (data, word) = response
-                    .split_at_checked(response.len() - 2)
-                    .unwrap_or((&[], &[]));
-                let word = u16::from_be_bytes([word[0], word[1]]);
-                if data.is_empty() {
-                    let _ = writeln!(out, "R {word:04X}");
-                } else {
-                    let _ = writeln!(out, "R {word:04X} {}", hex(data));
-                }
-            }
+            Ok(response) => out.push_str(&said(&response)),
             Err(word) => {
                 let _ = writeln!(out, "R {word:04X}");
             }
@@ -349,6 +343,28 @@ fn unhex(text: &str) -> Result<Vec<u8>, ()> {
         .collect()
 }
 
+/// What the device says for a response of the card: its status word, and
+/// its data when there is any.
+///
+/// The card ends every response with the word. The two bytes are found by
+/// what remains, never by a subtraction that could run past the start: an
+/// answer that carried no word would be said so, not read past its end.
+fn said(response: &[u8]) -> String {
+    let Some((data, word)) = response
+        .len()
+        .checked_sub(2)
+        .and_then(|at| response.split_at_checked(at))
+    else {
+        return String::from("E card answer without a status word\n");
+    };
+    let word = u16::from_be_bytes([word[0], word[1]]);
+    if data.is_empty() {
+        format!("R {word:04X}\n")
+    } else {
+        format!("R {word:04X} {}\n", hex(data))
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(bytes.len() * 2);
@@ -466,6 +482,138 @@ mod tests {
         assert_eq!(unhex("0"), Err(()));
         assert_eq!(unhex("0g"), Err(()));
         assert_eq!(unhex(" 00"), Err(()));
+    }
+
+    #[test]
+    fn an_answer_is_read_backwards_from_its_status_word() {
+        assert_eq!(said(&[0x90, 0x00]), "R 9000\n");
+        assert_eq!(said(&[0x6A, 0x80]), "R 6A80\n");
+        assert_eq!(said(&[0x01, 0x02, 0x6A, 0x80]), "R 6A80 0102\n");
+        // Without a status word, whole or at all: said so, not read past
+        // the end of the answer.
+        assert_eq!(said(&[]), "E card answer without a status word\n");
+        assert_eq!(said(&[0x90]), "E card answer without a status word\n");
+    }
+
+    #[test]
+    fn hexadecimal_takes_only_whole_bytes_of_it() {
+        // Every byte value, as both characters of a byte.
+        for byte in 0u8..=255 {
+            let c = byte as char;
+            let expected = value(byte).map(|v| vec![(v << 4) | v]);
+            assert_eq!(unhex(&format!("{c}{c}")), expected, "byte {byte:#04x}");
+            // Not a whole byte.
+            assert_eq!(unhex(&format!("{c}")), Err(()), "byte {byte:#04x}");
+        }
+        // As many as a line holds, and one pair more.
+        let full = format!("A {}", "ab".repeat((MAX_LINE - 2) / 2));
+        let mut lines = Lines::new();
+        let (mut console, _, _) = console();
+        assert!(lines.feed(full.as_bytes(), &mut console).is_empty());
+        let out = lines.feed(b"\n", &mut console);
+        assert!(out.starts_with("R "), "{} chars: {out}", full.len());
+        let over = format!("A {}", "ab".repeat((MAX_LINE - 2) / 2 + 1));
+        assert!(lines.feed(over.as_bytes(), &mut console).is_empty());
+        assert_eq!(lines.feed(b"\n", &mut console), "E line too long\n");
+    }
+
+    #[test]
+    fn every_byte_makes_a_line_that_is_answered_or_dropped() {
+        let (mut console, _, _) = console();
+        let mut lines = Lines::new();
+        for byte in 0u8..=255 {
+            // Alone on its line: answered, or nothing to answer.
+            let out = lines.feed(&[byte, b'\n'], &mut console);
+            assert!(
+                out.is_empty()
+                    || out.starts_with("E ")
+                    || out.starts_with("R ")
+                    || out.starts_with('{'),
+                "byte {byte:#04x}: {out:?}"
+            );
+            // In an APDU, as both characters of a byte: an answer from the
+            // card, or a line the device refuses.
+            let out = lines.feed(&[b'A', b' ', byte, byte, b'\n'], &mut console);
+            assert!(
+                out.starts_with("R ") || out.starts_with("E "),
+                "byte {byte:#04x}: {out:?}"
+            );
+        }
+        // Still answering.
+        assert!(lines
+            .feed(b"A 00A4040005F054545001\n", &mut console)
+            .starts_with("R 9000\n"));
+    }
+
+    #[test]
+    fn every_truncation_of_a_line_is_answered() {
+        let line = "A 00A4040005F054545001";
+        {
+            let (mut console, _, _) = console();
+            for cut in 0..line.len() {
+                let out = console.host(&line[..cut]);
+                assert!(
+                    out.is_empty() || out.starts_with("R ") || out.starts_with("E "),
+                    "cut at {cut}: {out:?}"
+                );
+            }
+            assert_eq!(console.host(line), "R 9000\n");
+        }
+        // A line fed one byte at a time is the same line.
+        let (mut piecewise, _, _) = console();
+        let mut lines = Lines::new();
+        let mut said = String::new();
+        for &byte in line.as_bytes() {
+            said.push_str(&lines.feed(&[byte], &mut piecewise));
+        }
+        assert_eq!(said, "");
+        assert_eq!(lines.feed(b"\n", &mut piecewise), "R 9000\n");
+    }
+
+    #[test]
+    #[cfg(feature = "test-touch")]
+    fn a_finger_line_is_read_whole_or_refused() {
+        let (mut console, _, _) = console();
+        // Every truncation: a finger at the point the digits so far name,
+        // or an unknown line. Nothing else is said.
+        let line = "T 350 740";
+        for cut in 0..line.len() {
+            let out = console.host(&line[..cut]);
+            assert!(
+                out.is_empty() || out == "E unknown line\n",
+                "cut at {cut}: {out:?}"
+            );
+        }
+        // The coordinates at the edge of a u16 and past it, and lines that
+        // are nearly one: read as a finger or refused, never panicked on.
+        for text in [
+            "T 0 0",
+            "T 65535 65535",
+            "T 65536 0",
+            "T 0 65536",
+            "T -1 0",
+            "T 1 1 1",
+            "T  1 1",
+            "T 1  1",
+            "T 1",
+            "T ",
+            "T x y",
+            "T 1e3 0",
+            "T 0x10 0",
+            "T 1.0 0",
+            "T 4294967296 0",
+            "T 350 740\r",
+        ] {
+            let out = console.host(text);
+            assert!(
+                out.is_empty() || out == "E unknown line\n",
+                "{text:?}: {out:?}"
+            );
+        }
+        console.host("T 350 740");
+        assert_eq!(console.sample(None), Some((350, 740)));
+        assert_eq!(console.host("T"), "");
+        assert_eq!(console.sample(None), None);
     }
 
     #[test]

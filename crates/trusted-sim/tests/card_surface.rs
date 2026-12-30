@@ -3,7 +3,7 @@
 //! another; all connections still talk to the same card.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -127,4 +127,78 @@ fn an_idle_connection_does_not_block_another() {
 
     drop(active);
     drop(idle);
+}
+
+/// A simulator of the test's own, on a port it is told.
+fn simulator(name: &str) -> (Work, u16) {
+    let dir = Work::new(name);
+    let sim = Arc::new(Mutex::new(
+        Sim::new(
+            dir.0.join("fixtures").to_str().unwrap(),
+            dir.0.join("audit.jsonl").to_str().unwrap(),
+        )
+        .unwrap(),
+    ));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    spawn_card_surface(listener, sim);
+    (dir, port)
+}
+
+/// Read one whole answer off the stream: its length, then its body.
+fn answer(stream: &mut TcpStream) -> Vec<u8> {
+    let mut header = [0u8; 2];
+    stream.read_exact(&mut header).unwrap();
+    let mut body = vec![0u8; u16::from_be_bytes(header) as usize];
+    stream.read_exact(&mut body).unwrap();
+    body
+}
+
+/// The surface reads a frame only as the simulator writes one: a two-byte
+/// length, then that many bytes. A frame it cannot read whole ends its
+/// connection, with nothing answered, and nothing else: the next connection
+/// finds the card as it was.
+#[test]
+fn a_frame_that_cannot_be_read_whole_ends_its_connection_and_nothing_else() {
+    let (_dir, port) = simulator("frames");
+    // Each message a host can send that ends before its length says, or
+    // says nothing: closed by the simulator, with no answer on the way out.
+    let closed = |name: &str, send: &[u8]| {
+        let mut host = connect(port);
+        host.write_all(send).unwrap();
+        host.shutdown(Shutdown::Write).unwrap();
+        let mut byte = [0u8; 1];
+        assert_eq!(host.read(&mut byte).unwrap(), 0, "{name}: {send:02x?}");
+    };
+    closed("the largest length, then nothing", &[0xFF, 0xFF]);
+    closed("a length of no bytes", &[0x00, 0x00]);
+    closed("half a length", &[0x00]);
+    closed("five named, one sent", &[0x00, 0x05, 0x01]);
+    closed("one named, none sent", &[0x00, 0x01]);
+    closed(
+        "the kind of a message, cut from its APDU",
+        &[0x00, 0x06, 0x01, 0x80, 0x5A],
+    );
+    // Messages that are read whole and answered: a kind the surface does
+    // not know, a reset, an APDU of no bytes, and the largest frame a
+    // length can name, carrying an APDU longer than its Lc says.
+    let said = |send: &[u8], expected: &[u8]| {
+        let mut host = connect(port);
+        host.write_all(send).unwrap();
+        assert_eq!(
+            answer(&mut host),
+            expected,
+            "{:02x?}",
+            &send[..send.len().min(8)]
+        );
+    };
+    said(&[0x00, 0x01, 0x03], &[0x81]);
+    said(&[0x00, 0x01, 0x02], &[0x81]);
+    said(&[0x00, 0x01, 0x01], &[0x6E, 0x00, 0x81]);
+    let mut largest = vec![0xFF, 0xFF, 0x01, 0x80, 0x5A, 0x00, 0x00, 0x00];
+    largest.resize(2 + 65_535, 0x00);
+    said(&largest, &[0x67, 0x00, 0x81]);
+    // The card is where it was: not selected, and answering.
+    let mut host = connect(port);
+    assert_eq!(exchange(&mut host, &select()), 0x9000);
 }

@@ -190,6 +190,71 @@ fn a_run_does_not_append_its_chain_to_a_log_that_already_holds_records() {
     assert!(Sim::new(fixtures.to_str().unwrap(), empty.to_str().unwrap()).is_ok());
 }
 
+/// Every line the console cannot read is answered with an error, and the
+/// console reads on.
+#[test]
+fn every_line_the_console_cannot_read_is_answered_and_it_reads_on() {
+    let mut h = Harness::new("console-lines");
+    let error = |h: &mut Harness, line: &str| {
+        let reply = h.console(line);
+        assert!(reply.contains(r#""event":"error""#), "{line:?}: {reply}");
+    };
+    // Nothing, text that is not JSON, a value of another kind.
+    for line in [
+        "",
+        " ",
+        "{",
+        "{\"cmd\":",
+        "{\"cmd\":\"status",
+        "[",
+        "[]",
+        "null",
+        "1",
+        "\"status\"",
+        "{}",
+        "{\"cmd\":null}",
+        "{\"cmd\":1}",
+        "{\"cmd\":[\"status\"]}",
+        "{\"cmd\":{}}",
+        "{\"cmd\":\"\"}",
+        "{\"cmd\":\"Status\"}",
+        "{\"cmd\":\"status\",\"path\":",
+    ] {
+        error(&mut h, line);
+    }
+    // Every truncation of a command, at each byte.
+    let status = r#"{"cmd":"status"}"#;
+    for cut in 0..status.len() {
+        error(&mut h, &status[..cut]);
+    }
+    // Nested without end, where a value goes and where nothing may: the
+    // reader stops at its own depth limit.
+    let open = "[".repeat(100_000);
+    let close = "]".repeat(100_000);
+    for line in [
+        format!("{{\"cmd\":{open}{close}}}"),
+        format!("{{\"cmd\":{open}"),
+        format!("{{\"cmd\":\"status\",\"x\":{open}{close}}}"),
+        open.clone(),
+    ] {
+        error(&mut h, &line);
+    }
+    // A command that is known, with an argument that cannot be used: a
+    // screenshot to a directory that is not there, and to one that is a
+    // directory already.
+    let nowhere = format!(
+        r#"{{"cmd":"screenshot","path":"{}/no/such/dir/screen.png"}}"#,
+        h.dir.display()
+    );
+    error(&mut h, &nowhere);
+    let a_directory = format!(r#"{{"cmd":"screenshot","path":"{}"}}"#, h.dir.display());
+    error(&mut h, &a_directory);
+    // The console reads on, and the card is where it was.
+    let state: serde_json::Value = serde_json::from_str(&h.console(r#"{"cmd":"status"}"#)).unwrap();
+    assert_eq!(state["event"], "state");
+    assert_eq!(state["data"]["screen"], "idle");
+}
+
 #[test]
 fn the_card_surface_port_is_the_documented_default() {
     assert_eq!(CARD_PORT_DEFAULT, 7432);

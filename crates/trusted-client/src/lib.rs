@@ -167,7 +167,10 @@ impl CardClient {
             return Ok(None);
         }
         let len = u32::from_be_bytes([resp[1], resp[2], resp[3], resp[4]]) as usize;
-        let mut out = Vec::with_capacity(len);
+        // The length is the card's word. At most [`RESULT_RESERVE`] is set
+        // aside for it before any of it arrives: the result is read in
+        // chunks into a buffer that grows if there is more.
+        let mut out = Vec::with_capacity(len.min(RESULT_RESERVE));
         while out.len() < len {
             let (chunk, sw) = self.result_chunk(out.len())?;
             if sw != 0x9000 || chunk.is_empty() {
@@ -308,6 +311,13 @@ impl CardClient {
 
 /// Largest payload of one `INS_CHUNK`.
 pub const CHUNK_BYTES: u8 = 255;
+
+/// Most of a result that is set aside before it is read: more than a
+/// certificate of this profile, which is the longest result the device
+/// makes. The length a card reports for its result is the card's word; a
+/// card that reports four gigabytes is not believed to the last byte
+/// before any of it arrives.
+const RESULT_RESERVE: usize = 4096;
 
 /// A device public key as `TT_PUBKEY` returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,8 +596,309 @@ pub fn wait_until(deadline: Instant, mut f: impl FnMut() -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::io::ErrorKind;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use trusted_core::backend::Mechanism;
     use trusted_core::content::AppId;
+
+    /// The system allocator, remembering the largest request it was asked.
+    struct Asking;
+
+    static LARGEST: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe impl GlobalAlloc for Asking {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            LARGEST.fetch_max(layout.size(), Relaxed);
+            System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            System.dealloc(pointer, layout)
+        }
+
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            LARGEST.fetch_max(new_size, Relaxed);
+            System.realloc(pointer, layout, new_size)
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Asking = Asking;
+
+    /// A client connected to a card that says what `talk` tells it to, on
+    /// a thread of its own: `talk` is given the connection.
+    fn card_with(talk: impl FnOnce(TcpStream) + Send + 'static) -> CardClient {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || talk(listener.accept().unwrap().0));
+        CardClient::connect(&format!("127.0.0.1:{port}")).unwrap()
+    }
+
+    /// Read one APDU off the connection, as the simulator reads one.
+    fn take_request(stream: &mut TcpStream) {
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).unwrap();
+        let mut request = vec![0u8; u16::from_be_bytes(header) as usize];
+        stream.read_exact(&mut request).unwrap();
+    }
+
+    /// A card that answers each APDU with the next frame of `frames`, a
+    /// frame being what the simulator puts in a message: the answer, then
+    /// the `0x81` marker.
+    fn fake_card(frames: Vec<Vec<u8>>) -> CardClient {
+        card_with(move |mut stream| {
+            for frame in frames {
+                take_request(&mut stream);
+                stream
+                    .write_all(&(frame.len() as u16).to_be_bytes())
+                    .unwrap();
+                stream.write_all(&frame).unwrap();
+            }
+            // Answered everything it has: wait for the client to go away.
+            let mut byte = [0u8; 1];
+            let _ = stream.read(&mut byte);
+        })
+    }
+
+    fn io_error(answer: std::io::Result<(Vec<u8>, u16)>, kind: ErrorKind) {
+        assert!(matches!(&answer, Err(e) if e.kind() == kind), "{answer:?}");
+    }
+
+    #[test]
+    fn a_frame_is_read_only_as_the_simulator_writes_one() {
+        // Empty, or too short for a marker and a status word.
+        io_error(fake_card(vec![vec![]]).xch(&[]), ErrorKind::InvalidData);
+        io_error(fake_card(vec![vec![0x81]]).xch(&[]), ErrorKind::InvalidData);
+        // The marker not last.
+        io_error(
+            fake_card(vec![vec![0x81, 0x90, 0x00]]).xch(&[]),
+            ErrorKind::InvalidData,
+        );
+        // A status word alone, and with data before it.
+        assert_eq!(
+            fake_card(vec![vec![0x90, 0x00, 0x81]]).xch(&[]).unwrap(),
+            (vec![], 0x9000)
+        );
+        assert_eq!(
+            fake_card(vec![vec![0x01, 0x02, 0x90, 0x00, 0x81]])
+                .xch(&[])
+                .unwrap(),
+            (vec![0x01, 0x02], 0x9000)
+        );
+        // The largest frame a header can name: 65,535 bytes, the status
+        // word and the marker among them.
+        let mut full = vec![0xAA; 65_532];
+        full.extend_from_slice(&[0x90, 0x00, 0x81]);
+        let (data, sw) = fake_card(vec![full]).xch(&[]).unwrap();
+        assert_eq!((data.len(), sw), (65_532, 0x9000));
+        // A header that names more than the card sends, which then closes.
+        io_error(
+            card_with(|mut stream| {
+                take_request(&mut stream);
+                stream.write_all(&[0x00, 0x0A, 0x01, 0x02, 0x03]).unwrap();
+            })
+            .xch(&[]),
+            ErrorKind::UnexpectedEof,
+        );
+        // A card that closes before it says anything.
+        io_error(
+            card_with(|mut stream| take_request(&mut stream)).xch(&[]),
+            ErrorKind::UnexpectedEof,
+        );
+    }
+
+    #[test]
+    fn a_result_length_from_the_card_is_not_reserved_before_it_is_read() {
+        // A card that claims four gigabytes of result, then sends nothing.
+        let mut card = fake_card(vec![
+            vec![0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x90, 0x00, 0x81],
+            vec![0x90, 0x00, 0x81],
+        ]);
+        let before = LARGEST.load(Relaxed);
+        assert_eq!(card.fetch_result().unwrap(), None);
+        let largest = LARGEST.load(Relaxed);
+        assert!(
+            largest < 1 << 20,
+            "a request for {largest} bytes, the largest before being {before}"
+        );
+    }
+
+    #[test]
+    fn a_result_is_read_whole_or_not_at_all() {
+        // The length the card sends is shorter than the answer's shape, or
+        // not a success.
+        assert_eq!(
+            fake_card(vec![vec![0x01, 0x00, 0x90, 0x00, 0x81]])
+                .fetch_result()
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            fake_card(vec![vec![0x01, 0x00, 0x00, 0x00, 0x04, 0x6A, 0x80, 0x81]])
+                .fetch_result()
+                .unwrap(),
+            None
+        );
+        // In two chunks: read whole.
+        assert_eq!(
+            fake_card(vec![
+                vec![0x01, 0x00, 0x00, 0x00, 0x04, 0x90, 0x00, 0x81],
+                vec![0xAA, 0xBB, 0x90, 0x00, 0x81],
+                vec![0xCC, 0xDD, 0x90, 0x00, 0x81],
+            ])
+            .fetch_result()
+            .unwrap(),
+            Some(vec![0xAA, 0xBB, 0xCC, 0xDD])
+        );
+        // A chunk refused, or one that ends the result early, or more bytes
+        // than the length said.
+        let length = vec![0x01, 0x00, 0x00, 0x00, 0x04, 0x90, 0x00, 0x81];
+        assert_eq!(
+            fake_card(vec![length.clone(), vec![0x90, 0x00, 0x81]])
+                .fetch_result()
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            fake_card(vec![length.clone(), vec![0xAA, 0x6A, 0x80, 0x81]])
+                .fetch_result()
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            fake_card(vec![
+                length,
+                vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x90, 0x00, 0x81],
+            ])
+            .fetch_result()
+            .unwrap(),
+            None
+        );
+        // A length of no bytes is read as that: an empty result. The device
+        // makes none; a caller that expects bytes checks their number.
+        assert_eq!(
+            fake_card(vec![vec![0x01, 0x00, 0x00, 0x00, 0x00, 0x90, 0x00, 0x81]])
+                .fetch_result()
+                .unwrap(),
+            Some(Vec::new())
+        );
+    }
+
+    /// The answer is the protocol error `what`.
+    fn protocol<T>(answer: CardResult<T>, what: &'static str) {
+        match answer {
+            Err(CardError::Protocol(w)) => assert_eq!(w, what),
+            Err(e) => panic!("expected the protocol error {what}, got {e}"),
+            Ok(_) => panic!("expected the protocol error {what}, got an answer"),
+        }
+    }
+
+    #[test]
+    fn a_public_key_is_read_only_in_the_shape_its_algorithm_code_names() {
+        let key = |resp: Vec<u8>| fake_card(vec![resp]).read_public_key(1);
+        let short = "public key of unexpected length";
+        protocol(key(vec![0x01, 0x04, 0x11, 0x90, 0x00, 0x81]), short);
+        protocol(key(vec![0x01, 0x90, 0x00, 0x81]), short);
+        protocol(key(vec![0x02, 0x22, 0x90, 0x00, 0x81]), short);
+        protocol(
+            key(vec![0x03, 0x90, 0x00, 0x81]),
+            "unknown public key algorithm",
+        );
+        protocol(key(vec![0x90, 0x00, 0x81]), "public key without algorithm");
+        // Not a success: refused, and nothing is read as a key.
+        assert!(matches!(
+            key(vec![0x6A, 0x86, 0x81]),
+            Err(CardError::Refused(0x6A86))
+        ));
+
+        let mut point = vec![0x01, 0x04];
+        point.extend_from_slice(&[0x11; 64]);
+        point.extend_from_slice(&[0x90, 0x00, 0x81]);
+        let mut expected = vec![0x04];
+        expected.extend_from_slice(&[0x11; 64]);
+        assert_eq!(
+            key(point).unwrap(),
+            PublicKey {
+                algorithm: 1,
+                point: expected,
+            }
+        );
+        // The secp256k1 key: its x-only coordinate.
+        let mut xonly = vec![0x02];
+        xonly.extend_from_slice(&[0x22; 32]);
+        xonly.extend_from_slice(&[0x90, 0x00, 0x81]);
+        assert_eq!(
+            key(xonly).unwrap(),
+            PublicKey {
+                algorithm: 2,
+                point: vec![0x22; 32],
+            }
+        );
+    }
+
+    #[test]
+    fn a_review_page_is_read_only_within_its_bytes() {
+        let mut page = vec![2];
+        page.extend_from_slice(&[7u8; 32]);
+        page.extend_from_slice(&[3, b'A', b'B', b'C', 2, b'x', b'y', 1, b'k', 0]);
+        // A page ends where a field ends. Cut anywhere else, inside the
+        // header or inside a field, it is refused.
+        let ends = [33, 33 + 7, page.len()];
+        for cut in 0..=page.len() {
+            match Review::parse(&page[..cut]) {
+                Ok(review) => assert_eq!(
+                    ends.iter().position(|end| *end == cut),
+                    Some(review.fields.len()),
+                    "cut at {cut}"
+                ),
+                Err(CardError::Protocol(_)) => assert!(!ends.contains(&cut), "cut at {cut}"),
+                Err(other) => panic!("cut at {cut}: {other}"),
+            }
+        }
+        let page_of = |fields: &[u8]| -> Vec<u8> {
+            let mut page = vec![1];
+            page.extend_from_slice(&[7u8; 32]);
+            page.extend_from_slice(fields);
+            page
+        };
+        // A length that names more than the page holds: for a name, for a
+        // value, and the length byte of a value that is not there.
+        for fields in [
+            vec![4, b'a'],
+            vec![1, b'a', 5, b'b'],
+            vec![255],
+            vec![1, b'a'],
+        ] {
+            assert!(
+                matches!(
+                    Review::parse(&page_of(&fields)),
+                    Err(CardError::Protocol(_))
+                ),
+                "{fields:?}"
+            );
+        }
+        // Zero lengths are a field: an empty name and an empty value.
+        assert_eq!(
+            Review::parse(&page_of(&[0, 0])).unwrap().fields,
+            [(String::new(), String::new())]
+        );
+        // The longest name and value a length byte can name.
+        let mut fields = vec![255];
+        fields.extend_from_slice(&[b'n'; 255]);
+        fields.push(255);
+        fields.extend_from_slice(&[b'v'; 255]);
+        assert_eq!(
+            Review::parse(&page_of(&fields)).unwrap().fields,
+            [("n".repeat(255), "v".repeat(255))]
+        );
+        // Bytes that are not text are shown as they are, lossily.
+        assert_eq!(
+            Review::parse(&page_of(&[1, 0xFF, 0])).unwrap().fields,
+            [("\u{FFFD}".to_string(), String::new())]
+        );
+    }
 
     /// The digest-signing session must address the application and mechanism
     /// the device defines, not numbers of the client's own.
