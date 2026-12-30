@@ -73,6 +73,10 @@ pick by what you need.
   counter for release signatures that outlives a power cycle: the chip's
   backup registers, the keystore record, a secure element's counter, and
   what each survives.
+- **[Secure messaging](secure-messaging.md)**: a design note for
+  confidential commands and responses on the card surface: ECDH-ephemeral
+  keys bound to the channel's session id, AES-GCM both ways, and a device
+  policy that refuses plaintext.
 - **[The firmware](../firmware/README.md)**: what runs on the STM32F469,
   its console, the two images, the Renode lanes, and the bring-up order for
   a board.
