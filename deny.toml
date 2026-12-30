@@ -1,0 +1,125 @@
+# cargo-deny's rules for the dependency graph in Cargo.lock: advisories,
+# licences, duplicate crates and sources. CI's supply-chain job runs
+# `cargo deny check` on every push to main (.github/workflows/ci.yml); by
+# hand it is the same command (docs/development.md, "The supply-chain
+# check"). It builds nothing.
+#
+# Every value the repository decides is written out, also where it equals
+# cargo-deny's default today: a default moves between versions (0.22.0
+# narrowed `advisories.unmaintained` from "all" to "workspace").
+
+[graph]
+# Every feature of every workspace member and every target, so the
+# optional dependencies (the board support package behind `panel`, the
+# Satochip mock) are checked with the rest.
+all-features = true
+
+[advisories]
+# The RustSec advisory database, fetched from GitHub on every run.
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# A vulnerability fails the check. So does an unmaintained crate wherever
+# it sits in the graph: the narrower scopes (`workspace`, `transitive`)
+# say nothing about a crate outside them.
+unmaintained = "all"
+# An unsound crate fails the check where a workspace member depends on it
+# directly; further out it is not reported.
+unsound = "workspace"
+# A yanked version is reported and does not fail the check: a yank arrives
+# without this repository changing.
+yanked = "warn"
+# Nothing else is ignored. An entry carries a reason and the day it
+# expires, and is written only where the fix is not in this repository's
+# hands: a crate that can be moved is moved in Cargo.lock
+# (`cargo update -p <crate>`) instead. The day after its expiry the
+# advisory fails the check again, until the entry is renewed with its
+# reason re-read.
+ignore = [
+    # bare-metal 0.2.5 is required by cortex-m 0.7.10, and cortex-m 0.7 by
+    # embassy-stm32 0.6.0, embassy-executor 0.10.0, embassy-hal-internal
+    # 0.5.0, stm32-metapac 21.0.0, the board support package and the
+    # firmware's own manifest; the advisory names no patched version.
+    { id = "RUSTSEC-2026-0110", reason = "cortex-m 0.7 requires bare-metal; it goes when the BSP moves off embassy-stm32 0.6", expiry = "2027-06-30" },
+    # humantime 2.4.0 is required by cucumber 0.23.0, the story runner (a
+    # dependency of signer-stories, built and run by the tests only); the
+    # advisory names no patched version, and cucumber's newest release
+    # still requires it.
+    { id = "RUSTSEC-2026-0542", reason = "cucumber 0.23.0, the story runner, requires humantime; no cucumber release drops it", expiry = "2027-06-30" },
+]
+
+[licenses]
+# What a dependency may be licensed under: the licences compatible with
+# this project's GPL-2.0-or-later. Apache-2.0 is among them because "or
+# later" includes GPLv3, which it is compatible with; GPLv2 alone is not
+# (the FSF's licence list). A source-available licence (BSL-1.1) is
+# compatible with neither and is not listed (AGENTS.md, Libraries and
+# tooling). A licence not listed here fails the check, naming the crate
+# that brought it.
+allow = [
+    "GPL-2.0-or-later",
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "Unicode-DFS-2016",
+    "OpenSSL",
+    "CC0-1.0",
+    "Apache-2.0 WITH LLVM-exception",
+]
+confidence-threshold = 0.8
+
+# A licence the repository allows for one crate alone. A second crate under
+# the same licence is not covered: it fails the check, and the licence is
+# a decision again.
+
+# 0BSD: permission for any purpose with or without fee, and no condition,
+# not even a notice. The panel driver the board support package depends
+# on, a repository of the fleet, at the revision Cargo.lock names.
+[[licenses.exceptions]]
+allow = ["0BSD"]
+crate = "nt35510"
+
+# BlueOak-1.0.0, an OSI-approved licence. The parser helpers of
+# cucumber-codegen, the proc-macro of the story runner: code that runs
+# when the stories are compiled, in no image and no installed binary.
+[[licenses.exceptions]]
+allow = ["BlueOak-1.0.0"]
+crate = "synthez"
+
+[[licenses.exceptions]]
+allow = ["BlueOak-1.0.0"]
+crate = "synthez-codegen"
+
+[[licenses.exceptions]]
+allow = ["BlueOak-1.0.0"]
+crate = "synthez-core"
+
+[licenses.private]
+# The workspace's own crates are checked too: each must say the project's
+# licence.
+ignore = false
+
+[bans]
+# A crate in two or three versions is reported and does not fail the
+# check. The duplicates are one ecosystem on both sides of a release
+# (embedded-hal 0.2.7 and 1.0.0, embedded-io 0.6.1 and 0.7.1,
+# embassy-hal-internal 0.4.0 and 0.5.0) and test tooling on both sides of
+# another (syn 1.0.109, 2.0.119 and 3.0.10), which this repository cannot
+# pull together on its own. `skip` would hide them; the warning keeps the
+# list in the log.
+multiple-versions = "warn"
+
+[sources]
+# crates.io, and the two repositories of the fleet the firmware is built
+# from: the board support package (which brings pdm-cic) and the panel
+# driver, each at a revision Cargo.lock names. A crate from anywhere else
+# fails the check.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/Amperstrand/embassy-stm32f469i-disco",
+    "https://github.com/Amperstrand/nt35510",
+]
