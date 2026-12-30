@@ -168,6 +168,87 @@ fn the_audit_file_a_simulator_writes_verifies_and_a_forgery_is_found() {
 }
 
 #[test]
+fn the_first_record_of_the_audit_file_says_how_the_key_was_made() {
+    use trusted_core::audit::{verify_chain, GENESIS_TAG};
+
+    // A device that has signed once and refused once.
+    let mut h = Harness::new("keygen");
+    h.open();
+    let begin = [0x80u8, 0x50, 0x02, 0x02, 0x04, 0x00, 0x00, 0x00, 0x20];
+    let mut chunk = vec![0x80, 0x51, 0x00, 0x00, 0x20];
+    chunk.extend_from_slice(&[3u8; 32]);
+    assert_eq!(apdu(&mut h.sim, &begin).unwrap()[4..], [0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &chunk).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(apdu(&mut h.sim, &[0x80, 0x52, 0x00, 0x00]).unwrap()[0], 1);
+    assert_eq!(h.console(r#"{"cmd":"approve"}"#), r#"{"event":"approved"}"#);
+    apdu(&mut h.sim, &[0x80, 0x57, 0x00, 0x00]).unwrap();
+
+    let text = std::fs::read_to_string(h.dir.join("audit.jsonl")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    // The first record is the key's, and says the operating system's
+    // generator, reset no times, with every word different from the last.
+    let first: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(first["seq"], 1, "{text}");
+    assert_eq!(first["op"], "keygen");
+    assert_eq!(first["key_id"], 1);
+    assert_eq!(first["rng_source"], "host-os");
+    assert_eq!(first["rng_resets"], 0);
+    assert_eq!(first["rng_test"], "passed");
+    assert_eq!(first["prev_tag"], "0".repeat(64));
+    // Nothing of the key is in it, and no record after it speaks of a generator.
+    assert_eq!(first["content_fp"], serde_json::Value::Null);
+    for line in &lines[1..] {
+        assert!(
+            line.contains(r#""rng_source":null,"rng_resets":null,"rng_test":null"#),
+            "{line}"
+        );
+    }
+    // The file is one chain from that record, to the head the device holds.
+    let head = verify_chain(&lines).expect("the file the simulator wrote verifies");
+    assert_ne!(head, GENESIS_TAG);
+    assert_eq!(head, h.sim.terminal.audit_head());
+    assert_eq!(
+        verify_chain(&lines[1..]),
+        Err(trusted_core::audit::ChainBreak::Link(0)),
+        "without the key's record it is not a chain from its start"
+    );
+}
+
+#[test]
+fn a_generator_that_fails_the_checks_makes_no_key_and_writes_nothing() {
+    use trusted_sim::FaultyGenerator;
+
+    let dir = std::env::temp_dir().join(format!("signer-sim-faulty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let refused = |faulty: FaultyGenerator| {
+        let fixtures = dir.join(format!("{faulty:?}/fixtures"));
+        let audit = dir.join(format!("{faulty:?}/audit.jsonl"));
+        let refused = Sim::with_generator(
+            fixtures.to_str().unwrap(),
+            audit.to_str().unwrap(),
+            trusted_nostr::NostrPolicy::default(),
+            false,
+            Box::new(faulty),
+        )
+        .err()
+        .expect("a faulty generator makes no simulator");
+        // No key, so no root and no record: nothing was written.
+        assert!(!fixtures.join("ca_root.pem").exists(), "{refused}");
+        assert!(!audit.exists(), "{refused}");
+        refused
+    };
+    assert_eq!(
+        refused(FaultyGenerator::Repeating),
+        "the random generator refused: a word repeated the one before it"
+    );
+    assert_eq!(
+        refused(FaultyGenerator::Faulting),
+        "the random generator refused: it reported a fault after being reset more times than allowed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_run_does_not_append_its_chain_to_a_log_that_already_holds_records() {
     let mut h = Harness::new("append");
     h.open();

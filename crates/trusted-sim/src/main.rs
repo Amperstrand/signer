@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+use trusted_sim::FaultyGenerator;
 
 #[derive(Parser)]
 #[command(
@@ -27,6 +28,32 @@ struct Cli {
     /// Approve every request without the console. For unattended tests only.
     #[arg(long)]
     auto_approve: bool,
+    /// A generator that fails the checks on the key, to see the device
+    /// refuse to make one: `repeating` repeats a word, `faulting` faults on
+    /// every word. For tests only; the default is the operating system's.
+    #[arg(long, value_enum, default_value_t = RngChoice::Os)]
+    rng: RngChoice,
+}
+
+/// Which generator the simulator makes its key from.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum RngChoice {
+    /// The operating system's generator.
+    Os,
+    /// The same word every time: the continuous test refuses the second.
+    Repeating,
+    /// A fault on every word: past the bound of resets, refused.
+    Faulting,
+}
+
+impl From<RngChoice> for Option<FaultyGenerator> {
+    fn from(choice: RngChoice) -> Self {
+        match choice {
+            RngChoice::Os => None,
+            RngChoice::Repeating => Some(FaultyGenerator::Repeating),
+            RngChoice::Faulting => Some(FaultyGenerator::Faulting),
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -47,12 +74,13 @@ fn main() -> ExitCode {
             })
         }
     };
-    match trusted_sim::run_with_options(
+    match trusted_sim::run_with_generator(
         cli.card_port,
         &cli.fixtures.to_string_lossy(),
         &cli.audit.to_string_lossy(),
         policy,
         cli.auto_approve,
+        cli.rng.into(),
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

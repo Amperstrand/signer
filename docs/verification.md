@@ -161,7 +161,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 2 | every feature file parses and has scenarios with steps; every tag that names a tool is one the runner knows, and every scenario whose steps run a tool that may not be installed carries that tag, read with the parser the runner reads them with |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 218 Rust tests, plus the 37 story scenarios (378 steps). The total is
+Total: 220 Rust tests, plus the 39 story scenarios (394 steps). The total is
 what `scripts/test-count.py` reads from the build (a test that runs in more
 than one build is counted once), and the gate fails if this line says
 otherwise; the rows above are kept by hand, in the grouping of their suites.

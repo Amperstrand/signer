@@ -1024,6 +1024,45 @@ async fn evidence_audit(
 
 // --------------------------------------------------------- the audit chain
 
+/// The first record of a log: how the device says it made its key.
+#[then(
+    expr = "the first record of {string} says key {int} was made from {string} after {int} resets, the continuous test passed"
+)]
+async fn first_record_says_how_the_key_was_made(
+    w: &mut Story,
+    step: &cucumber::gherkin::Step,
+    log: String,
+    key_id: u8,
+    source: String,
+    resets: u32,
+) {
+    w.begin(step);
+    let path = w.expand(&log);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {log}: {e}"));
+    let first: serde_json::Value = serde_json::from_str(text.lines().next().expect("a record"))
+        .unwrap_or_else(|e| panic!("{log}: line 1 is not one JSON record: {e}"));
+    let expected = serde_json::json!({
+        "seq": 1,
+        "op": "keygen",
+        "key_id": key_id,
+        "decision": "made",
+        "rng_source": source,
+        "rng_resets": resets,
+        "rng_test": "passed",
+        "content_fp": null,
+        "prev_tag": "0".repeat(64),
+    });
+    for (field, value) in expected.as_object().unwrap() {
+        assert_eq!(&first[field], value, "{log}: record 1, {field}");
+    }
+    w.check(format!(
+        "The first record of `{log}`: key {key_id} was made from `{source}`, after {resets} \
+         reset{plural} of that generator, the continuous test passed; it says zero before it, \
+         and nothing of the key is in it.",
+        plural = if resets == 1 { "" } else { "s" }
+    ));
+}
+
 /// The head tag the last command printed: `signer-cli audit verify` and
 /// `signer-cli audit export` end with it, and with `--json` it is the
 /// `head_tag` field.

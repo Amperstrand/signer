@@ -11,6 +11,12 @@
 //!
 //! Screenshots are drawn by `trusted-display`, as the device's panel is
 //! drawn, and written as PNG.
+//!
+//! The simulator makes its key as the firmware does ([`Sim::with_generator`]):
+//! from a generator through the checked read of `trusted_core::rng`, with
+//! the record of what the generator did as the first line of its audit
+//! log. Its generator is the operating system's; `--rng` can put a faulty
+//! one in its place, to see the device refuse to make a key from it.
 
 #![forbid(unsafe_code)]
 
@@ -25,12 +31,14 @@ use trusted_ca::{
     assemble_certificate, bitstring_der, build_name, cert_pem, der_seq, ext_der, serial_bytes_from,
     tbs_der, tlv, validity_der, CaIdentity, OID_O,
 };
+use trusted_card::standard_terminal;
+use trusted_card::Card;
 pub use trusted_card::{apdu, PROFILE_AID};
-use trusted_card::{standard_terminal, Card};
 use trusted_core::app::SerialSource;
 use trusted_core::audit::{AuditEvent, AuditSink};
 use trusted_core::backend::SignBackend;
 use trusted_core::clock::TrustedClock;
+use trusted_core::rng::{Checked, Fault, Refusal, WordSource};
 use trusted_core::Terminal;
 use trusted_nostr::{software::NostrSoftwareBackend, NostrPolicy};
 use trusted_ui::Screen;
@@ -52,20 +60,57 @@ impl TrustedClock for WallClock {
     }
 }
 
-struct OsSerial;
+/// The operating system's generator, as a [`WordSource`]: four bytes of
+/// `getrandom` to a word. It has no flags to report, and nothing to reset;
+/// a call the system refuses is a fault of the source, and is counted.
+struct OsRandom;
 
-impl SerialSource for OsSerial {
-    fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
-        let mut b = [0u8; 8];
-        let _ = getrandom::fill(&mut b);
-        Ok(u64::from_be_bytes(b))
+impl WordSource for OsRandom {
+    fn next_word(&mut self) -> Result<u32, Fault> {
+        let mut word = [0u8; 4];
+        getrandom::fill(&mut word).map_err(|_| Fault::Seed)?;
+        Ok(u32::from_ne_bytes(word))
+    }
+    fn recover(&mut self) {}
+    fn source(&self) -> &'static str {
+        "host-os"
     }
 }
 
-fn random_32() -> [u8; 32] {
-    let mut b = [0u8; 32];
-    let _ = getrandom::fill(&mut b);
-    b
+/// A generator that fails the checks, each in one of the two ways there
+/// are. For a test of the refusals, and for the story that shows them:
+/// never a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum FaultyGenerator {
+    /// The same word every time: the continuous test refuses the second.
+    Repeating,
+    /// A fault on every word: past the bound of resets, refused.
+    Faulting,
+}
+
+impl WordSource for FaultyGenerator {
+    fn next_word(&mut self) -> Result<u32, Fault> {
+        match self {
+            FaultyGenerator::Repeating => Ok(0x5A5A_5A5A),
+            FaultyGenerator::Faulting => Err(Fault::Seed),
+        }
+    }
+    fn recover(&mut self) {}
+    fn source(&self) -> &'static str {
+        "test-faulty-generator"
+    }
+}
+
+/// Serial numbers from the generator the key was made from: the same
+/// checked read, the same count of resets, the same refusal kept.
+struct Serial(Checked<Box<dyn WordSource + Send>>);
+
+impl SerialSource for Serial {
+    fn random_64bit(&mut self) -> Result<u64, Refusal> {
+        let high = u64::from(self.0.word()?.value);
+        let low = u64::from(self.0.word()?.value);
+        Ok((high << 32) | low)
+    }
 }
 
 // ------------------------------------------------------------- audit sink
@@ -140,6 +185,25 @@ impl Sim {
         nostr_policy: NostrPolicy,
         auto_approve: bool,
     ) -> Result<Self, String> {
+        Self::with_generator(
+            fixtures,
+            audit_path,
+            nostr_policy,
+            auto_approve,
+            Box::new(OsRandom),
+        )
+    }
+
+    /// The simulator with its key made from `generator`, through the
+    /// checked read, as the firmware makes its own: a generator that
+    /// refuses makes no key and no simulator, and the error says why.
+    pub fn with_generator(
+        fixtures: &str,
+        audit_path: &str,
+        nostr_policy: NostrPolicy,
+        auto_approve: bool,
+        generator: Box<dyn WordSource + Send>,
+    ) -> Result<Self, String> {
         // A log is one device's, from its first record. This run makes a
         // new device, whose first record says zero before it: appended to
         // a log that already holds records, the file would be two chains
@@ -152,8 +216,19 @@ impl Sim {
         }
         std::fs::create_dir_all(fixtures).map_err(|e| e.to_string())?;
         // --- disposable CA bootstrap (software backend, clearly labeled) ---
-        let seed = random_32();
-        let mut backend = SoftwareBackend::import_key(1, "ca-root", &seed).map_err(|_| "keygen")?;
+        // The key from the generator, through the checked read; the
+        // generator stays for the serial numbers.
+        let mut generator = Checked::new(generator);
+        let (mut backend, key_record) =
+            SoftwareBackend::from_generator_with_pin(1, "ca-root", &mut generator, SIM_PIN)
+                .map_err(|why| match why {
+                    trusted_backend::KeyGenError::Generator(refusal) => {
+                        format!("the random generator refused: {}", refusal.reason())
+                    }
+                    trusted_backend::KeyGenError::Backend(_) => {
+                        String::from("no key could be made from the generator's words")
+                    }
+                })?;
         backend
             .verify_pin(1, SIM_PIN.as_bytes())
             .map_err(|_| "pin")?;
@@ -170,7 +245,7 @@ impl Sim {
             ski,
         };
         // Authoritative root TBS, signed through the backend, assembled here.
-        let mut serial = OsSerial;
+        let mut serial = Serial(generator);
         let bc = der_seq(&[&tlv(0x01, &[0xFF])]); // CA:TRUE
         let ku = bitstring_der(1, &[0x06]); // keyCertSign|cRLSign
         let ski_ext = tlv(0x04, &ski);
@@ -181,7 +256,11 @@ impl Sim {
         ]);
         let now = WallClock.now_ms() / 1000;
         let tbs = tbs_der(
-            &serial_bytes_from(serial.random_64bit().map_err(|_| "serial")?),
+            &serial_bytes_from(
+                serial
+                    .random_64bit()
+                    .map_err(|why| format!("the random generator refused: {}", why.reason()))?,
+            ),
             &identity.name_der,
             &validity_der(now - 60, now + 3650 * 86400),
             &identity.name_der,
@@ -214,7 +293,7 @@ impl Sim {
         // display --- the same object the firmware puts behind its
         // transport. The bootstrap used the CA key to sign the root; the
         // card starts with nothing selected and no PIN verified.
-        let terminal = standard_terminal(
+        let mut terminal = standard_terminal(
             Box::new(backend),
             CaIdentity {
                 name_der: identity.name_der,
@@ -224,11 +303,14 @@ impl Sim {
             },
             Some((nostr_policy, nostr_pubkey)),
             Box::new(WallClock),
-            Box::new(OsSerial),
+            Box::new(serial),
             Box::new(FileAudit {
                 path: audit_path.to_string(),
             }),
         );
+        // The first record of the device's audit: how its key was made,
+        // before anything is asked of the card.
+        terminal.record_key_generation(1, key_record);
         let mut card = Card::new(terminal, &identity.display)?;
         card.set_auto_approve(auto_approve);
         Ok(Sim {
@@ -544,11 +626,29 @@ pub fn run_with_options(
     nostr_policy: NostrPolicy,
     auto_approve: bool,
 ) -> Result<(), String> {
-    let sim = Arc::new(Mutex::new(Sim::new_with_options(
+    run_with_generator(card_port, fixtures, audit, nostr_policy, auto_approve, None)
+}
+
+/// [`run_with_options`] with a faulty generator in place of the operating
+/// system's, to see the device refuse to make a key from it.
+pub fn run_with_generator(
+    card_port: u16,
+    fixtures: &str,
+    audit: &str,
+    nostr_policy: NostrPolicy,
+    auto_approve: bool,
+    faulty: Option<FaultyGenerator>,
+) -> Result<(), String> {
+    let generator: Box<dyn WordSource + Send> = match faulty {
+        None => Box::new(OsRandom),
+        Some(faulty) => Box::new(faulty),
+    };
+    let sim = Arc::new(Mutex::new(Sim::with_generator(
         fixtures,
         audit,
         nostr_policy,
         auto_approve,
+        generator,
     )?));
     // TCP card surface
     let listener =

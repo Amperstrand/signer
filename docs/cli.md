@@ -144,16 +144,19 @@ or the first line that does not follow from the one before it, and exits 1.
 
 ```console
 $ target/debug/signer-cli audit verify evidence/audit.jsonl
-audit chain OK (6 records)
+audit chain OK (7 records)
 head tag: <64 hex digits>
-$ sed -i '4s/"approved"/"overruled"/' evidence/audit.jsonl
+$ sed -i '5s/"approved"/"overruled"/' evidence/audit.jsonl
 $ target/debug/signer-cli audit verify evidence/audit.jsonl
-signer-cli: evidence/audit.jsonl: line 5 of 6 does not follow from line 4: a record was changed, removed or reordered there or before it
+signer-cli: evidence/audit.jsonl: line 6 of 7 does not follow from line 5: a record was changed, removed or reordered there or before it
 ```
 
 It finds a record changed, removed or reordered among the lines it is given,
-and a line that is not a record as the device writes one: its twelve fields
-in their order, each a number, a string or `null`, and last the tag. A line
+and a line that is not a record as the device writes one: its fifteen
+fields in their order, each a number, a string or `null`, and last the
+tag. The first record of a log is the key's (`op` `keygen`): it names the
+generator the key was made from, how many times that generator had been
+reset, and that the continuous test passed. A line
 that only ends as a record is not one. It does not find a
 log cut short at its end, nor one rewritten from its first line: both
 verify, to another head tag. For those there is the head tag, as
