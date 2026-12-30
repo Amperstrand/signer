@@ -63,7 +63,8 @@ pick by what you need.
   stories, and how to write one.
 - **[Roadmap](roadmap.md)**: the order of work and the reasons.
 - **[Key storage](key-storage.md)**: the options for keys in hardware on the
-  STM32F469.
+  STM32F469, and the decision memo for milestone 2: what each option would
+  protect and cost, with a recommended default that is the owner's to take.
 - **[The firmware](../firmware/README.md)**: what runs on the STM32F469,
   its console, the two images, the Renode lanes, and the bring-up order for
   a board.
