@@ -91,6 +91,10 @@ build come from a tool, never from a note; the count of tests does.
 - Approval is bound to app, key, mechanism, content hash, and payload. A
   changed request requires fresh approval.
 - Reject/cancel are terminal and never produce a signature.
+- A parser of host or card bytes walks a cursor and checks what remains
+  before every slice, and sets nothing aside to a size a length names before
+  the bytes arrive: a length that does not fit is an explicit error, never a
+  panic (`docs/development.md`, "Parsing untrusted bytes").
 - A result is bound to the exact completed session; cleanup or a new session
   clears it, buffer and all (`trusted-card`'s soak counts the heap to keep
   it so).
