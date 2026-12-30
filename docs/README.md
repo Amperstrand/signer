@@ -18,6 +18,9 @@ pick by what you need.
   signing session from begin to commit.
 - **[The card protocol](apdu.md)**: the APDUs a host sends, their status
   words, and the rules behind them.
+- **[Keys and mechanisms](key-roles.md)**: every way a signature can be
+  asked for, which key and mechanism each one reaches, what refuses it,
+  and where its approval is bound.
 - **[Verification](verification.md)**: what is proven, by which test, and what
   the tests cannot prove.
 - **[Emulation and test tiers](emulation.md)**: how host tests, the simulator,
