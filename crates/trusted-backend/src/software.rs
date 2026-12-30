@@ -3,6 +3,13 @@
 //! TRUST NOTE: keys here are plain host scalars. They are extractable by
 //! construction; this backend exists for development and for the OpenSSL
 //! cross-verification demo. Never present it as hardware-backed.
+//!
+//! A key can be made from a generator here ([`SoftwareBackend::from_generator_with_pin`]):
+//! the firmware and the simulator make their device key that way, through
+//! the checked read of `trusted_core::rng`, so that both walk the same
+//! code path from the generator to the key. Where the words come from is
+//! the source's business; a software key made from the chip's generator is
+//! still a software key.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,6 +20,18 @@ use trusted_core::backend::{
     capability, AuthState, KeyAlg, KeyDescriptor, KeyOrigin, PublicKeyInfo, SignBackend,
 };
 use trusted_core::error::BackendError;
+use trusted_core::rng::{Checked, GeneratorReport, Refusal, WordSource};
+use zeroize::Zeroizing;
+
+/// Why a key could not be made from a generator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyGenError {
+    /// The generator refused, and nothing of it became a key. The refusal
+    /// says which test it failed.
+    Generator(Refusal),
+    /// The words were drawn, and no key could be made of them.
+    Backend(BackendError),
+}
 
 const PIN_TRIES: u8 = 3;
 
@@ -35,6 +54,26 @@ impl SoftwareBackend {
     /// Keys stay extractable — that is the point of this backend class.
     pub fn import_key(key_id: u8, label: &str, scalar: &[u8; 32]) -> Result<Self, BackendError> {
         Self::import_key_with_pin(key_id, label, scalar, "123456")
+    }
+
+    /// Make a key from a generator: thirty-two bytes of its words, read
+    /// through the checks of [`Checked`], as the scalar; protected by
+    /// `pin`. The report of what the generator did comes back with the
+    /// key, for the device's audit record. A generator that refuses makes
+    /// no key: the refusal comes back, and nothing of the words is kept.
+    pub fn from_generator_with_pin(
+        key_id: u8,
+        label: &str,
+        generator: &mut Checked<impl WordSource>,
+        pin: &str,
+    ) -> Result<(Self, GeneratorReport), KeyGenError> {
+        let mut scalar = Zeroizing::new([0u8; 32]);
+        let report = generator
+            .fill_bytes(&mut scalar[..])
+            .map_err(KeyGenError::Generator)?;
+        let backend =
+            Self::import_key_with_pin(key_id, label, &scalar, pin).map_err(KeyGenError::Backend)?;
+        Ok((backend, report))
     }
 
     /// Import with an explicit PIN.
@@ -200,6 +239,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trusted_core::rng::Fault;
 
     fn test_scalar(b: u8) -> [u8; 32] {
         let mut s = [0u8; 32];
@@ -263,6 +303,149 @@ mod tests {
             be.verify_pin(9, b"123456"),
             Err(BackendError::UnknownKey(9))
         ));
+    }
+
+    /// A generator with a script, each line a word or a fault; past the
+    /// script, words that differ from the last. It counts its resets.
+    struct Scripted {
+        script: std::collections::VecDeque<Result<u32, Fault>>,
+        resets: u32,
+        last: u32,
+    }
+
+    impl Scripted {
+        fn new(script: impl IntoIterator<Item = Result<u32, Fault>>) -> Self {
+            Scripted {
+                script: script.into_iter().collect(),
+                resets: 0,
+                last: 0,
+            }
+        }
+    }
+
+    impl WordSource for Scripted {
+        fn next_word(&mut self) -> Result<u32, Fault> {
+            match self.script.pop_front() {
+                Some(step) => {
+                    if let Ok(word) = step {
+                        self.last = word;
+                    }
+                    step
+                }
+                None => {
+                    self.last += 1;
+                    Ok(self.last)
+                }
+            }
+        }
+        fn recover(&mut self) {
+            self.resets += 1;
+        }
+        fn source(&self) -> &'static str {
+            "test-words"
+        }
+    }
+
+    /// The bytes a key is made of, as the checked read writes them.
+    fn seed_of(words: impl IntoIterator<Item = u32>) -> [u8; 32] {
+        let mut seed = [0u8; 32];
+        for (slot, byte) in seed
+            .iter_mut()
+            .zip(words.into_iter().flat_map(u32::to_be_bytes))
+        {
+            *slot = byte;
+        }
+        seed
+    }
+
+    #[test]
+    fn a_key_is_made_from_a_generator_with_the_report_of_what_it_did() {
+        let mut generator = Checked::new(Scripted::new((1..=8).map(Ok)));
+        let (mut backend, report) =
+            SoftwareBackend::from_generator_with_pin(1, "device-ca", &mut generator, "1234")
+                .expect("a healthy generator makes a key");
+        assert_eq!(
+            report,
+            GeneratorReport {
+                source: "test-words",
+                resets: 0,
+            }
+        );
+        // The key is the words: its public half is the one made from
+        // exactly those bytes, and it signs, behind the PIN it was given.
+        let expected = SoftwareBackend::import_key(1, "device-ca", &seed_of(1..=8)).unwrap();
+        assert_eq!(
+            backend.public_key(1).unwrap().point,
+            expected.public_key(1).unwrap().point
+        );
+        assert!(matches!(
+            backend.sign(1, &[7u8; 32]),
+            Err(BackendError::AuthRequired)
+        ));
+        backend.verify_pin(1, b"1234").unwrap();
+        let signature = backend.sign(1, &[7u8; 32]).unwrap();
+        assert!(backend.verify(1, &[7u8; 32], &signature).unwrap());
+    }
+
+    #[test]
+    fn a_key_from_a_generator_that_repeats_a_word_is_not_made() {
+        let mut generator = Checked::new(Scripted::new([Ok(1), Ok(2), Ok(2)]));
+        let refused =
+            SoftwareBackend::from_generator_with_pin(1, "device-ca", &mut generator, "1234")
+                .err()
+                .expect("a repeated word refuses the key");
+        assert_eq!(refused, KeyGenError::Generator(Refusal::RepeatedWord));
+        // And the generator stays refused: the device draws nothing more from it.
+        assert_eq!(
+            generator.fill_bytes(&mut [0u8; 8]),
+            Err(Refusal::RepeatedWord)
+        );
+    }
+
+    #[test]
+    fn a_key_from_a_generator_past_its_resets_is_not_made() {
+        let mut generator = Checked::new(Scripted::new([
+            Err(Fault::Seed),
+            Err(Fault::Clock),
+            Err(Fault::Seed),
+            Err(Fault::Clock),
+            Ok(1),
+        ]));
+        let refused =
+            SoftwareBackend::from_generator_with_pin(1, "device-ca", &mut generator, "1234")
+                .err()
+                .expect("a generator at fault on every word refuses the key");
+        assert_eq!(refused, KeyGenError::Generator(Refusal::TooManyResets));
+        assert_eq!(generator.resets(), trusted_core::rng::MAX_RESETS);
+    }
+
+    #[test]
+    fn a_key_records_the_resets_its_generator_took() {
+        // One fault on the way, recovered from: the key is made, and the
+        // report says the reset, so that the record can.
+        let mut generator = Checked::new(Scripted::new([
+            Ok(1),
+            Err(Fault::Seed),
+            Ok(0),
+            Ok(2),
+            Ok(3),
+            Ok(4),
+            Ok(5),
+            Ok(6),
+            Ok(7),
+            Ok(8),
+            Ok(9),
+        ]));
+        let (_, report) =
+            SoftwareBackend::from_generator_with_pin(1, "device-ca", &mut generator, "1234")
+                .expect("a reset is not a refusal");
+        assert_eq!(
+            report,
+            GeneratorReport {
+                source: "test-words",
+                resets: 1,
+            }
+        );
     }
 
     #[test]

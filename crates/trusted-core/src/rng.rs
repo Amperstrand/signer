@@ -14,8 +14,9 @@
 //! - every fault is recovered as the manual asks, by resetting the
 //!   generator and not using the first word after it, and counted: past
 //!   [`MAX_RESETS`] the read is refused, for good;
-//! - what the generator did is a [`GeneratorReport`], which the device's
-//!   first audit record carries ([`crate::audit`]).
+//! - what the generator did is a [`GeneratorReport`], which the read that
+//!   passed gives back, and the device's first audit record carries
+//!   ([`crate::audit`]).
 //!
 //! What this is not: a proof that the generator is healthy. A word that
 //! differs from the one before it can still be predictable, and a generator
@@ -95,6 +96,13 @@ impl Refusal {
     }
 }
 
+/// One word of a checked read, and what the generator did so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Word {
+    pub value: u32,
+    pub generator: GeneratorReport,
+}
+
 /// How many times the generator is reset before a further fault refuses
 /// the read. A healthy generator asks for none; one that faults on every
 /// word is refused before a key of eight words is made.
@@ -103,10 +111,10 @@ pub const MAX_RESETS: u32 = 3;
 /// What the generator did while a key was made from it: what the device's
 /// audit record says of its key.
 ///
-/// It exists only for a read that passed the continuous test:
-/// [`Checked::report`] gives `None` once the generator has refused. It
-/// holds nothing of the key: the words are not in it, and no hash of them
-/// is either.
+/// It is given only by a read that passed the continuous test
+/// ([`Checked::word`], [`Checked::fill_bytes`]): a refused one gives its
+/// refusal instead. It holds nothing of the key: the words are not in it,
+/// and no hash of them is either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeneratorReport {
     /// Which generator, as the source names it.
@@ -139,8 +147,9 @@ impl<W: WordSource> Checked<W> {
         }
     }
 
-    /// One word, checked against the one before it.
-    pub fn word(&mut self) -> Result<u32, Refusal> {
+    /// One word, checked against the one before it, and what the generator
+    /// did so far.
+    pub fn word(&mut self) -> Result<Word, Refusal> {
         if let Some(why) = self.refused {
             return Err(why);
         }
@@ -149,24 +158,28 @@ impl<W: WordSource> Checked<W> {
             return Err(self.refuse(Refusal::RepeatedWord));
         }
         self.previous = Some(word);
-        Ok(word)
+        Ok(Word {
+            value: word,
+            generator: self.report(),
+        })
     }
 
     /// Fill `out` with checked words, each written with its first byte
-    /// first; a last word that does not fit gives its first bytes. A read
-    /// that is refused leaves `out` all zero: the words that passed are not
-    /// a key, and are not left as if they were part of one.
-    pub fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), Refusal> {
+    /// first; a last word that does not fit gives its first bytes. What the
+    /// generator did comes back with them, for the device's audit record.
+    /// A read that is refused leaves `out` all zero: the words that passed
+    /// are not a key, and are not left as if they were part of one.
+    pub fn fill_bytes(&mut self, out: &mut [u8]) -> Result<GeneratorReport, Refusal> {
         if let Err(why) = self.fill_checked(out) {
             out.fill(0);
             return Err(why);
         }
-        Ok(())
+        Ok(self.report())
     }
 
     fn fill_checked(&mut self, out: &mut [u8]) -> Result<(), Refusal> {
         for chunk in out.chunks_mut(4) {
-            let word = self.word()?;
+            let word = self.word()?.value;
             for (slot, byte) in chunk.iter_mut().zip(word.to_be_bytes()) {
                 *slot = byte;
             }
@@ -185,13 +198,13 @@ impl<W: WordSource> Checked<W> {
         self.refused
     }
 
-    /// What the generator did, for the device's audit record. `None` once
-    /// the generator has refused: there is nothing healthy to say of it.
-    pub fn report(&self) -> Option<GeneratorReport> {
-        self.refused.is_none().then_some(GeneratorReport {
+    /// What the generator did so far. Called only on the way back from a
+    /// read that passed, where it is the record of that read.
+    fn report(&self) -> GeneratorReport {
+        GeneratorReport {
             source: self.source.source(),
             resets: self.resets,
-        })
+        }
     }
 
     /// One word, recovering from a fault as the manual asks, at most
@@ -287,7 +300,7 @@ mod tests {
         let source = Scripted::new("test-words", Scripted::words(1..=8));
         let mut generator = Checked::new(source);
         let mut seed = Zeroizing::new([0u8; 32]);
-        generator
+        let report = generator
             .fill_bytes(&mut seed[..])
             .expect("a healthy generator is read");
         // The words as they came, each with its first byte first.
@@ -300,12 +313,13 @@ mod tests {
         );
         assert_eq!(generator.resets(), 0);
         assert_eq!(generator.refusal(), None);
+        // And it says so: the read gives back what the generator did.
         assert_eq!(
-            generator.report(),
-            Some(GeneratorReport {
+            report,
+            GeneratorReport {
                 source: "test-words",
                 resets: 0,
-            })
+            }
         );
     }
 
@@ -336,7 +350,6 @@ mod tests {
         // are not a key, and are not kept as if they were something.
         assert_eq!(&seed[..], &[0u8; 32]);
         assert_eq!(generator.refusal(), Some(Refusal::RepeatedWord));
-        assert_eq!(generator.report(), None);
         assert_eq!(
             asked_and_resets(&generator),
             (3, 0),
@@ -372,19 +385,21 @@ mod tests {
         );
         let mut generator = Checked::new(source);
         let mut words = [0u32; 8];
+        let mut last = None;
         for word in &mut words {
-            *word = generator.word().expect("the read goes on");
+            last = Some(generator.word().expect("the read goes on"));
+            *word = last.unwrap().value;
         }
         assert_eq!(words, [1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(asked_and_resets(&generator), (10, 1));
         assert_eq!(generator.resets(), 1);
+        // A reset is not a refusal: it is counted and said, by the read.
         assert_eq!(
-            generator.report(),
-            Some(GeneratorReport {
+            last.unwrap().generator,
+            GeneratorReport {
                 source: "test-words",
                 resets: 1,
-            }),
-            "a reset is not a refusal: it is counted and said"
+            }
         );
     }
 
@@ -394,10 +409,9 @@ mod tests {
         // repeats the last one used is a repeated word.
         let source = Scripted::new("test-words", [Ok(5), Err(Fault::Clock), Ok(9), Ok(5)]);
         let mut generator = Checked::new(source);
-        assert_eq!(generator.word(), Ok(5));
+        assert_eq!(generator.word().unwrap().value, 5);
         assert_eq!(generator.word(), Err(Refusal::RepeatedWord));
         assert_eq!(generator.resets(), 1);
-        assert_eq!(generator.report(), None);
     }
 
     #[test]
@@ -409,7 +423,7 @@ mod tests {
             [Err(Fault::Seed), Err(Fault::Seed), Ok(0xDEAD), Ok(7), Ok(8)],
         );
         let mut generator = Checked::new(source);
-        assert_eq!(generator.word(), Ok(7));
+        assert_eq!(generator.word().unwrap().value, 7);
         assert_eq!(
             asked_and_resets(&generator),
             (4, 2),
@@ -429,7 +443,6 @@ mod tests {
         // the bound is the one that refused: not one reset more.
         assert_eq!(asked_and_resets(&generator), (MAX_RESETS + 1, MAX_RESETS));
         assert_eq!(generator.resets(), MAX_RESETS);
-        assert_eq!(generator.report(), None);
         // Kept: the generator is not asked again, whatever it would say.
         assert_eq!(generator.word(), Err(Refusal::TooManyResets));
         assert_eq!(asked_and_resets(&generator), (MAX_RESETS + 1, MAX_RESETS));
@@ -455,9 +468,9 @@ mod tests {
             ],
         );
         let mut generator = Checked::new(source);
-        assert_eq!(generator.word(), Ok(1));
-        assert_eq!(generator.word(), Ok(2));
-        assert_eq!(generator.word(), Ok(3));
+        assert_eq!(generator.word().unwrap().value, 1);
+        assert_eq!(generator.word().unwrap().value, 2);
+        assert_eq!(generator.word().unwrap().value, 3);
         assert_eq!(generator.resets(), MAX_RESETS);
         assert_eq!(generator.word(), Err(Refusal::TooManyResets));
     }
@@ -470,7 +483,13 @@ mod tests {
         generator.fill_bytes(&mut out).expect("a healthy read");
         assert_eq!(out, [0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
         let mut empty = [0u8; 0];
-        assert_eq!(generator.fill_bytes(&mut empty), Ok(()));
+        assert_eq!(
+            generator.fill_bytes(&mut empty),
+            Ok(GeneratorReport {
+                source: "test-words",
+                resets: 0
+            })
+        );
     }
 
     #[test]
@@ -479,8 +498,8 @@ mod tests {
         let boxed: Box<dyn WordSource + Send> =
             Box::new(Scripted::new("boxed", Scripted::words(1..=8)));
         let mut generator = Checked::new(boxed);
-        assert_eq!(generator.word(), Ok(1));
-        assert_eq!(generator.report().unwrap().source, "boxed");
+        assert_eq!(generator.word().unwrap().value, 1);
+        assert_eq!(generator.source.source(), "boxed");
     }
 
     #[test]
