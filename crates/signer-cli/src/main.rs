@@ -928,6 +928,7 @@ mod tests {
             signing: None,
             ts_ms: seq,
             ts_provenance: "test-clock",
+            generator: None,
             prev_tag,
         }
     }

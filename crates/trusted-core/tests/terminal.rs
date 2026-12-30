@@ -245,6 +245,73 @@ fn every_record_carries_the_tag_of_the_one_before_it() {
     assert_ne!(audit::verify_chain(&refs[..refs.len() - 1]), Ok(head));
 }
 
+#[test]
+fn the_first_record_a_device_writes_says_how_its_key_was_made() {
+    use trusted_core::rng::GeneratorReport;
+
+    let log = LineLog::default();
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let mut t = Terminal::new(
+        vec![Box::new(DigestApplication)],
+        Box::new(TestBackend::new()),
+        Box::new(TestClock(Arc::clone(&clock))),
+        Box::new(SeqSource(0)),
+        Box::new(log.clone()),
+    );
+    // Nothing is written until the device says what it made its key from.
+    assert_eq!(t.audit_head(), audit::GENESIS_TAG);
+    assert!(log.0.lock().unwrap().is_empty());
+
+    // A device that made its key from a generator that was reset once on
+    // the way, then a login and a signature as usual.
+    t.record_key_generation(
+        1,
+        GeneratorReport {
+            source: "test-words",
+            resets: 1,
+        },
+    );
+    t.verify_pin(b"123456").unwrap();
+    t.begin(0x02, 1, 0x02, 32).unwrap();
+    t.chunk(&digest()).unwrap();
+    t.review().unwrap();
+    t.approve().unwrap();
+    t.sign_and_result().unwrap();
+    t.deauthenticate();
+
+    let lines = log.0.lock().unwrap().clone();
+    let first: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(first["seq"], 1);
+    assert_eq!(first["op"], "keygen");
+    assert_eq!(first["key_id"], 1);
+    assert_eq!(first["decision"], "made");
+    assert_eq!(first["rng_source"], "test-words");
+    assert_eq!(first["rng_resets"], 1);
+    assert_eq!(first["rng_test"], "passed");
+    // Nothing of the key, and no session: the record is the device's.
+    assert_eq!(first["content_fp"], serde_json::Value::Null);
+    assert_eq!(first["session"], serde_json::Value::Null);
+    assert_eq!(first["ts_provenance"], "test-atomic");
+    assert_eq!(first["prev_tag"], "0".repeat(64));
+    // Every record after it says nothing of a generator.
+    for line in &lines[1..] {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_ne!(record["op"], "keygen", "{line}");
+        for field in ["rng_source", "rng_resets", "rng_test"] {
+            assert_eq!(record[field], serde_json::Value::Null, "{line}");
+        }
+    }
+    // The whole log is one chain, from the key's record, to the terminal's
+    // head; and without that first record it is not a chain from its start.
+    let refs = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    let head = audit::verify_chain(&refs).expect("one chain from the key's record");
+    assert_eq!(head, t.audit_head());
+    assert_eq!(
+        audit::verify_chain(&refs[1..]),
+        Err(audit::ChainBreak::Link(0))
+    );
+}
+
 /// The tag a record says comes before it, read as a reader without the
 /// terminal's own reader: the last field, in hexadecimal.
 fn prev_tag_of(line: &str) -> [u8; 32] {

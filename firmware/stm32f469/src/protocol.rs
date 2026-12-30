@@ -471,7 +471,7 @@ mod tests {
     const BOOT: &str =
         "{\"event\":\"boot\",\"board\":\"test\",\"heap\":true,\"panel\":false,\"pin\":true}";
 
-    const PIN_OK: &str = "{\"seq\":1,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\",\"prev_tag\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
+    const PIN_OK: &str = "{\"seq\":1,\"op\":\"auth\",\"app\":null,\"key_id\":null,\"session\":null,\"op_id\":null,\"content_fp\":null,\"decision\":\"pin-ok\",\"signing\":null,\"ts_ms\":0,\"ts_provenance\":\"test-clock\",\"rng_source\":null,\"rng_resets\":null,\"rng_test\":null,\"prev_tag\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
 
     #[test]
     fn hexadecimal_round_trips_and_refuses_the_rest() {
@@ -1078,6 +1078,7 @@ mod tests {
                 signing: None,
                 ts_ms: 0,
                 ts_provenance: "test",
+                generator: None,
                 prev_tag: trusted_core::audit::GENESIS_TAG,
             });
         }
