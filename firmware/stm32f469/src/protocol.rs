@@ -189,10 +189,14 @@ impl Console {
 
     /// A tick of the device, about every 20 ms: the touch sample the
     /// controller gives (`hardware`, see [`Self::sample`]), then the clock:
-    /// a session that has been open too long ends. What to send back.
+    /// a session that has been open too long ends, and a login that has
+    /// heard nothing from the host for too long ends with it. What to send
+    /// back.
     pub fn tick(&mut self, hardware: Option<(u16, u16)>) -> String {
         let mut out = self.touch(self.sample(hardware));
-        if self.card.check_timeout() {
+        let ended = self.card.check_timeout();
+        let idle = self.card.check_idle();
+        if ended || idle {
             self.report(&mut out);
         }
         out
@@ -886,6 +890,58 @@ mod tests {
         assert_eq!(console.local(Action::Approve), "");
         assert_eq!(console.host("A 80580000"), "R 6985\n");
         assert_eq!(console.host("A 805002020400000020"), "R 6982\n");
+    }
+
+    #[test]
+    fn a_login_that_hears_nothing_for_too_long_ends() {
+        let (mut console, _, clock) = console();
+        open(&mut console);
+        assert!(console.redraw().is_some(), "the idle screen is drawn first");
+
+        // Half way through the bound the host asks the console, not the
+        // card, how things stand: that is no APDU, and the bound runs on.
+        clock
+            .0
+            .store(trusted_core::authz::IDLE_TIMEOUT_MS / 2, Ordering::Relaxed);
+        assert_eq!(
+            console.host("S"),
+            "{\"event\":\"status\",\"screen\":\"idle\",\"page\":1,\"selected\":true,\"pin\":true}\n"
+        );
+
+        // To the last moment of the bound: nothing happens.
+        clock
+            .0
+            .store(trusted_core::authz::IDLE_TIMEOUT_MS, Ordering::Relaxed);
+        assert_eq!(console.tick(None), "");
+        assert!(console.redraw().is_none());
+
+        // Beyond it: the tick ends the login, the record says why, and the
+        // display says so.
+        clock
+            .0
+            .store(trusted_core::authz::IDLE_TIMEOUT_MS + 1, Ordering::Relaxed);
+        let out = console.tick(None);
+        let records = records(&out);
+        assert_eq!(records.len(), 2, "{out}");
+        assert_eq!(records[0]["op"], "expire", "{out}");
+        assert_eq!(records[0]["decision"], "idle");
+        assert_eq!(records[0]["session"], serde_json::Value::Null);
+        assert_eq!(records[1]["event"], "screen");
+        assert_eq!(records[1]["screen"], "failed");
+        assert_eq!(console.redraw().unwrap()[0].band, "idle-timeout");
+        assert_eq!(console.tick(None), "", "it ends once");
+
+        // The next request is refused, until the PIN is given again; and
+        // nothing was signed by the end of it.
+        assert_eq!(console.host("A 805002020400000020"), "R 6982\n");
+        assert_eq!(
+            console.host("S"),
+            "{\"event\":\"status\",\"screen\":\"failed\",\"page\":1,\"selected\":true,\"pin\":false}\n"
+        );
+        assert!(console
+            .host("A 8020000008313233343536FFFF")
+            .starts_with("R 9000"));
+        assert!(console.host("A 805002020400000020").starts_with("R 9000"));
     }
 
     /// Put a finger down at a point for a number of the device's ticks,
