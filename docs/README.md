@@ -68,6 +68,11 @@ pick by what you need.
 - **[The audit head's home](audit-storage.md)**: a design note for where the
   device would keep the head tag of its audit chain, in a reserved flash
   sector, on the keystore record format.
+  STM32F469.
+- **[Anti-rollback](anti-rollback.md)**: a design note for a monotonic
+  counter for release signatures that outlives a power cycle: the chip's
+  backup registers, the keystore record, a secure element's counter, and
+  what each survives.
 - **[The firmware](../firmware/README.md)**: what runs on the STM32F469,
   its console, the two images, the Renode lanes, and the bring-up order for
   a board.
