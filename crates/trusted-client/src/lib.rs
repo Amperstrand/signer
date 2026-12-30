@@ -167,7 +167,10 @@ impl CardClient {
             return Ok(None);
         }
         let len = u32::from_be_bytes([resp[1], resp[2], resp[3], resp[4]]) as usize;
-        let mut out = Vec::with_capacity(len);
+        // The length is the card's word. At most [`RESULT_RESERVE`] is set
+        // aside for it before any of it arrives: the result is read in
+        // chunks into a buffer that grows if there is more.
+        let mut out = Vec::with_capacity(len.min(RESULT_RESERVE));
         while out.len() < len {
             let (chunk, sw) = self.result_chunk(out.len())?;
             if sw != 0x9000 || chunk.is_empty() {
@@ -308,6 +311,13 @@ impl CardClient {
 
 /// Largest payload of one `INS_CHUNK`.
 pub const CHUNK_BYTES: u8 = 255;
+
+/// Most of a result that is set aside before it is read: more than a
+/// certificate of this profile, which is the longest result the device
+/// makes. The length a card reports for its result is the card's word; a
+/// card that reports four gigabytes is not believed to the last byte
+/// before any of it arrives.
+const RESULT_RESERVE: usize = 4096;
 
 /// A device public key as `TT_PUBKEY` returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,8 +596,86 @@ pub fn wait_until(deadline: Instant, mut f: impl FnMut() -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use trusted_core::backend::Mechanism;
     use trusted_core::content::AppId;
+
+    /// The system allocator, remembering the largest request it was asked.
+    struct Asking;
+
+    static LARGEST: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe impl GlobalAlloc for Asking {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            LARGEST.fetch_max(layout.size(), Relaxed);
+            System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            System.dealloc(pointer, layout)
+        }
+
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            LARGEST.fetch_max(new_size, Relaxed);
+            System.realloc(pointer, layout, new_size)
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Asking = Asking;
+
+    /// A client connected to a card that says what `talk` tells it to, on
+    /// a thread of its own: `talk` is given the connection.
+    fn card_with(talk: impl FnOnce(TcpStream) + Send + 'static) -> CardClient {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || talk(listener.accept().unwrap().0));
+        CardClient::connect(&format!("127.0.0.1:{port}")).unwrap()
+    }
+
+    /// Read one APDU off the connection, as the simulator reads one.
+    fn take_request(stream: &mut TcpStream) {
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).unwrap();
+        let mut request = vec![0u8; u16::from_be_bytes(header) as usize];
+        stream.read_exact(&mut request).unwrap();
+    }
+
+    /// A card that answers each APDU with the next frame of `frames`, a
+    /// frame being what the simulator puts in a message: the answer, then
+    /// the `0x81` marker.
+    fn fake_card(frames: Vec<Vec<u8>>) -> CardClient {
+        card_with(move |mut stream| {
+            for frame in frames {
+                take_request(&mut stream);
+                stream
+                    .write_all(&(frame.len() as u16).to_be_bytes())
+                    .unwrap();
+                stream.write_all(&frame).unwrap();
+            }
+            // Answered everything it has: wait for the client to go away.
+            let mut byte = [0u8; 1];
+            let _ = stream.read(&mut byte);
+        })
+    }
+
+    #[test]
+    fn a_result_length_from_the_card_is_not_reserved_before_it_is_read() {
+        // A card that claims four gigabytes of result, then sends nothing.
+        let mut card = fake_card(vec![
+            vec![0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x90, 0x00, 0x81],
+            vec![0x90, 0x00, 0x81],
+        ]);
+        let before = LARGEST.load(Relaxed);
+        assert_eq!(card.fetch_result().unwrap(), None);
+        let largest = LARGEST.load(Relaxed);
+        assert!(
+            largest < 1 << 20,
+            "a request for {largest} bytes, the largest before being {before}"
+        );
+    }
 
     /// The digest-signing session must address the application and mechanism
     /// the device defines, not numbers of the client's own.
