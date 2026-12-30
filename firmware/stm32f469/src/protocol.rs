@@ -14,6 +14,10 @@
 //! | `B` | the line said at boot, again |
 //! | anything else | `E unknown line` |
 //!
+//! The card ends every answer with its status word. An answer that did not
+//! carry one, which the card does not make, would be `E card answer without
+//! a status word`: said so, not read past its end.
+//!
 //! A build with the `test-touch` feature also takes `T <x> <y>`, a finger
 //! down at a point of the panel, and `T`, the finger lifted. The finger stays
 //! where it was put until it is lifted, and the device reads it on every
@@ -200,17 +204,7 @@ impl Console {
             return;
         };
         match apdu(&mut self.card, &request) {
-            Ok(response) => {
-                let (data, word) = response
-                    .split_at_checked(response.len() - 2)
-                    .unwrap_or((&[], &[]));
-                let word = u16::from_be_bytes([word[0], word[1]]);
-                if data.is_empty() {
-                    let _ = writeln!(out, "R {word:04X}");
-                } else {
-                    let _ = writeln!(out, "R {word:04X} {}", hex(data));
-                }
-            }
+            Ok(response) => out.push_str(&said(&response)),
             Err(word) => {
                 let _ = writeln!(out, "R {word:04X}");
             }
@@ -349,6 +343,28 @@ fn unhex(text: &str) -> Result<Vec<u8>, ()> {
         .collect()
 }
 
+/// What the device says for a response of the card: its status word, and
+/// its data when there is any.
+///
+/// The card ends every response with the word. The two bytes are found by
+/// what remains, never by a subtraction that could run past the start: an
+/// answer that carried no word would be said so, not read past its end.
+fn said(response: &[u8]) -> String {
+    let Some((data, word)) = response
+        .len()
+        .checked_sub(2)
+        .and_then(|at| response.split_at_checked(at))
+    else {
+        return String::from("E card answer without a status word\n");
+    };
+    let word = u16::from_be_bytes([word[0], word[1]]);
+    if data.is_empty() {
+        format!("R {word:04X}\n")
+    } else {
+        format!("R {word:04X} {}\n", hex(data))
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(bytes.len() * 2);
@@ -466,6 +482,17 @@ mod tests {
         assert_eq!(unhex("0"), Err(()));
         assert_eq!(unhex("0g"), Err(()));
         assert_eq!(unhex(" 00"), Err(()));
+    }
+
+    #[test]
+    fn an_answer_is_read_backwards_from_its_status_word() {
+        assert_eq!(said(&[0x90, 0x00]), "R 9000\n");
+        assert_eq!(said(&[0x6A, 0x80]), "R 6A80\n");
+        assert_eq!(said(&[0x01, 0x02, 0x6A, 0x80]), "R 6A80 0102\n");
+        // Without a status word, whole or at all: said so, not read past
+        // the end of the answer.
+        assert_eq!(said(&[]), "E card answer without a status word\n");
+        assert_eq!(said(&[0x90]), "E card answer without a status word\n");
     }
 
     #[test]
