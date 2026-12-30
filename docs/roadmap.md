@@ -60,7 +60,7 @@ options and their trade-offs are in [key-storage.md](key-storage.md).
 
 - `firmware/stm32f469` is the signer: the card behind a serial console, its
   display on the panel, approval on the touch controller. Its console
-  protocol is tested on the host, and the signer image passes 51 checks
+  protocol is tested on the host, and the signer image passes 52 checks
   under Renode (`scripts/renode-firmware.sh`), where it makes a key,
   answers the card protocol, approves on a tap and signs a digest, a
   certificate and a manifest.
