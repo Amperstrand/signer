@@ -18,6 +18,7 @@ pub mod backend;
 pub mod clock;
 pub mod content;
 pub mod error;
+pub mod rng;
 pub mod sig;
 
 use alloc::boxed::Box;
