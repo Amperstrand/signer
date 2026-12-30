@@ -347,6 +347,18 @@ above as they actually ran. Then:
 
 [docs/README.md](docs/README.md) indexes everything.
 
+## Working on it
+
+Lanes coordinate through [Amperstrand Ops](https://github.com/Amperstrand/amperstrand-ops).
+[AGENTS.md](AGENTS.md) is the law of the repository; the
+[handovers](docs/handover/README.md) say what each lane handed the next,
+with the work as issues; the issues carry the fleet's queue labels
+(`agent-ready`, `agent-claimed`, `agent-pr-ready`, `agent-failed`), so a
+lane claims before it builds, by label and a lease comment. CI runs on a
+push to `main` only, so a pull request carries its evidence in its body:
+the gate, quoted from a real run. Nothing touches the board without an
+owner-authorized window, and nothing programs option bytes, ever.
+
 ## Repository layout
 
 ```
