@@ -7,8 +7,12 @@ Feature: Verify the audit log
 
   What the chain cannot see is shown with the rest. A log cut short at its
   end, or one rewritten from its first line, verifies, to another head tag.
-  The head tag is what an auditor keeps when a log is taken, and holds the
-  next one to.
+  The head tag is what tells, so it is a contract and not a convention: an
+  export writes it beside the log, and `audit verify --expect-head` refuses
+  a log whose head tag is not the one the auditor kept. What that does not
+  close is shown too: the tag is worth where it was kept. One read from
+  beside the log says nothing about a log changed together with it, and the
+  head still has no home on the device.
 
   Background:
     Given a message "release image, hashed by the pipeline"
@@ -88,3 +92,100 @@ Feature: Verify the audit log
     Then it succeeds
     And stdout contains "audit chain OK (6 records)"
     And the head tag is another one
+
+  Scenario: The head tag kept is a contract: a log cut short at its end is refused by --expect-head
+    The chain of the lines present is whole whether the log ended there or
+    was cut. The head tag an auditor kept when the log was taken is what
+    tells: `--expect-head` holds the log to it, and a log that verifies to
+    another head is refused, with both tags shown.
+    When I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+    Then it succeeds
+    When I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    And I note the head tag
+    And the file "<tmp>/evidence/audit.head" holds the head tag noted
+    When I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    And stdout contains "audit chain OK (6 records)"
+    And stdout contains "head tag is the one expected"
+    When I run "signer-cli audit verify --expect-head <head> --json <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    And the JSON has:
+      | verified      | true           |
+      | records       | 6              |
+      | expected_head | /[0-9a-f]{64}/ |
+    And the JSON field "expected_head" is the head tag noted
+    When I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/whole.jsonl"
+    And I cut the last record off "<tmp>/evidence/audit.jsonl"
+    And I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
+    Then it fails
+    And stderr contains "audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line"
+    When I empty the log "<tmp>/evidence/audit.jsonl"
+    And I run "signer-cli audit verify --expect-head <head> <tmp>/evidence/audit.jsonl"
+    Then it fails
+    And stderr contains "audit.jsonl: the log holds no record, so its head tag is zero, not the one expected: the log is cut short at its end"
+    When I change the decision of record 6 in "<tmp>/whole.jsonl" to "forged"
+    And I run "signer-cli audit verify --expect-head <head> <tmp>/whole.jsonl"
+    Then it fails
+    And stderr contains "whole.jsonl: 6 records verify among themselves, but to another head tag than the one expected"
+    When I run "signer-cli audit verify --expect-head not-a-tag <tmp>/whole.jsonl"
+    Then it fails
+    And stderr contains "--expect-head takes a head tag, 64 hexadecimal digits"
+
+  Scenario: An export holds the log and its head tag together
+    `audit export` copies a log that verifies into a directory of an
+    auditor's, byte for byte, and writes its head tag beside it. The same
+    two files are what `--evidence-dir` keeps for a run. A log that does
+    not verify is not exported, and an export does not replace an earlier
+    one.
+    When I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+    Then it succeeds
+    When I run "signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    And stdout contains "audit chain OK (6 records)"
+    And stdout contains "/exported to .*\/taken: audit\.jsonl, audit\.head/"
+    And I note the head tag
+    Then the file "<tmp>/taken/audit.jsonl" is the log "<tmp>/evidence/audit.jsonl", byte for byte
+    And the file "<tmp>/taken/audit.head" holds the head tag noted
+    When I run "signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl"
+    Then it succeeds
+    When I run "signer-cli audit export --json --out <tmp>/again <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    And the JSON has:
+      | verified | true           |
+      | records  | 6              |
+      | head_tag | /[0-9a-f]{64}/ |
+    And the head tag is the one noted
+    When I run "signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl"
+    Then it fails
+    And stderr contains "already exists: an export does not replace an earlier one; name another directory with --out"
+    And the file "<tmp>/taken/audit.jsonl" is the log "<tmp>/evidence/audit.jsonl", byte for byte
+    When I copy the log "<tmp>/evidence/audit.jsonl" to "<tmp>/nofirst.jsonl"
+    And I cut the first record off "<tmp>/nofirst.jsonl"
+    And I run "signer-cli audit export --out <tmp>/broken <tmp>/nofirst.jsonl"
+    Then it fails
+    And stderr contains "nofirst.jsonl: line 1 of 5 does not start the chain: the first record must say zero before it, so records are missing before it or it was rewritten"
+    And the file "<tmp>/broken/audit.jsonl" does not exist
+
+  Scenario: What the contract does not close: a tag taken from beside the log
+    `--expect-head` holds a log to the tag it is given, and no further. A
+    tag read from beside the log says nothing about a log changed together
+    with it: here the export is cut, its `audit.head` is rewritten by the
+    same hand, and the pair verifies. The tag kept from the whole log, out
+    of band, still refuses it. The head has no home on the device.
+    When I run "signer-cli digest --hash <digest> --json --evidence-dir <tmp>/evidence"
+    Then it succeeds
+    When I run "signer-cli audit verify <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    And I note the head tag
+    When I run "signer-cli audit export --out <tmp>/taken <tmp>/evidence/audit.jsonl"
+    Then it succeeds
+    When I cut the last record off "<tmp>/taken/audit.jsonl"
+    And I write the head tag of the log "<tmp>/taken/audit.jsonl" to "<tmp>/taken/audit.head"
+    And I run "signer-cli audit verify --expect-head <beside> <tmp>/taken/audit.jsonl"
+    Then it succeeds
+    And stdout contains "audit chain OK (5 records)"
+    And stdout contains "head tag is the one expected"
+    When I run "signer-cli audit verify --expect-head <head> <tmp>/taken/audit.jsonl"
+    Then it fails
+    And stderr contains "taken/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected"

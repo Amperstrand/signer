@@ -120,7 +120,7 @@ run the real tools against a simulator of their own and are rendered into the
 | [Issue a certificate](stories/issue-a-certificate.md) | 3 | OpenSSL verifies the issued certificate against the CA root and reads back its subject, issuer, CA:FALSE, key usage and SAN; a name outside the policy and a request altered after signing are refused |
 | [Sign a digest](stories/sign-a-digest.md) | 2 | the review says DIGEST ONLY; the raw signature verifies with the OpenSSL CLI after conversion to DER; a digest of the wrong length is refused |
 | [Use standard HSM tooling](stories/use-standard-hsm-tooling.md) | 9 | through PKCS#11: `pkcs11-tool` lists, exports the certificate and signs; the signature verifies with OpenSSL; a wrong PIN is refused; OpenSC's fork test passes; OpenSSL's provider loads the key, which it cannot print; it signs, and `openssl ca` issues a certificate that chains to the root |
-| [Verify the audit log](stories/verify-the-audit-log.md) | 5 | a log the device wrote verifies to a head tag, and again to the same one; a record changed, removed or reordered, a first record gone and a line that is not a record are each found, by line; and the limit, shown with the rest: a log cut short at its end, or with its last record changed, verifies, to another head |
+| [Verify the audit log](stories/verify-the-audit-log.md) | 8 | a log the device wrote verifies to a head tag, and again to the same one; a record changed, removed or reordered, a first record gone and a line that is not a record are each found, by line; the limit, shown with the rest: a log cut short at its end, or with its last record changed, verifies, to another head; the head tag as a contract: `--evidence-dir` keeps it beside the log, and `--expect-head` accepts the whole log and refuses it cut short, cut to nothing and with its last record changed, naming both tags, and refuses a tag that is not one; `audit export` writes the log byte for byte with its head tag, which `--expect-head` then accepts, refuses a log that does not verify without writing anything, and does not replace an earlier one; and what the contract does not close: a cut log whose tag beside it was rewritten verifies against that tag, and only the tag kept from the whole log refuses it |
 | [Talk to the card directly](stories/talk-to-the-card-directly.md) | 7 | the security rules at the wire: commit before approval is `6982`, reject then commit is `6985`, approval then commit returns a 64-byte result that verifies with the key read off the card, INS `0x54` is `6D00`, three wrong PINs lock the card, public keys can be read without a login and a logout closes the card; and the Python demonstration, written from the documentation alone, passes |
 
 In all of them, every signing operation is matched by exactly one approval in
@@ -161,7 +161,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 2 | every feature file parses and has scenarios with steps; every tag that names a tool is one the runner knows, and every scenario whose steps run a tool that may not be installed carries that tag, read with the parser the runner reads them with |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 158 Rust tests, plus the 34 story scenarios (304 steps). The total is
+Total: 158 Rust tests, plus the 37 story scenarios (378 steps). The total is
 what `scripts/test-count.py` reads from the build (a test that runs in more
 than one build is counted once), and the gate fails if this line says
 otherwise; the rows above are kept by hand, in the grouping of their suites.
@@ -447,9 +447,14 @@ first of the certificate (NEXT needs a finger), no approval, no signature.
 - Hardware-backed non-extractability (the demo uses `SoftwareBackend`).
 - Secure messaging / PIN confidentiality on the wire.
 - Audit storage that cannot be rewritten. The chain in the records finds one
-  changed, removed or reordered among those kept; it is not signed, nothing
-  anchors its head (a log cut short at its end verifies), and the firmware's
-  records last only until they are read off its console.
+  changed, removed or reordered among those kept; it is not signed, and
+  nothing on the device anchors its head. On the host, `audit verify
+  --expect-head` refuses a log whose head tag is not one an auditor kept out
+  of band. A log cut short at its end still verifies when no tag is
+  expected; a log rewritten whole verifies against itself and against any
+  tag taken from it, and the `audit.head` written beside an export can be
+  rewritten with it (the stories show that one). The firmware's records last
+  only until they are read off its console.
 - PKCS#11 is a read-only simulator module; production middleware and hardware are not exercised.
 - Satochip-backed Nostr keys; OpenPGP signing.
 - Resistance to physical attacks, fault injection, or side channels.
