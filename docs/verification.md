@@ -56,7 +56,9 @@ This runs, in order:
     installed). The image built with a PIN is checked to carry it, so the
     absence means something
 14. `cargo build --locked -p trusted-sim`
-15. `python3 scripts/trusted/demo_cert_issue.py`
+15. `python3 scripts/trusted/demo_cert_issue.py`, which fails the gate only
+    where a check verified false, and says on stderr which check could not
+    run (below)
 16. `scripts/story-docs.sh --check`: the walkthrough pages in `docs/stories/`
     are rendered again and must match what is committed
 
@@ -170,7 +172,30 @@ disposable CA and device key, and drives the TCP card surface with a client
 written from [apdu.md](apdu.md) alone. It writes machine-readable results to
 `build/evidence/results.json`, and screenshots of the device's display.
 
-Current result: **all checks pass**, including:
+Every check in the results has one of three outcomes:
+
+- **verified** (`true`): the check was made, and what it checks holds.
+- **verified false** (`false`): the check was made, and what it checks does
+  not hold: the verifier rejected the signature, or the device answered what
+  it must not. These are listed under `failed_checks`.
+- **could not verify** (`null`): the check was not made. Its reason is under
+  `could_not_verify`, by check: the library the check needs could not be
+  imported (`secp256k1` verifies the Nostr signature, and a host may not have
+  it), or there was nothing to verify (no signature was issued, or the device
+  published no Nostr key).
+
+The exit status is 1 only where a check verified false. A check that could
+not run leaves it 0, is said on stderr with its reason, and makes
+`all_passed` `null`; `all_passed` is `true` only where every check verified.
+So a reader of the status or of the results cannot take a check that was not
+made for one that passed, nor for one that failed. Until 2026-12-30 a missing
+`secp256k1` was written as `nostr_signature_valid: false` and the
+demonstration exited 1, with nothing on stderr: a gap in the host read as an
+invalid signature.
+
+Current result (2026-12-30, a host with `secp256k1`): 51 checks, every one
+verified, none verified false and none could not verify, `all_passed: true`,
+exit status 0. They include:
 
 - `review_accepted`, `certificate_issued`, `openssl_verify_ok`
 - `no_signature_before_approval`, `duplicate_approval_refused`
@@ -194,6 +219,20 @@ Current result: **all checks pass**, including:
 
 Because it shares no code with the Rust client, it also proves that the
 protocol is implementable from its documentation.
+
+The three outcomes are held by `scripts/trusted/test_demo_cert_issue.py`
+(`python3 scripts/trusted/test_demo_cert_issue.py`, after
+`cargo build -p trusted-sim`; the gate does not run it). Against the
+simulator it runs the demonstration three times: with `secp256k1` made
+unimportable, which writes `nostr_signature_valid: null` with the reason,
+says so on stderr and exits 0; with the library rejecting every signature,
+which writes `false` and exits 1; and as the host has it, where every check
+verifies. A verifier that fails in any other way stops the run: that is a
+fault of the script or of the library, not an outcome. Not proven against
+the simulator: the `null` a check gets when there was nothing to verify (no
+signature issued, no Nostr key published), and the `false` of the digest and
+manifest verifiers; for those the rule is checked with verifiers of the
+test's own.
 
 The demo's CA and device keys are disposable test keys. The evidence
 directory is ignored by git because it contains a private key.

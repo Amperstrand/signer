@@ -27,6 +27,16 @@ Outputs into --out (default build/evidence):
   ca_root.pem, cert.pem, cert.pem.verify.txt, cert.pem.text.txt,
   review.png, approved.png, completed.png, rejected.png, cancelled.png,
   results.json (machine-readable), trusted-audit.jsonl
+
+A check in results.json has one of three outcomes. `true`: verified. `false`:
+verified false, the verifier ran and rejected. `null`: could not verify, and
+the reason is under "could_not_verify": the library the check needs could
+not be imported (secp256k1 verifies the Nostr signature, and a host may not
+have it), or there was nothing to verify. The exit status is 1 only where a
+check is false. A check that could not run leaves it 0, is said on stderr,
+and makes "all_passed" null: the run does not claim what it did not check.
+stderr ends with one line of totals, so a reader of a log sees a check that
+could not run without parsing the results.
 """
 import argparse, hashlib, json, os, socket, struct, subprocess, sys, time
 
@@ -39,6 +49,95 @@ INS_RESULT_LEN, INS_RESULT_CHUNK, INS_STATUS = 0x58, 0x59, 0x5A
 INS_REJECT, INS_CANCEL, INS_VERIFY, INS_SELECT = 0x55, 0x56, 0x20, 0xA4
 AID = bytes([0xF0, 0x54, 0x54, 0x50, 0x01])
 PIN = "123456"
+
+# The reason of every check whose outcome is null, by check.
+COULD_NOT_VERIFY = "could_not_verify"
+# What `total` writes: not checks.
+TOTALS = ("all_checks", "failed_checks", COULD_NOT_VERIFY, "all_passed")
+
+
+def could_not_run(results, name, reason):
+    """A check that was not made, and why: null, with its reason. What kept
+    it from running is a check of its own, and false."""
+    results[name] = None
+    results.setdefault(COULD_NOT_VERIFY, {})[name] = reason
+
+
+def record(results, name, verify, load=None, *, rejected, install=None):
+    """Make a verification a check, with one of the three outcomes.
+
+    `verify(library)` checks the signature, and raises `rejected` once it has
+    run and found it bad. `load` imports the library it needs, where that is
+    one the host may not have; what `load` returns is what `verify` is given.
+    A library that cannot be imported says nothing about the signature: the
+    check is null, its reason names the library and how to install it, and
+    the run goes on. It used to be false, and the run ended 1: a missing
+    package read as an invalid signature. Any other exception is neither of
+    the three: it is a fault of this script or of the library, and it stops
+    the run.
+    """
+    library = None
+    if load is not None:
+        try:
+            library = load()
+        except ImportError as e:
+            reason = (f"the library that verifies it could not be imported "
+                      f"({e.__class__.__name__}: {e})")
+            if install:
+                reason += f"; to run the check: {install}"
+            could_not_run(results, name, reason)
+            return None
+    try:
+        verify(library)
+    except rejected:
+        results[name] = False
+    else:
+        results[name] = True
+    return results[name]
+
+
+def total(results):
+    """Write the totals of the checks into the results, and return the exit
+    status. `all_checks` holds every check with its outcome, and
+    `could_not_verify` is derived from it: every null check, with its reason
+    (a null check without one is still not a pass, and says that its reason
+    was not written). `all_passed` is true where every check is, false where
+    one is false, and null where none is false but one could not verify. The
+    status is 1 only where a check verified false: a library that is not
+    installed is a gap in the host, not a verdict, and a signature that was
+    not issued is already a check that is false."""
+    checks = {name: value for name, value in results.items()
+              if name not in TOTALS and (isinstance(value, bool) or value is None)}
+    results["all_checks"] = checks
+    results["failed_checks"] = sorted(
+        name for name, value in checks.items() if value is False)
+    reasons = results.get(COULD_NOT_VERIFY, {})
+    results[COULD_NOT_VERIFY] = {
+        name: reasons.get(name, "its reason was not written: a fault of this script")
+        for name, value in sorted(checks.items()) if value is None}
+    if results["failed_checks"]:
+        results["all_passed"] = False
+    elif results[COULD_NOT_VERIFY]:
+        results["all_passed"] = None
+    else:
+        results["all_passed"] = True
+    return 1 if results["failed_checks"] else 0
+
+
+def say_totals(results, code):
+    """Say the totals on stderr, then for each check that could not run,
+    which one and why. stdout is the results and nothing else, for a reader
+    that parses them; the exit status alone does not say that a check was
+    left out, since it is 0 whether every check ran or one could not."""
+    checks = results["all_checks"]
+    verified = sum(1 for value in checks.values() if value is True)
+    print(f"demo_cert_issue: {len(checks)} checks: {verified} verified, "
+          f"{len(results['failed_checks'])} verified false, "
+          f"{len(results[COULD_NOT_VERIFY])} could not verify; "
+          f"all_passed: {json.dumps(results['all_passed'])}; exit status {code}",
+          file=sys.stderr)
+    for name, reason in results[COULD_NOT_VERIFY].items():
+        print(f"  could not verify: {name}: {reason}", file=sys.stderr)
 
 
 def apdu(cla, ins, p1=0, p2=0, data=b""):
@@ -330,13 +429,15 @@ def main():
         # verification API expects DER. The digest itself was signed.
         der_sig = encode_dss_signature(int.from_bytes(raw_sig[:32], "big"),
                                        int.from_bytes(raw_sig[32:], "big"))
-        try:
+
+        def verify_digest(_):
             ca_pub.verify(der_sig, digest, ec.ECDSA(Prehashed(hashes.SHA256())))
-            results["digest_signature_valid"] = True
-        except InvalidSignature:
-            results["digest_signature_valid"] = False
+
+        record(results, "digest_signature_valid", verify_digest, rejected=InvalidSignature)
     else:
-        results["digest_signature_valid"] = False
+        could_not_run(results, "digest_signature_valid",
+                      "no signature was issued (digest_signature_issued is false), "
+                      "so there was nothing to verify")
     console.cmd({"cmd": "cleanup"})
 
     # ---------- scenario 11: result is bound to the completed session ----------
@@ -387,14 +488,17 @@ def main():
         from cryptography.hazmat.primitives import hashes
         from cryptography.exceptions import InvalidSignature
         ca_pub = x509.load_pem_x509_certificate(open(ca_pem, "rb").read()).public_key()
-        try:
+
+        def verify_manifest(_):
             ca_pub.verify(fw_sig, hashlib.sha256(manifest).digest(),
                           ec.ECDSA(Prehashed(hashes.SHA256())))
-            results["firmware_manifest_signature_valid"] = True
-        except InvalidSignature:
-            results["firmware_manifest_signature_valid"] = False
+
+        record(results, "firmware_manifest_signature_valid", verify_manifest,
+               rejected=InvalidSignature)
     else:
-        results["firmware_manifest_signature_valid"] = False
+        could_not_run(results, "firmware_manifest_signature_valid",
+                      "no signature was issued (firmware_manifest_signature_issued "
+                      "is false), so there was nothing to verify")
     console.cmd({"cmd": "cleanup"})
 
     # ---------- scenario 15: Nostr event signing ----------
@@ -436,14 +540,23 @@ def main():
             canonical = json.dumps([0, nostr_pubkey, created_at, 1, tags, content],
                                    separators=(",", ":"), ensure_ascii=False).encode()
             event_id = hashlib.sha256(canonical).digest()
-            try:
+            from cryptography.exceptions import InvalidSignature
+
+            def load_secp256k1():
                 import secp256k1
+                return secp256k1
+
+            def verify_nostr(secp256k1):
                 pk = secp256k1.PublicKey(b"\x02" + bytes.fromhex(nostr_pubkey), True)
-                results["nostr_signature_valid"] = bool(pk.schnorr_verify(event_id, nostr_sig, None, True))
-            except Exception:
-                results["nostr_signature_valid"] = False
+                if not pk.schnorr_verify(event_id, nostr_sig, None, True):
+                    raise InvalidSignature
+
+            record(results, "nostr_signature_valid", verify_nostr, load_secp256k1,
+                   rejected=InvalidSignature, install="python3 -m pip install secp256k1")
         else:
-            results["nostr_signature_valid"] = False
+            could_not_run(results, "nostr_signature_valid",
+                          "no signature was issued (nostr_signature_issued is false), "
+                          "so there was nothing to verify")
 
         # A kind outside the device policy is rejected before approval.
         bad_event = dict(nostr_event, kind=2)
@@ -455,11 +568,16 @@ def main():
         results["nostr_policy_reject_wrong_kind"] = sw == 0x6985
         console.cmd({"cmd": "cleanup"})
     else:
+        # Without a published key there is no Nostr scenario to run. These
+        # were not checked, which is not that they were checked and failed:
+        # nostr_pubkey_available is, and is false.
         for key in ("nostr_begin", "nostr_chunk", "nostr_review_accepted",
                     "nostr_no_signature_before_approval", "nostr_local_approval",
                     "nostr_commit", "nostr_signature_issued", "nostr_signature_valid",
                     "nostr_policy_reject_wrong_kind"):
-            results[key] = False
+            could_not_run(results, key,
+                          "the device published no Nostr key (nostr_pubkey_available "
+                          "is false), so the Nostr scenario was not run")
 
     # ---------- scenario 16: PIN lockout ----------
     _, sw = card.xch(apdu(0x00, INS_SELECT, data=AID))
@@ -476,16 +594,14 @@ def main():
         pass
     proc.wait(timeout=5)
 
-    results["all_checks"] = {
-        k: v for k, v in results.items() if isinstance(v, bool)
-    }
-    results["all_passed"] = all(results["all_checks"].values())
+    code = total(results)
     with open(os.path.join(out, "results.json"), "w") as f:
         json.dump(results, f, indent=2, sort_keys=True)
     print(json.dumps(results, indent=2, sort_keys=True))
+    say_totals(results, code)
     if proc.poll() is None:
         proc.kill()
-    sys.exit(0 if results["all_passed"] else 1)
+    sys.exit(code)
 
 
 if __name__ == "__main__":
