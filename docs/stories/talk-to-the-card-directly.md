@@ -452,6 +452,7 @@ $ python3 <repo>/scripts/trusted/demo_cert_issue.py --out <tmp>/demo
   "certificate_issued": true,
   "commit_after_approval_sw": "0x9000",
   "commit_before_approval_sw": "0x6982",
+  "could_not_verify": {},
   "digest_begin": true,
   "digest_chunk": true,
   "digest_commit": true,
@@ -461,6 +462,7 @@ $ python3 <repo>/scripts/trusted/demo_cert_issue.py --out <tmp>/demo
   "digest_signature_issued": true,
   "digest_signature_valid": true,
   "duplicate_approval_refused": true,
+  "failed_checks": [],
   "firmware_manifest_begin": true,
   "firmware_manifest_chunk": true,
   "firmware_manifest_commit": true,
@@ -497,6 +499,7 @@ $ python3 <repo>/scripts/trusted/demo_cert_issue.py --out <tmp>/demo
   "review_accepted": true,
   "tampered_csr_rejected": true
 }
+demo_cert_issue: 51 checks: 51 verified, 0 verified false, 0 could not verify; all_passed: true; exit status 0
 ```
 
 **Then** it succeeds
