@@ -29,7 +29,8 @@ use zeroize::Zeroizing;
 use crate::app::{Application, SerialSource};
 use crate::audit::{AuditEvent, AuditSink, OpKind};
 use crate::authz::{
-    approval_binding, Session, SessionState, MAX_CHUNK, MAX_CONTENT, SESSION_TIMEOUT_MS,
+    approval_binding, Session, SessionState, IDLE_TIMEOUT_MS, MAX_CHUNK, MAX_CONTENT,
+    SESSION_TIMEOUT_MS,
 };
 use crate::backend::{AuthState, Mechanism, SignBackend};
 use crate::clock::TrustedClock;
@@ -53,6 +54,9 @@ pub struct Terminal {
     /// The tag of the last audit record: the head of the chain that
     /// [`Terminal::audit`] extends.
     chain_tag: [u8; 32],
+    /// When the PIN was verified, or when the host last sent an APDU since:
+    /// where the idle bound counts from. `None` while no PIN is verified.
+    idle_since_ms: Option<u64>,
 }
 
 impl Terminal {
@@ -74,6 +78,7 @@ impl Terminal {
             session_ctr: 0,
             op_ctr: 0,
             chain_tag: audit::GENESIS_TAG,
+            idle_since_ms: None,
         }
     }
 
@@ -355,7 +360,10 @@ impl Terminal {
         };
         let r = self.backend.verify_pin(key_id, pin);
         match &r {
-            Ok(()) => self.audit(OpKind::Auth, Some("pin-ok"), None),
+            Ok(()) => {
+                self.idle_since_ms = Some(self.clock.now_ms());
+                self.audit(OpKind::Auth, Some("pin-ok"), None)
+            }
             Err(BackendError::PinWrong { .. }) => self.audit(OpKind::Auth, Some("pin-wrong"), None),
             Err(BackendError::PinLocked) => self.audit(OpKind::Auth, Some("pin-locked"), None),
             Err(_) => self.audit(OpKind::Auth, Some("auth-error"), None),
@@ -605,6 +613,7 @@ impl Terminal {
                 s.wipe();
             }
             self.backend.deauthenticate();
+            self.idle_since_ms = None;
             self.audit(OpKind::Expire, Some("timeout"), None);
             self.session = None;
             return Err(TerminalError::Timeout);
@@ -621,6 +630,7 @@ impl Terminal {
         // A completed (or abandoned) session never leaves the PIN usable
         // for the next request. The host must verify again.
         self.backend.deauthenticate();
+        self.idle_since_ms = None;
     }
 
     /// The host ends its own login. The same as [`Self::cleanup`], and it is
@@ -630,6 +640,41 @@ impl Terminal {
     pub fn deauthenticate(&mut self) {
         self.cleanup();
         self.audit(OpKind::Auth, Some("deauthenticated"), None);
+    }
+
+    /// The idle bound on the trusted clock. A login (the PIN verified, no
+    /// session open) that has heard nothing from the host for longer than
+    /// [`IDLE_TIMEOUT_MS`] is over: the PIN is gone, one record says why,
+    /// and the next request is answered as one without a verified PIN is.
+    /// Returns whether a login was ended.
+    ///
+    /// A session that is open is not idle, whatever the host does: it is
+    /// [`Self::check_timeout`]'s, and ends there without a signature. So
+    /// nothing in flight is touched here, and nothing can be approved or
+    /// signed by it.
+    pub fn check_idle(&mut self) -> bool {
+        let Some(since) = self.idle_since_ms else {
+            return false;
+        };
+        if self.session.is_some() {
+            return false;
+        }
+        if self.clock.now_ms().saturating_sub(since) <= IDLE_TIMEOUT_MS {
+            return false;
+        }
+        self.backend.deauthenticate();
+        self.idle_since_ms = None;
+        self.audit(OpKind::Expire, Some("idle"), None);
+        true
+    }
+
+    /// The host sent the card an APDU: for a login that is still verified,
+    /// the idle bound counts again from now. The card's dispatcher calls it
+    /// for every APDU it is given, well formed or not.
+    pub fn host_activity(&mut self) {
+        if self.idle_since_ms.is_some() {
+            self.idle_since_ms = Some(self.clock.now_ms());
+        }
     }
 
     /// SHA-256 of the authoritative payload of the active session (used by
