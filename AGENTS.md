@@ -65,14 +65,17 @@ CI runs on a push to `main`, and by hand; never on a pull request. The
 repository is public and has runners of its own: a pull request runs its
 own copy of the workflow, so a PR-triggered job on a self-hosted runner
 would run a stranger's code on them. A pull request carries its evidence
-in its body: the gate, quoted from a real run. CI has three jobs. `rust`
+in its body: the gate, quoted from a real run. CI has four jobs. `rust`
 runs every cargo line of the gate, in the gate's order, on the HP's job
 VMs (`runs-on: [self-hosted, ci-jobvm, rust]`: a kind of VM, never a
-machine). `host` runs the gate itself, `./scripts/test.sh`, and `renode`
+machine). `host` runs the gate itself, `./scripts/test.sh`, `renode`
 runs `scripts/renode-smoke.sh`, `scripts/renode-firmware.sh` and
-`scripts/renode-serial.sh`, both on GitHub's hosted runners, the Renode
-fetched by the job; they stay hosted because the VM kind has no sudo, no
-PyPI and no Go. Quote their result only from a run.
+`scripts/renode-serial.sh`, and `supply-chain` runs `cargo deny check`
+against `deny.toml` (advisories, licences, sources:
+`docs/development.md`, "The supply-chain check"), all three on GitHub's
+hosted runners; the Renode and the advisory database are fetched by the
+job, and they stay hosted because the VM kind has no sudo, no PyPI, no
+Go and no cargo-deny. Quote their result only from a run.
 
 A change to what judges the work (`scripts/test.sh`,
 `scripts/gate-checks.sh`, `scripts/test-gate-checks.sh`,

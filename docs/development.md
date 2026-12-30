@@ -67,6 +67,29 @@ but on a push to `main` only and never on a pull request — the repository
 is public and has runners of its own, and a pull request runs its own copy
 of the workflow.
 
+## The supply-chain check
+
+```console
+$ cargo deny check
+```
+
+`cargo-deny` reads the dependency graph of `Cargo.lock` (every feature,
+every target; it builds nothing) against [deny.toml](../deny.toml). CI's
+`supply-chain` job runs the same command, with the cargo-deny its pinned
+action ships, on every push to `main`; a change to the dependencies runs
+it by hand before the push, as it does the gate. A RustSec vulnerability
+fails the check, and so does an unmaintained crate anywhere in the graph:
+the advisory database is fetched on every run, so an advisory published
+today fails the next push. A licence outside the list compatible with
+GPL-2.0-or-later fails it, naming the crate, and so does a crate from a
+source other than crates.io and the fleet's two repositories; a crate in
+two versions, and a yanked version, are warnings. Two advisories are
+ignored, each with its reason and the day it expires, in `deny.toml`
+itself. It takes cargo-deny 0.21 or newer: an older one refuses an
+ignore's `expiry`. A green run says what the advisory database and the
+licences each crate declares were on the day it ran. It does not say the
+code is free of flaws, nor what a licence's text binds.
+
 ## The test tiers
 
 The project proves things in tiers, each closer to the hardware and each
