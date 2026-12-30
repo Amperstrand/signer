@@ -249,7 +249,13 @@ fn key_lines(terminal: &Terminal) -> Result<Vec<String>, String> {
 // ------------------------------------------------------------ APDU layer
 /// Process one profile APDU; returns response bytes (data + SW) and changes
 /// the card exactly as the firmware does.
+///
+/// The clock comes first: a session that has been open too long has ended
+/// before the card answers, as it has on the firmware, whose every tick
+/// ends it. So the simulator's card and the firmware's agree on what an
+/// APDU finds, without a tick of their own.
 pub fn apdu(card: &mut Card, apdu: &[u8]) -> Result<Vec<u8>, u16> {
+    card.check_timeout();
     if apdu.len() < 4 {
         return Err(0x6E00);
     }

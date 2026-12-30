@@ -515,3 +515,42 @@ fn the_display_opens_on_its_first_page_and_does_not_follow_the_host() {
     h.review().unwrap();
     assert_eq!(h.card.ui.page(), 0);
 }
+
+#[test]
+fn a_session_left_open_past_its_bound_ends_before_the_card_answers() {
+    let mut h = Harness::new();
+    let (raw, _) = digest_flow(&mut h);
+    assert_eq!(raw.len(), 64);
+
+    // To the last moment of the session's bound, the result is still there.
+    h.time_passes(trusted_core::authz::SESSION_TIMEOUT_MS);
+    assert_eq!(h.result_len().unwrap()[1..], [0, 0, 0, 64, 0x90, 0x00]);
+
+    // Beyond it: the next APDU finds the session ended and the PIN gone, as
+    // a tick of the firmware leaves it, whether or not anything ticked. One
+    // record says why, and nothing was signed by the end of it.
+    h.time_passes(1);
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+    assert!(matches!(
+        &h.card.ui,
+        Screen::Failed { code, .. } if code == "timeout"
+    ));
+    assert!(!h.card.pin_verified);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap_err(), 0x6982);
+    let last = h.log.lines().pop().unwrap();
+    assert!(last.contains(r#""op":"expire""#), "{last}");
+    assert!(last.contains(r#""decision":"timeout""#), "{last}");
+    assert_eq!(
+        h.log
+            .lines()
+            .iter()
+            .filter(|l| l.contains(r#""op":"sign""#))
+            .count(),
+        1
+    );
+
+    // The PIN given again opens a new login, and nothing of the old session
+    // is left to fetch.
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+}
