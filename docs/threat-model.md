@@ -52,6 +52,7 @@ it, parses strictly, and rejects what it does not fully understand.
 | A15 | learn a secret or a signature through `TT_PUBKEY`, which needs no PIN | it returns public points only, changes no state and reaches no backend method that signs; signing still needs `VERIFY` | `trusted-card::apdu` |
 | A16 | keep using a login after the host that owns it has finished | `TT_DEAUTH` ends the session, the result and the PIN state on the device, and is recorded; the PKCS#11 module sends it at logout | `Terminal::deauthenticate`, `trusted-pkcs11` |
 | A17 | have a request approved that the person never saw, by changing the display while a finger is on approve | a tap is made on one page: the finger must go down on the page it comes up on, and a finger that was down when the page changed taps nothing until it is lifted | `trusted-display::Pointer` |
+| A19 | use a login after the host that made it has gone, without a `TT_DEAUTH` | the idle bound: two minutes on the device's own clock without an APDU, with no request open, and the device ends the login itself (the PIN gone, one `expire` record with the decision `idle`); every APDU restarts the bound, a request that is open is the session timeout's, and no host parameter moves either bound. Not a proof that the person who gave the PIN is there while the host keeps sending (§4) | `Terminal::check_idle`, `trusted-card::apdu`, `signer-firmware::Console::tick` |
 | A18 | have the device make its key, or a serial number, from a generator that is stuck or asking to be reset | the generator is read through one checked read: a word that repeats the one before it refuses it for good; a fault is recovered from by a reset and counted, and past three resets it is refused for good; what the generator did when the key was made is the device's first audit record. Not a proof of the generator's health (§4) | `trusted-core::rng`, `signer-firmware::device` |
 
 ## 4. Explicit gaps
@@ -79,9 +80,14 @@ it, parses strictly, and rejects what it does not fully understand.
 - Public keys can be read without the PIN (`TT_PUBKEY`). This is accepted:
   they are public by nature. It does mean the device shows which CA it is
   and which Nostr key it holds to anyone who can reach the card.
-- A verified PIN lasts until a `TT_DEAUTH`, a cleanup or a reset. A host
-  that disappears without logging out leaves the card unlocked, as a smart
-  card stays unlocked when its reader is unplugged. There is no idle timeout.
+- A login is bounded, not attended. A verified PIN lasts until a
+  `TT_DEAUTH`, a cleanup, a reset, the session timeout, or two minutes
+  without an APDU (A19). What the device cannot know is whether the person
+  who gave the PIN is still at it while the host keeps sending: a host at
+  the reader that sends anything every two minutes keeps the card unlocked
+  for as long as it does, as a smart card stays unlocked while its reader
+  is powered. The bound is counted on the firmware's own timer, which under
+  Renode is the emulator's model; it has not run on a board.
 - The APDU surface is plaintext; no secure messaging yet.
 - The PKCS#11 module is a read-only simulator surface: it signs only after the device verifies the PIN, it auto-approves in the simulator, and it is not a production HSM.
 - No physical STM32F469 run, no LCD/touch on hardware, and no hardware key
@@ -132,6 +138,8 @@ it, parses strictly, and rejects what it does not fully understand.
 8. A tap is made on the page the finger went down on. The host can change
    the page at any moment; it cannot make a finger that went down on one
    page approve another.
+9. A login never outlives the host's last APDU by more than the idle bound,
+   and nothing the host sends moves the bound.
 
 ## 6. Hardware hardening backlog
 
@@ -145,6 +153,7 @@ it, parses strictly, and rejects what it does not fully understand.
   and refuses a generator that fails them; what remains is a run on the
   board with that code, and any statistical test of the generator's output,
   which nothing here makes.
-- An idle timeout for a verified PIN, so a login does not outlive the host
-  that made it.
+- The idle bound on the board's own timer (A19): its logic is the card's,
+  tested on the host; the firmware's clock that counts it has run only under
+  Renode.
 - Independent review of the key-storage and boot paths before production.

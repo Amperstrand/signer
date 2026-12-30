@@ -51,7 +51,9 @@ Response `9000`, `63C<n>` (wrong, n tries left), or `6983` (locked).
 
 Response: `session_id u32 ‖ 9000`. A new session cancels any active one.
 Status: `6A80` too large/malformed, `6A86` unsupported application/mechanism,
-`6982` PIN not verified.
+`6982` PIN not verified, which is also what a request finds after the
+session timeout or the idle bound has ended the login
+([below](#a-login-that-is-left-idle)).
 
 ### TT_CHUNK — `80 51 00 00 Lc <chunk>`
 
@@ -224,6 +226,34 @@ TT_DEAUTH          -> 9000                        (session, result and PIN gone)
 `trusted-client` reads the Nostr key this way before it builds an event, and
 the PKCS#11 module reads the CA key this way when it starts.
 
+## A login that is left idle
+
+A login does not outlive its host. The device counts, on its own clock, from
+the `VERIFY` that made the login and from every APDU it is given since,
+whatever the APDU asks for and whether or not it is well formed. When the
+count passes two minutes (`IDLE_TIMEOUT_MS` in `trusted-core`, beside the
+session timeout: a constant of the device, which no host parameter reaches)
+and no request is open, the device ends the login itself: the PIN is gone,
+one audit record says why (`expire`, with the decision `idle`; it names no
+session, key or content), and the display says `idle-timeout`. The next
+request that needs the PIN is refused with `6982`, as before any `VERIFY`,
+until the PIN is given again. The applet stays selected, and public keys
+stay readable. On the firmware the device notices on its own, within one
+tick (20 ms) of the bound; in the simulator it notices when its clock is
+moved (`advance-time` on its console, for tests and stories) or, at the
+latest, when the next APDU arrives.
+
+A request that is open is not idle. It is bounded by the session timeout,
+two minutes from `TT_BEGIN`, wherever it is: when that passes the session
+ends, with nothing left to approve, commit or fetch, and the PIN goes with
+it (`expire`, `timeout`). So whichever way a host leaves a login, the login
+is over within two minutes of its last APDU: by the idle bound when nothing
+is open, by the session's bound when something is. The card checks both
+before it answers an APDU, and the firmware's tick checks both without
+being asked, so the simulator's card and the firmware's answer alike.
+
+The story is [A login does not outlive its host](stories/lock-an-idle-login.md).
+
 ## Security properties
 
 - No APPROVE APDU exists; approval is a local UI event.
@@ -238,5 +268,9 @@ the PKCS#11 module reads the CA key this way when it starts.
   session state (`TT_STATUS`). A device therefore shows its CA identity and
   its Nostr key to anyone who can reach the card.
 - `TT_DEAUTH` is a host instruction that only closes. A host that vanishes
-  without sending it leaves the PIN verified until a reset, as a smart card
-  does when a reader is unplugged; there is no idle timeout yet.
+  without sending it does not leave the PIN verified for good: the idle
+  bound ends the login
+  ([above](#a-login-that-is-left-idle)). What a card does not know is
+  whether the person who gave the PIN is still there while the host keeps
+  sending: a host at the reader that sends anything every two minutes keeps
+  the card unlocked for as long as it does.

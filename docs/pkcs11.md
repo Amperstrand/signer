@@ -25,7 +25,11 @@ as three objects sharing `CKA_ID = 01`:
 - Login: `C_Login` verifies the PIN on the device. Login belongs to the
   token, and it ends on the device: `C_Logout`, closing the last session,
   `C_Finalize` and a failure while signing each send `TT_DEAUTH`, so the
-  card needs the PIN again. `C_SignInit` refuses with
+  card needs the PIN again. The device also ends it by itself after two
+  minutes without an APDU ([apdu.md](apdu.md#a-login-that-is-left-idle));
+  the module keeps no PIN, so it cannot log in again on its own: the next
+  signature fails, the login ends as under *Fail closed*, and the
+  application logs in again. `C_SignInit` refuses with
   `CKR_USER_NOT_LOGGED_IN` until then.
 - Not provided: key generation or import, token or PIN management, RSA, AES,
   digests on the token, `C_Verify`, wrap/unwrap, and persistence across

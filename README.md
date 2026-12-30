@@ -211,6 +211,7 @@ What each tier has actually shown, against what it has not:
 | No signature without an approval made on the device; there is no instruction a host can send to approve | A finger's tap approving on the board: nobody has tapped. The panel does show the review (photographed on 2026-12-21); what a person makes of its legibility and flicker, a camera does not show |
 | The firmware boots on the board: on 2026-12-20 its image booted on an F469I-DISCO and the touch controller answered; on 2026-12-21 the session that needs no finger passed 34 checks there, twice ([what the board proves](docs/verification.md#what-the-board-proves)) | A second board: one was read, and its PCB revision was not |
 | Rejection and cancellation end a request without a signature | Key storage in hardware: today's keys are software keys |
+| A login left idle ends by itself after two minutes without an APDU, on the simulator and in the firmware's console on the host, with one audit record and the PIN needed again; a request left open ends by its own bound ([the story](docs/stories/lock-an-idle-login.md)) | That the device's own timer counts those two minutes on a board: under Renode it is the emulator's model |
 | A request changed after its review is refused (proof of possession, approval bound to the exact bytes) | A real display and touch input: the layout and the tap recognition are tested on the host; the panel has shown every page (photographed on 2026-12-21), but no tap has been made on it |
 | The firmware image boots under Renode, answers the card protocol over its console, approves only on a tap made on the page that is shown, and signs a digest, a certificate and a manifest, and its audit records form one chain (52 checks) | The panel, the touch controller, the SDRAM and USB, which Renode does not model |
 | A device built without a PIN cannot sign: its image has no curve code in it, which the gate checks in the image's symbols | That the chip protects the key of a device built with one: its readout protection is not configured yet |
@@ -219,8 +220,8 @@ What each tier has actually shown, against what it has not:
 | `pkcs11-tool`, OpenSSL's PKCS#11 provider and `openssl ca` drive the key through standard PKCS#11 | That PKCS#11 can carry approval: it cannot, so that path is digest-only by design |
 | A client written from the protocol documentation alone works (the Python demonstration) | Performance, concurrency at scale, behaviour with other vendors' middleware |
 
-The gate is `./scripts/test.sh`: formatting, clippy, 220 Rust tests, 39 user
-stories (394 steps), the STM32 target check, the demonstration, and a check
+The gate is `./scripts/test.sh`: formatting, clippy, 231 Rust tests, 42 user
+stories (425 steps), the STM32 target check, the demonstration, and a check
 that the walkthrough pages match a fresh run. CI runs it on every push to
 `main`, and never on a pull request ([docs/development.md](docs/development.md)).
 
