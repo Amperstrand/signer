@@ -496,6 +496,81 @@ mod tests {
     }
 
     #[test]
+    fn hexadecimal_takes_only_whole_bytes_of_it() {
+        // Every byte value, as both characters of a byte.
+        for byte in 0u8..=255 {
+            let c = byte as char;
+            let expected = value(byte).map(|v| vec![(v << 4) | v]);
+            assert_eq!(unhex(&format!("{c}{c}")), expected, "byte {byte:#04x}");
+            // Not a whole byte.
+            assert_eq!(unhex(&format!("{c}")), Err(()), "byte {byte:#04x}");
+        }
+        // As many as a line holds, and one pair more.
+        let full = format!("A {}", "ab".repeat((MAX_LINE - 2) / 2));
+        let mut lines = Lines::new();
+        let (mut console, _, _) = console();
+        assert!(lines.feed(full.as_bytes(), &mut console).is_empty());
+        let out = lines.feed(b"\n", &mut console);
+        assert!(out.starts_with("R "), "{} chars: {out}", full.len());
+        let over = format!("A {}", "ab".repeat((MAX_LINE - 2) / 2 + 1));
+        assert!(lines.feed(over.as_bytes(), &mut console).is_empty());
+        assert_eq!(lines.feed(b"\n", &mut console), "E line too long\n");
+    }
+
+    #[test]
+    fn every_byte_makes_a_line_that_is_answered_or_dropped() {
+        let (mut console, _, _) = console();
+        let mut lines = Lines::new();
+        for byte in 0u8..=255 {
+            // Alone on its line: answered, or nothing to answer.
+            let out = lines.feed(&[byte, b'\n'], &mut console);
+            assert!(
+                out.is_empty()
+                    || out.starts_with("E ")
+                    || out.starts_with("R ")
+                    || out.starts_with('{'),
+                "byte {byte:#04x}: {out:?}"
+            );
+            // In an APDU, as both characters of a byte: an answer from the
+            // card, or a line the device refuses.
+            let out = lines.feed(&[b'A', b' ', byte, byte, b'\n'], &mut console);
+            assert!(
+                out.starts_with("R ") || out.starts_with("E "),
+                "byte {byte:#04x}: {out:?}"
+            );
+        }
+        // Still answering.
+        assert!(lines
+            .feed(b"A 00A4040005F054545001\n", &mut console)
+            .starts_with("R 9000\n"));
+    }
+
+    #[test]
+    fn every_truncation_of_a_line_is_answered() {
+        let line = "A 00A4040005F054545001";
+        {
+            let (mut console, _, _) = console();
+            for cut in 0..line.len() {
+                let out = console.host(&line[..cut]);
+                assert!(
+                    out.is_empty() || out.starts_with("R ") || out.starts_with("E "),
+                    "cut at {cut}: {out:?}"
+                );
+            }
+            assert_eq!(console.host(line), "R 9000\n");
+        }
+        // A line fed one byte at a time is the same line.
+        let (mut piecewise, _, _) = console();
+        let mut lines = Lines::new();
+        let mut said = String::new();
+        for &byte in line.as_bytes() {
+            said.push_str(&lines.feed(&[byte], &mut piecewise));
+        }
+        assert_eq!(said, "");
+        assert_eq!(lines.feed(b"\n", &mut piecewise), "R 9000\n");
+    }
+
+    #[test]
     fn a_serial_line_becomes_a_line() {
         let (mut console, _, _) = console();
         let mut lines = Lines::new();
