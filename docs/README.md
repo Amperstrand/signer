@@ -70,6 +70,8 @@ pick by what you need.
   **[Satochip](satochip-nostr.md)**: designs for what comes next.
 - **[Provenance](provenance.md)** and **[the original reports](history/)**:
   where the code came from and what was fixed since.
+- **[Handovers](handover/)**: what one agent handed the next, dated, with
+  the work list of each as issues.
 
 ## Reading the status lines
 

@@ -342,6 +342,8 @@ above as they actually ran. Then:
 - **Research:** [prior art](docs/prior-art.md), the
   [2026-12-19 survey](docs/research/2026-12-19-signer-prior-art.md), and the
   [original prototype reports](docs/history/).
+- **Between agents:** [the handovers](docs/handover/README.md), dated, each
+  with its work list as issues — where a parallel lane looks first.
 
 [docs/README.md](docs/README.md) indexes everything.
 

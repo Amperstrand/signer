@@ -1,6 +1,6 @@
 # Verification
 
-Last host run: 2026-12-21, Rust 1.99.0, Linux x86_64, OpenSSL 3.0.13, OpenSC
+Last host run: 2026-12-30, Rust 1.100.1, Linux x86_64, OpenSSL 3.0.13, OpenSC
 `pkcs11-tool`, OpenSSL `pkcs11-provider` 0.3, Python 3.12 with
 `cryptography`, `secp256k1`, and `bech32`.
 
