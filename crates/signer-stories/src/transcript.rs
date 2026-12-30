@@ -99,6 +99,10 @@ pub struct Audit {
     pub refused: usize,
     pub wrong_pin: usize,
     pub locked: usize,
+    /// A login the idle bound ended (`expire` / `idle`).
+    pub idle: usize,
+    /// A session its own bound ended (`expire` / `timeout`).
+    pub timed_out: usize,
 }
 
 impl Audit {
@@ -124,6 +128,8 @@ impl Audit {
             audit.refused += usize::from(decision.starts_with("reject"));
             audit.wrong_pin += usize::from(decision == "pin-wrong");
             audit.locked += usize::from(decision == "pin-locked");
+            audit.idle += usize::from(record["op"] == "expire" && decision == "idle");
+            audit.timed_out += usize::from(record["op"] == "expire" && decision == "timeout");
         }
         Ok(audit)
     }
@@ -137,6 +143,8 @@ impl Audit {
             (self.refused, "refusal"),
             (self.wrong_pin, "wrong PIN"),
             (self.locked, "lockout"),
+            (self.idle, "idle timeout"),
+            (self.timed_out, "session timeout"),
         ] {
             if count > 0 {
                 parts.push(format!(
@@ -637,6 +645,8 @@ mod tests {
             "{\"op\":\"fail\",\"decision\":\"reject:policy\"}\n",
             "{\"op\":\"auth\",\"decision\":\"pin-wrong\"}\n",
             "{\"op\":\"auth\",\"decision\":\"pin-locked\"}\n",
+            "{\"op\":\"expire\",\"decision\":\"idle\"}\n",
+            "{\"op\":\"expire\",\"decision\":\"timeout\"}\n",
         );
         let audit = Audit::count(log).unwrap();
         assert_eq!(audit.sign, 1);
@@ -646,7 +656,8 @@ mod tests {
         assert_eq!(audit.locked, 1);
         assert_eq!(
             audit.describe(),
-            "1 signing operation, 1 approval, 1 refusal, 1 wrong PIN, 1 lockout"
+            "1 signing operation, 1 approval, 1 refusal, 1 wrong PIN, 1 lockout, \
+             1 idle timeout, 1 session timeout"
         );
         assert_eq!(Audit::default().describe(), "no records");
     }

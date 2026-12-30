@@ -122,6 +122,7 @@ run the real tools against a simulator of their own and are rendered into the
 | [Use standard HSM tooling](stories/use-standard-hsm-tooling.md) | 9 | through PKCS#11: `pkcs11-tool` lists, exports the certificate and signs; the signature verifies with OpenSSL; a wrong PIN is refused; OpenSC's fork test passes; OpenSSL's provider loads the key, which it cannot print; it signs, and `openssl ca` issues a certificate that chains to the root |
 | [Verify the audit log](stories/verify-the-audit-log.md) | 10 | the first record of a device's log says how its key was made, read as JSON field by field: the generator, no reset, the continuous test passed, nothing of the key; a simulator started on a generator that fails a check makes no key and writes no record, for both ways to fail, and says why; a log the device wrote verifies to a head tag, and again to the same one; a record changed, removed or reordered, a first record gone and a line that is not a record are each found, by line; the limit, shown with the rest: a log cut short at its end, or with its last record changed, verifies, to another head; the head tag as a contract: `--evidence-dir` keeps it beside the log, and `--expect-head` accepts the whole log and refuses it cut short, cut to nothing and with its last record changed, naming both tags, and refuses a tag that is not one; `audit export` writes the log byte for byte with its head tag, which `--expect-head` then accepts, refuses a log that does not verify without writing anything, and does not replace an earlier one; and what the contract does not close: a cut log whose tag beside it was rewritten verifies against that tag, and only the tag kept from the whole log refuses it |
 | [Talk to the card directly](stories/talk-to-the-card-directly.md) | 7 | the security rules at the wire: commit before approval is `6982`, reject then commit is `6985`, approval then commit returns a 64-byte result that verifies with the key read off the card, INS `0x54` is `6D00`, three wrong PINs lock the card, public keys can be read without a login and a logout closes the card; and the Python demonstration, written from the documentation alone, passes |
+| [A login does not outlive its host](stories/lock-an-idle-login.md) | 3 | a login left idle for 121 s ends on the device's own clock before the host asks for anything (the simulator's console moves the clock, and gives the card a tick as it does): the console says the PIN is not verified and the display shows `failed`, the next request is `6982`, the log holds one `expire` / `idle` record and no signature, and the PIN given again opens a new login; 110 s in, the login holds; a review left waiting for 121 s is ended by the session's bound, not the idle bound's: the commit is `6982`, the log holds one `expire` / `timeout` record, no idle one and no signature |
 
 In all of them, every signing operation is matched by exactly one approval in
 the device's audit log, and every refusal by no signature at all. A step
@@ -161,7 +162,7 @@ simulator matches hardware, or anything about performance.
 | `signer-stories` features | 2 | every feature file parses and has scenarios with steps; every tag that names a tool is one the runner knows, and every scenario whose steps run a tool that may not be installed carries that tag, read with the parser the runner reads them with |
 | `signer-stories` documentation | 1 | every relative link in the front page and under `docs/` leads to a file or directory that exists and, when it names a heading, to that heading |
 
-Total: 231 Rust tests, plus the 39 story scenarios (394 steps). The total is
+Total: 231 Rust tests, plus the 42 story scenarios (425 steps). The total is
 what `scripts/test-count.py` reads from the build (a test that runs in more
 than one build is counted once), and the gate fails if this line says
 otherwise; the rows above are kept by hand, in the grouping of their suites.
@@ -508,6 +509,13 @@ first of the certificate (NEXT needs a finger), no approval, no signature.
   bottom of them have not run on a board since they were written, and no
   check made here is a statistical test of the generator's output: a word
   that differs from the one before it can still be predictable.
+- That the device's own timer counts the idle bound, or the session
+  timeout, on a board. Both are checked on the host through the console's
+  tick, on a clock the test moves. Under Renode the firmware's clock is the
+  emulator's model of the chip's timers, and no Renode lane waits out a
+  bound: two minutes of emulated time a lane. The lanes show only that a
+  session which keeps its APDUs coming is never ended by the idle bound.
+  Nothing has run on the board since the bound was written.
 - Resistance to physical attacks, fault injection, or side channels.
 
 ## Reproducing a specific claim
