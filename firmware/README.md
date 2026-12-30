@@ -141,8 +141,8 @@ finds the package's first.
 
 ```console
 ./scripts/renode-smoke.sh      # the blink image boots, speaks, and keeps time
-./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 51, then ten rounds more
-./scripts/renode-serial.sh     # the board's way, without a board: 43 checks
+./scripts/renode-firmware.sh   # the image without a PIN says so (5 checks); with one, 52, then ten rounds more
+./scripts/renode-serial.sh     # the board's way, without a board: 44 checks
 SIGNER_PIN=<pin> python3 tests/hardware/renode/soak.py <image> 150   # a quarter of an hour of signing
 ```
 
@@ -182,8 +182,9 @@ anything USB.
    roadmap item ([roadmap.md](../docs/roadmap.md), "The PIN: development
    and deployment"). Read the console: a boot line says whether the
    touch controller answered; a fatal line says why the device has no card
-   to offer (no PIN, or the SDRAM behind the display failed its test). The
-   session can also learn this later, from a port opened after the boot.
+   to offer (no PIN, the SDRAM behind the display failed its test, or the
+   random generator refused). The session can also learn this later, from
+   a port opened after the boot.
 2. Run the same session the Renode lane runs, over the ST-LINK serial port,
    with the taps made with a finger:
 
@@ -197,7 +198,7 @@ anything USB.
    be asked to make are reported as skipped. With nobody at the board, say
    so: `--touch none` skips every check that needs a finger by name, ends
    each request with a host's rejection, and ends cleanly after the ones
-   that need none (34 pass under Renode, 20 skipped by name;
+   that need none (35 pass under Renode, 20 skipped by name;
    [verification.md](../docs/verification.md#what-the-board-proves)).
    The Renode lane runs that mode once too, so it is proved before a
    board needs it.

@@ -82,7 +82,7 @@ Renode's release and checked against the digest GitHub publishes for it:
   says it is up on the console, that it says so again later, and that the
   program counter is in the flash.
 - `./scripts/renode-firmware.sh` builds the signer image without the panel
-  and plays a session over its console: 51 checks, below, after checking
+  and plays a session over its console: 52 checks, below, after checking
   the image built without a PIN (5 checks).
 - `tests/hardware/renode/selftest_serial.py <image>` runs the same session
   through the serial-port code, over a pseudo-terminal bridged to Renode,
@@ -282,6 +282,11 @@ On a host with Renode 1.16.1, `./scripts/renode-smoke.sh` passes and
 - the image boots on an emulated Cortex-M4 and reports on its console;
 - it says its boot line again to a console that asks after the boot;
 - it makes a key and publishes a P-256 point that the host accepts as one;
+- the first record of its audit says how: the key came from `stm32f4-rng`,
+  with no reset of that generator and the continuous test passed. Under
+  Renode the generator is a model that sets no error flag, so this is the
+  firmware's register reads and checks at work on the model's words; it is
+  nothing about the chip's generator;
 - it refuses a request before the PIN, takes the PIN, and logs it;
 - it reviews a digest request and says that the display should show it;
 - a finger resting where approve will be before the request arrives, and
@@ -317,9 +322,9 @@ every line it is sent with that reason and no reply to an instruction. That
 part of the firmware is not on the host at all.
 
 The lane fails where it should: against an image with the PIN but without
-the touch seam it passes the 34 checks that need no tap and fails the 14
-that do, and against an image built before a tap was tied to its page it
-fails the two checks above that say so. What the lanes do not model is listed in
+the touch seam (run on 2026-12-30) 38 of its 52 checks pass and the 14
+that need a tap fail, by name, and against an image built before a tap
+was tied to its page it fails the two checks above that say so. What the lanes do not model is listed in
 [emulation.md](emulation.md): the panel, the touch controller, the SDRAM
 controller, USB. They prove the firmware's own logic on an emulated chip,
 not the board.
@@ -331,7 +336,7 @@ only as far as it can be without a board:
 `selftest_serial.py` runs the session over a pseudo-terminal bridged to
 Renode, with the image booted before the port was opened (its boot line
 missed, as it is after a flash), and the taps asked for as a person would
-be asked and then made through the console. It passes 43 checks and reports
+be asked and then made through the console. It passes 44 checks and reports
 the two that need uncontrolled touches as skipped. A PIN the device refuses
 ends the session at once with the reason. It has not been run against a
 board.

@@ -34,7 +34,7 @@ the physical device. **A pass at one tier is not a pass at the next.**
   image without a PIN says at boot that it has none, says why it has no
   card, and answers every line with that reason. And
   `tests/hardware/renode/console.py` plays a session over the console
-  socket (51 checks): boot, the boot line said again on request, the
+  socket (52 checks): boot, the boot line said again on request, the
   published key, the PIN, a digest request, a finger that went down before
   the review appeared or that the host's replacement of the request left
   under it, no signature without approval, touches that are not a tap, a
@@ -42,7 +42,9 @@ the physical device. **A pass at one tier is not a pass at the next.**
   certificate issued for a request, a signed manifest, one `sign` record in
   the audit per signature, deauthentication, and the audit records said
   over the console forming one chain, checked with a second implementation
-  of it. Then the same session
+  of it; and the first of them, the key's record: the generator `stm32f4-rng`,
+  no reset, the continuous test passed, which says what the firmware's
+  checks made of the model's words and nothing of a real generator. Then the same session
   once more with nobody at the board (`--touch none`): the checks that
   need a finger are skipped by name, nothing fails, and it ends cleanly —
   the mode an unattended window runs in, proved here before a board

@@ -41,6 +41,11 @@ from the first. The check is written here from the documentation alone, with
 Python's `hashlib` and `json`, so it is a second implementation of the chain
 and not the device's own. The session also shows what the chain cannot see:
 a record changed on its way is found, and a log cut short at its end is not.
+The first record is the key's: it says which generator the key was made
+from, how many times that generator was reset, and that every word differed
+from the one before it. The firmware reads the generator through those
+checks; under Renode the generator is a model, so the record says what the
+checks did with the model's words, no more.
 
 The console takes one line at a time: each request waits for the device to
 finish its answer (the firmware's README says why).
@@ -919,6 +924,22 @@ class Session:
         lines = device.audit_lines
         broken, head = audit_chain_breaks(lines)
         self.check("the audit records the device said form one chain", broken is None and bool(lines))
+        # The first record is the key's, and says what the generator did
+        # when the key was made. Under Renode the generator is a model that
+        # sets no error flag, so no reset is expected; that the register
+        # reads under the checks work on the chip is not shown here.
+        keygen = [json.loads(line) for line in lines if '"op":"keygen"' in line]
+        self.check(
+            "the first audit record says the key was made from the chip's generator, "
+            "reset 0 times, the test passed",
+            len(keygen) == 1
+            and lines[0].startswith('{"seq":1,"op":"keygen"')
+            and keygen[0].get("key_id") == 1
+            and keygen[0].get("rng_source") == "stm32f4-rng"
+            and keygen[0].get("rng_resets") == 0
+            and keygen[0].get("rng_test") == "passed"
+            and keygen[0].get("prev_tag") == "0" * 64,
+        )
         # The approval, changed on its way: found at the record after it.
         # With no finger there is none, and the second record stands in.
         at = next((i for i, line in enumerate(lines) if '"op":"approve"' in line), 1)
