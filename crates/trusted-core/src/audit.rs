@@ -702,6 +702,139 @@ mod chain_tests {
         }
     }
 
+    /// The tag a line says where the device writes it, its last sixty-six
+    /// bytes: read from there directly, to compare with the reader's answer.
+    fn written_tag(line: &str) -> Option<[u8; 32]> {
+        let bytes = line.as_bytes();
+        // The closing quote of the tag, then the opening one before its
+        // sixty-four digits.
+        let end = bytes.len().checked_sub(2)?;
+        let digits = bytes.get(end.checked_sub(65)?..end)?;
+        let mut tag = [0u8; 32];
+        for (i, byte) in tag.iter_mut().enumerate() {
+            let high = (digits[1 + i * 2] as char).to_digit(16)?;
+            let low = (digits[2 + i * 2] as char).to_digit(16)?;
+            *byte = (high << 4 | low) as u8;
+        }
+        (digits[0] == b'"' && bytes.last() == Some(&b'}')).then_some(tag)
+    }
+
+    /// The reader's answer to `line`: not a record, or a record whose tag
+    /// is the one written where the device writes it, never another.
+    fn read(line: &str) -> Option<[u8; 32]> {
+        let tag = record_tag_of(line);
+        if let Some(tag) = tag {
+            assert_eq!(Some(tag), written_tag(line), "{line}");
+        }
+        tag
+    }
+
+    #[test]
+    fn a_record_is_read_only_within_its_bytes() {
+        let (lines, _) = chain(2);
+        let good = lines[0].as_str();
+        let len = good.len();
+        assert_eq!(read(good), Some(GENESIS_TAG));
+        // Every truncation is not a record.
+        for cut in 0..len {
+            assert_eq!(read(&good[..cut]), None, "cut at {cut}");
+        }
+        // One byte removed: a record still, when it was inside the text of
+        // a field (the text is the device's to write, and the tag read is
+        // the record's own); not a record when it was anywhere else, the
+        // operation's name included.
+        for cut in 0..len {
+            let mut removed = good.to_string();
+            removed.remove(cut);
+            read(&removed);
+        }
+        for (inside, stays) in [
+            ("decision\":\"", true),
+            ("signing\":\"", true),
+            ("provenance\":\"", true),
+            ("op\":\"", false),
+        ] {
+            let mut removed = good.to_string();
+            removed.remove(good.find(inside).unwrap() + inside.len());
+            assert_eq!(read(&removed).is_some(), stays, "{removed}");
+        }
+        // Every byte replaced by any other ASCII byte: the line is either
+        // not a record, or a record whose tag is the one written where the
+        // device writes it. Nothing else can be read as the tag, and no
+        // replacement is read past the end of the line.
+        for at in 0..len {
+            for byte in 0u8..=0x7F {
+                let mut changed = good.as_bytes().to_vec();
+                changed[at] = byte;
+                let changed = String::from_utf8(changed).unwrap();
+                read(&changed);
+            }
+        }
+        // Bytes that are not ASCII inside a string are walked as the bytes
+        // they are: the string ends at its quote, and the tag is the tag.
+        let wide = good.replace("\"approved\"", "\"\u{e9}\u{4e16}\"");
+        assert_eq!(record_tag_of(&wide), Some(GENESIS_TAG));
+        assert_eq!(record_tag_of(&format!("{wide}x")), None);
+    }
+
+    #[test]
+    fn a_record_with_fields_as_long_as_a_line_is_read_by_what_remains() {
+        let (lines, _) = chain(1);
+        let good = lines[0].as_str();
+        let zero = hex32(&GENESIS_TAG);
+        // A number of ten thousand digits: read to its last digit, and
+        // nothing after the record.
+        let long_number = "9".repeat(10_000);
+        let wide_number = good.replace("\"seq\":0,", &format!("\"seq\":{long_number},"));
+        assert_eq!(record_tag_of(&wide_number), Some(GENESIS_TAG));
+        assert_eq!(record_tag_of(&format!("{wide_number}0")), None);
+        // A string of four thousand escapes, then a character of three
+        // bytes: read to its quote. Cut inside an escape, at the backslash,
+        // it is not a record: the escaped quote it would have closed the
+        // string on is not there to skip.
+        let long_text = format!("{}\u{4e16}", r#"a \"quote\" and a \\ "#.repeat(2_000));
+        let wide_text = good.replace("\"approved\"", &format!("\"{long_text}\""));
+        assert_eq!(record_tag_of(&wide_text), Some(GENESIS_TAG));
+        let backslash = wide_text.find('\\').unwrap();
+        assert_eq!(record_tag_of(&wide_text[..backslash + 1]), None);
+        assert_eq!(record_tag_of(&wide_text[..backslash + 2]), None);
+        assert_eq!(record_tag_of(&wide_text[..wide_text.len() - 1]), None);
+        // Every truncation of it, at each character's boundary.
+        for (cut, _) in wide_text.char_indices() {
+            assert_eq!(record_tag_of(&wide_text[..cut]), None, "cut at {cut}");
+        }
+        // A tag of sixty-three or sixty-five digits, one with a digit that
+        // is not hexadecimal, an empty one, and null: not a record.
+        let field = format!("\"prev_tag\":\"{zero}\"");
+        for tag in [
+            format!("\"{}\"", &zero[..63]),
+            format!("\"{}0\"", zero),
+            format!("\"{}z\"", &zero[..63]),
+            "\"\"".to_string(),
+            "null".to_string(),
+        ] {
+            let bad = good.replace(&field, &format!("\"prev_tag\":{tag}"));
+            assert_eq!(record_tag_of(&bad), None, "{tag}");
+        }
+        // Every operation name is a record. Nothing else is an operation:
+        // not a longer word that begins as one, nor a shorter.
+        for op in OP_KINDS {
+            let name = format!("\"op\":\"{}\"", op.name());
+            assert_eq!(
+                record_tag_of(&good.replace("\"op\":\"sign\"", &name)),
+                Some(GENESIS_TAG)
+            );
+            assert_eq!(
+                record_tag_of(&good.replace("\"op\":\"sign\"", &format!("{name}x\""))),
+                None
+            );
+            assert_eq!(
+                record_tag_of(&good.replace("\"op\":\"sign\"", "\"op\":\"sig\"")),
+                None
+            );
+        }
+    }
+
     #[test]
     fn every_field_is_read_in_the_order_it_is_written() {
         // The reader's list of fields is the writer's: a record of every
