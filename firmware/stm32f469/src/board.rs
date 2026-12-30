@@ -5,7 +5,12 @@
 //!   can report, a panic included. It is where a host's lines come from and
 //!   where what the device says goes ([`signer_firmware::protocol`]).
 //! - The hardware RNG: the device's key is made from it at every boot, and
-//!   it feeds the serial numbers.
+//!   it feeds the serial numbers. Its words are read here, from its
+//!   registers, so that an error flag is seen before it is cleared; what is
+//!   done about one, and the checks the manual leaves to software, are
+//!   [`trusted_core::rng`]'s and [`crate::device`]'s, with no hardware in
+//!   them. If the generator refuses, the device says why it has no card to
+//!   offer, as it does for the rest.
 //! - With the `panel` feature, the display (480×800 over DSI, scanned from
 //!   SDRAM) and the FT6X06 touch controller. The display is drawn by
 //!   `trusted-display`, and the touch samples go to its tap recognition. The
@@ -22,7 +27,6 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
-use core::cell::RefCell;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -34,18 +38,13 @@ use embassy_stm32::usart::{self, BufferedUart};
 use embassy_stm32::{bind_interrupts, peripherals};
 use embassy_time::{Duration, Instant, Ticker};
 use embedded_io_async::{Read as _, Write as _};
-use sha2::{Digest, Sha256};
+use signer_firmware::device::device_card;
 use signer_firmware::protocol::{AuditTap, Console, Lines};
 use static_cell::StaticCell;
-use trusted_backend::SoftwareBackend;
-use trusted_ca::{build_name, CaIdentity, OID_O};
-use trusted_card::{standard_terminal, Card};
-use trusted_core::app::SerialSource;
-use trusted_core::backend::SignBackend;
 use trusted_core::clock::TrustedClock;
+use trusted_core::rng::{Checked, Fault, WordSource};
 #[cfg(feature = "panel")]
 use trusted_display::Page;
-use zeroize::Zeroizing;
 
 bind_interrupts!(struct Irqs {
     USART3 => usart::BufferedInterruptHandler<peripherals::USART3>;
@@ -59,9 +58,6 @@ static CONSOLE_UP: AtomicBool = AtomicBool::new(false);
 /// The device's PIN, fixed when the image was built. A device without one
 /// refuses everything.
 const PIN: Option<&str> = option_env!("SIGNER_PIN");
-
-/// What the review and the idle screen call the CA.
-const CA: &str = "Device CA (software key, new at every boot)";
 
 /// How often the touch controller is read, and so how long a sample lasts
 /// for [`Pointer`].
@@ -141,53 +137,62 @@ impl TrustedClock for Uptime {
     }
 }
 
-/// Serial numbers from the chip's random generator.
-struct Serial(RefCell<Rng<'static, peripherals::RNG>>);
-
-impl SerialSource for Serial {
-    fn random_64bit(&mut self) -> Result<u64, trusted_core::rng::Refusal> {
-        let mut bytes = [0u8; 8];
-        self.0.borrow_mut().fill_bytes(&mut bytes);
-        Ok(u64::from_be_bytes(bytes))
-    }
+/// The chip's random generator, read through its registers.
+///
+/// The HAL's blocking read resets the generator when one of its error flags
+/// stands and says nothing ([the research of 2026-12-21, §2.5][research]);
+/// this reports the flag instead, and [`Checked`] decides. The HAL still
+/// brings the generator up (its clock, and the first word it discards): the
+/// `Rng` is held for that, and for nothing else.
+///
+/// [research]: ../../../docs/research/2026-12-21-hsm-practice-and-option-bytes.md#25-the-random-generator
+struct Generator {
+    _rng: Rng<'static, peripherals::RNG>,
 }
 
-/// Make the device's card: a P-256 key from the hardware RNG, protected by
-/// `pin`, and the applications that need no Nostr key.
-fn device(
-    mut rng: Rng<'static, peripherals::RNG>,
-    pin: &str,
-    audit: AuditTap,
-) -> Result<Card, &'static str> {
-    let mut seed = Zeroizing::new([0u8; 32]);
-    rng.fill_bytes(&mut seed[..]);
-    let backend = SoftwareBackend::import_key_with_pin(1, "device-ca", &seed, pin)
-        .map_err(|_| "the device key could not be made")?;
-    let public = backend
-        .public_key(1)
-        .map_err(|_| "the device key has no public half")?;
-    let mut ski = [0u8; 32];
-    ski.copy_from_slice(&Sha256::digest(&public.point));
-    let identity = CaIdentity {
-        name_der: build_name(&[
-            (OID_O, "Trusted Terminal Device CA"),
-            ("2.5.4.3", "Trusted Terminal Device CA"),
-        ]),
-        display: CA.into(),
-        key_id: 1,
-        ski,
-    };
-    let terminal = standard_terminal(
-        Box::new(backend),
-        identity,
-        None,
-        Box::new(Uptime {
-            since: Instant::now(),
-        }),
-        Box::new(Serial(RefCell::new(rng))),
-        Box::new(audit),
-    );
-    Card::new(terminal, CA).map_err(|_| "the device's keys could not be listed")
+/// How many times the status is read for a word before the generator is
+/// taken to be at fault. A word takes the generator a few microseconds;
+/// this is tens of milliseconds, and a generator that gives none in that
+/// time is refused, not waited on for good.
+const WORD_WAITS: u32 = 2_000_000;
+
+impl WordSource for Generator {
+    fn next_word(&mut self) -> Result<u32, Fault> {
+        let regs = stm32_metapac::RNG;
+        for _ in 0..WORD_WAITS {
+            let status = regs.sr().read();
+            // An error flag stands: the word in the register is not used,
+            // whichever else the status says.
+            if status.seis() {
+                return Err(Fault::Seed);
+            }
+            if status.ceis() {
+                return Err(Fault::Clock);
+            }
+            if status.drdy() {
+                return Ok(regs.dr().read());
+            }
+        }
+        // No word and no flag: the generator's clock is the thing that
+        // makes words, so it is a clock fault.
+        Err(Fault::Clock)
+    }
+
+    fn recover(&mut self) {
+        // What the HAL's own reset does, short of its discarded word, which
+        // [`Checked`] reads instead, so that a fault in it is counted too.
+        let regs = stm32_metapac::RNG;
+        regs.cr().write(|reg| reg.set_rngen(false));
+        regs.sr().modify(|reg| {
+            reg.set_seis(false);
+            reg.set_ceis(false);
+        });
+        regs.cr().modify(|reg| reg.set_rngen(true));
+    }
+
+    fn source(&self) -> &'static str {
+        "stm32f4-rng"
+    }
 }
 
 /// Write text to the console in pieces that fit its buffer, each one waited
@@ -340,7 +345,18 @@ async fn main(_spawner: Spawner) {
         Some(_) => Err("SIGNER_PIN must be 4 to 8 bytes, none of them 00 or FF"),
         None => Err("built without SIGNER_PIN, so the device has no PIN"),
     };
-    let made = pin.and_then(|pin| device(Rng::new(p.RNG, Irqs), pin, audit.clone()));
+    let made = pin.map_err(String::from).and_then(|pin| {
+        device_card(
+            Checked::new(Box::new(Generator {
+                _rng: Rng::new(p.RNG, Irqs),
+            })),
+            pin,
+            Box::new(Uptime {
+                since: Instant::now(),
+            }),
+            audit.clone(),
+        )
+    });
     let mut boot = format!(
         "{{\"event\":\"boot\",\"board\":\"STM32F469I-DISCO\",\"version\":\"{}\",\"profile\":\"{}\",\"heap\":{},\"panel\":{},\"pin\":{}",
         env!("CARGO_PKG_VERSION"),
@@ -357,7 +373,7 @@ async fn main(_spawner: Spawner) {
 
     let mut console = match made {
         Ok(card) => Console::new(card, audit, &boot),
-        Err(why) => refuse(&mut tx, &mut rx, &mut led, why).await,
+        Err(why) => refuse(&mut tx, &mut rx, &mut led, &why).await,
     };
 
     let mut lines = Lines::new();
