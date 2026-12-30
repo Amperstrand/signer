@@ -898,6 +898,12 @@ mod tests {
                 code: "malformed-content".into(),
                 detail: "unsupported extension".into(),
             },
+            // A failure that is the device's own, not an error's: the idle
+            // bound ended the login.
+            Screen::Failed {
+                code: "idle-timeout".into(),
+                detail: "no APDU for over 120 s; verify the PIN again".into(),
+            },
         ];
         for screen in &screens {
             for page in layout(screen) {

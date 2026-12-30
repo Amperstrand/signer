@@ -554,3 +554,168 @@ fn a_session_left_open_past_its_bound_ends_before_the_card_answers() {
     assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
     assert_eq!(h.result_len().unwrap_err(), 0x6985);
 }
+
+#[test]
+fn a_login_left_idle_past_the_bound_ends_and_the_pin_is_needed_again() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+    let mut h = Harness::new();
+
+    // To the last moment of the bound the login holds.
+    h.open();
+    h.time_passes(IDLE_TIMEOUT_MS);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    h.card.reset();
+
+    // Beyond it, with nothing heard from the host and nothing ticked: the
+    // next request finds the login over, and is refused as before any PIN.
+    h.open();
+    h.time_passes(IDLE_TIMEOUT_MS + 1);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap_err(), 0x6982);
+    assert!(!h.card.pin_verified);
+    assert!(matches!(
+        &h.card.ui,
+        Screen::Failed { code, detail, .. } if code == "idle-timeout" && !detail.is_empty()
+    ));
+    // The applet stays selected: the PIN alone opens a new login.
+    assert!(h.card.card_selected);
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+
+    // One typed record says why, with nothing of a session in it, and
+    // nothing was signed.
+    let lines = h.log.lines();
+    let idle: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains(r#""decision":"idle""#))
+        .collect();
+    assert_eq!(idle.len(), 1, "{lines:?}");
+    assert!(idle[0].contains(r#""op":"expire""#), "{}", idle[0]);
+    assert!(idle[0].contains(r#""session":null,"op_id":null,"content_fp":null"#));
+    assert!(
+        lines.iter().all(|line| !line.contains(r#""op":"sign""#)),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn anything_the_host_sends_keeps_a_login_open_to_the_bound() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+    let half = IDLE_TIMEOUT_MS / 2;
+
+    // A status request halfway through the bound counts again from there.
+    let mut h = Harness::new();
+    h.open();
+    h.time_passes(half);
+    assert_eq!(
+        h.send(&[0x80, 0x5A, 0x00, 0x00]).unwrap(),
+        vec![0x00, 0x90, 0x00]
+    );
+    h.time_passes(half);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    // So does a public key, which needs no PIN and changes nothing else.
+    h.card.reset();
+    h.open();
+    h.time_passes(half);
+    assert_eq!(h.send(&[0x80, 0x5B, 0x01, 0x00]).unwrap().len(), 65 + 3);
+    h.time_passes(half);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    // And so do bytes that are not an APDU at all: the host is there.
+    h.card.reset();
+    h.open();
+    h.time_passes(half);
+    assert_eq!(h.send(&[0x01]).unwrap_err(), 0x6E00);
+    assert_eq!(h.send(&[0x80, 0x5D, 0x00, 0x00]).unwrap_err(), 0x6D00);
+    h.time_passes(half);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    // But a tick of the device alone is not the host: past the bound from
+    // the last byte the host sent, and with no session open, the login is
+    // over.
+    h.card.reset();
+    h.open();
+    h.time_passes(IDLE_TIMEOUT_MS);
+    assert!(!h.card.check_idle());
+    h.time_passes(1);
+    assert!(h.card.check_idle());
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap_err(), 0x6982);
+}
+
+#[test]
+fn a_tick_of_the_device_ends_an_idle_login_before_the_host_asks() {
+    use trusted_core::authz::IDLE_TIMEOUT_MS;
+    let mut h = Harness::new();
+    h.open();
+    h.time_passes(IDLE_TIMEOUT_MS);
+    assert!(!h.card.check_idle(), "to the last moment of the bound");
+    h.time_passes(1);
+    assert!(h.card.check_idle());
+    assert!(!h.card.pin_verified);
+    assert!(matches!(
+        &h.card.ui,
+        Screen::Failed { code, .. } if code == "idle-timeout"
+    ));
+    // Once: the display and the log say it once, whatever ticks follow.
+    assert!(!h.card.check_idle());
+    let lines = h.log.lines();
+    assert_eq!(
+        lines.len(),
+        2,
+        "the PIN's record and the bound's: {lines:?}"
+    );
+    assert!(lines[1].contains(r#""op":"expire""#));
+    assert!(lines[1].contains(r#""decision":"idle""#));
+    // The host's next request is refused, until the PIN is given again.
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap_err(), 0x6982);
+    assert_eq!(h.verify().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+}
+
+#[test]
+fn a_review_waiting_is_its_session_s_to_end_not_the_idle_bound_s() {
+    use trusted_core::authz::{IDLE_TIMEOUT_MS, SESSION_TIMEOUT_MS};
+    let half = IDLE_TIMEOUT_MS / 2;
+    let mut h = Harness::new();
+    h.open();
+    // The login is half way through its bound when the host asks.
+    h.time_passes(half);
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    assert_eq!(h.chunk(&[9u8; 32]).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.review().unwrap()[0], 1);
+    let before = h.log.lines().len();
+
+    // The login is as old as its bound, but the session on it is not: the
+    // idle check leaves the review alone, and it is approved and signed
+    // under the session's own bound.
+    h.time_passes(half);
+    assert!(!h.card.check_idle());
+    assert!(h.card.ui.is_review());
+    assert_eq!(h.log.lines().len(), before, "nothing was written");
+    h.approve();
+    assert_eq!(h.commit().unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.fetch_result().unwrap().len(), 64);
+
+    // Past the session's bound, with the review still waiting: the idle
+    // check still does nothing; the session's bound ends it, without a
+    // signature and with nothing left to approve or fetch.
+    h.card.reset();
+    h.open();
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    assert_eq!(h.chunk(&[9u8; 32]).unwrap(), vec![0x90, 0x00]);
+    assert_eq!(h.review().unwrap()[0], 1);
+    h.time_passes(SESSION_TIMEOUT_MS + 1);
+    assert!(!h.card.check_idle());
+    assert!(h.card.ui.is_review(), "the idle check touched the review");
+    assert!(h.card.check_timeout());
+    assert!(h.card.approve().is_err());
+    assert_eq!(h.commit().unwrap_err(), 0x6982);
+    assert_eq!(h.result_len().unwrap_err(), 0x6985);
+    assert!(!h.card.check_idle(), "the login went with the session");
+    let lines = h.log.lines();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.contains(r#""op":"sign""#))
+            .count(),
+        1,
+        "only the first review was signed: {lines:?}"
+    );
+}
