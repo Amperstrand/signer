@@ -127,6 +127,123 @@ fn no_instruction_from_a_host_approves_or_mangles_input() {
     assert_eq!(h.send(&[0x80, 0x50]).unwrap_err(), 0x6E00);
 }
 
+/// An APDU that is taken whole, whatever its Lc says: `TT_STATUS` answers
+/// the idle state whatever data it carries, and needs nothing selected.
+fn status_request(lc: u8, len: usize) -> Vec<u8> {
+    let mut request = vec![0x80, 0x5A, 0x00, 0x00];
+    if len >= 5 {
+        request.push(lc);
+    }
+    request.resize(len, 0x00);
+    request
+}
+
+#[test]
+fn an_apdu_is_read_only_within_the_bytes_its_lc_names() {
+    let mut h = Harness::new();
+    // Less than a header.
+    for len in 0..4 {
+        assert_eq!(h.send(&vec![0x80; len]).unwrap_err(), 0x6E00, "{len} bytes");
+    }
+    // A header alone, with every Lc and every length round it: taken only
+    // when the bytes after the header are exactly the data Lc names, with
+    // or without one byte of Le after it; any other length is 6700.
+    let idle = vec![0x00, 0x90, 0x00];
+    for lc in 0u8..=255 {
+        let data = 5 + lc as usize;
+        for len in 4..=data + 3 {
+            let answer = h.send(&status_request(lc, len));
+            if len == 4 || len == data || len == data + 1 {
+                assert_eq!(answer, Ok(idle.clone()), "Lc {lc}, {len} bytes");
+            } else {
+                assert_eq!(answer, Err(0x6700), "Lc {lc}, {len} bytes");
+            }
+        }
+    }
+    // Still answering.
+    assert_eq!(h.send(&[0x80, 0x5A, 0x00, 0x00]).unwrap(), idle);
+}
+
+#[test]
+fn every_offset_and_length_of_a_result_is_answered_within_it() {
+    let mut h = Harness::new();
+    let (raw, _) = digest_flow(&mut h);
+    let len = raw.len();
+    for off in (0..=len + 2).chain([0xFFFF, 0xFF00]) {
+        let (p1, p2) = ((off >> 8) as u8, (off & 0xFF) as u8);
+        // No Le: the whole of what is left. Lc of no data, alone and with
+        // each length of answer.
+        let mut requests = vec![vec![0x80, 0x59, p1, p2], vec![0x80, 0x59, p1, p2, 0x00]];
+        for le in [0x00u8, 0x01, 0x20, 0xFF] {
+            requests.push(vec![0x80, 0x59, p1, p2, 0x00, le]);
+        }
+        for request in requests {
+            let take = match request.last() {
+                Some(&le) if request.len() == 6 && le != 0 => le as usize,
+                _ => 256,
+            };
+            let answer = h.send(&request);
+            if off >= len {
+                assert_eq!(answer.unwrap_err(), 0x6A86, "{request:02x?}");
+            } else {
+                let end = (off + take).min(len);
+                let mut expected = raw[off..end].to_vec();
+                expected.extend_from_slice(&[0x90, 0x00]);
+                assert_eq!(answer.unwrap(), expected, "{request:02x?}");
+            }
+        }
+    }
+    // The result is still whole after all that reading.
+    assert_eq!(h.fetch_result().unwrap(), raw);
+}
+
+#[test]
+fn every_page_of_a_review_is_answered_within_its_pages() {
+    let mut h = Harness::new();
+    h.open();
+    let digest = [9u8; 32];
+    h.begin(0x02, 0x02, 32).unwrap();
+    h.chunk(&digest).unwrap();
+    // A digest review is one page. The first read reviews it; any page
+    // number, with any P2, is either that page or 6A86.
+    let mut pages_read = 0;
+    for p2 in [0x00u8, 0x7F, 0xFF] {
+        for page in 0u8..=255 {
+            let answer = h.send(&[0x80, 0x52, page, p2]);
+            if page == 0 {
+                assert_eq!(answer.unwrap()[0], 1, "p2 {p2}");
+                pages_read += 1;
+            } else {
+                assert_eq!(answer.unwrap_err(), 0x6A86, "page {page}, p2 {p2}");
+            }
+        }
+    }
+    assert_eq!(pages_read, 3);
+    // A request declared of every size round the bound, and of no bytes at
+    // all, is begun or refused by name, never by a length read past its end.
+    assert_eq!(h.begin(0x02, 0x02, 32).unwrap()[4..], [0x90, 0x00]);
+    for total in [0usize, 1, trusted_core::authz::MAX_CONTENT] {
+        assert_eq!(
+            h.begin(0x02, 0x02, total).unwrap()[4..],
+            [0x90, 0x00],
+            "total {total}"
+        );
+    }
+    for total in [trusted_core::authz::MAX_CONTENT + 1, u32::MAX as usize] {
+        assert_eq!(
+            h.begin(0x02, 0x02, total).unwrap_err(),
+            0x6A80,
+            "total {total}"
+        );
+    }
+    // A request declared with fewer or more than four bytes of length.
+    for n in [0usize, 1, 2, 3, 5, 8, 255] {
+        let mut request = vec![0x80, 0x50, 0x02, 0x02, n as u8];
+        request.resize(5 + n, 0x00);
+        assert_eq!(h.send(&request).unwrap_err(), 0x6A80, "{n} bytes of length");
+    }
+}
+
 #[test]
 fn a_local_rejection_or_cancellation_never_signs() {
     let mut h = Harness::new();
