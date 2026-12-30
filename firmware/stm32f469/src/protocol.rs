@@ -571,6 +571,52 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "test-touch")]
+    fn a_finger_line_is_read_whole_or_refused() {
+        let (mut console, _, _) = console();
+        // Every truncation: a finger at the point the digits so far name,
+        // or an unknown line. Nothing else is said.
+        let line = "T 350 740";
+        for cut in 0..line.len() {
+            let out = console.host(&line[..cut]);
+            assert!(
+                out.is_empty() || out == "E unknown line\n",
+                "cut at {cut}: {out:?}"
+            );
+        }
+        // The coordinates at the edge of a u16 and past it, and lines that
+        // are nearly one: read as a finger or refused, never panicked on.
+        for text in [
+            "T 0 0",
+            "T 65535 65535",
+            "T 65536 0",
+            "T 0 65536",
+            "T -1 0",
+            "T 1 1 1",
+            "T  1 1",
+            "T 1  1",
+            "T 1",
+            "T ",
+            "T x y",
+            "T 1e3 0",
+            "T 0x10 0",
+            "T 1.0 0",
+            "T 4294967296 0",
+            "T 350 740\r",
+        ] {
+            let out = console.host(text);
+            assert!(
+                out.is_empty() || out == "E unknown line\n",
+                "{text:?}: {out:?}"
+            );
+        }
+        console.host("T 350 740");
+        assert_eq!(console.sample(None), Some((350, 740)));
+        assert_eq!(console.host("T"), "");
+        assert_eq!(console.sample(None), None);
+    }
+
+    #[test]
     fn a_serial_line_becomes_a_line() {
         let (mut console, _, _) = console();
         let mut lines = Lines::new();
