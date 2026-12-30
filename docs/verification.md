@@ -499,7 +499,9 @@ first of the certificate (NEXT needs a finger), no approval, no signature.
 
 Each walkthrough page is a transcript of a run, so a claim can be read off
 the step that made it and rerun with `cargo test -p signer-stories -- --name
-<pattern>`.
+<a scenario's name>`. The pattern is cucumber's own and matches scenario
+names only: a *feature's* name as the pattern runs nothing, and says so
+with zero scenarios.
 
 - **OpenSSL verification**: [Issue a certificate](stories/issue-a-certificate.md)
   runs `openssl verify -CAfile`; the demo also writes
