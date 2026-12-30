@@ -27,6 +27,7 @@ CLI copies into `DIR` what the run left behind:
 | File | Content |
 |---|---|
 | `audit.jsonl` | the device audit log: one record per PIN check, session, approval, refusal and signature; empty if the run stopped before reaching the device |
+| `audit.head` | the head tag of `audit.jsonl` as kept, and a line break; zero for an empty log. It is what `audit verify --expect-head` holds the log to ([Holding a log to its head tag](#holding-a-log-to-its-head-tag)) |
 | `ca_root.pem`, `ca_root.der` | the simulator CA's root certificate |
 | `ca_pubkey.hex` | the CA public key, uncompressed point |
 
@@ -133,6 +134,7 @@ Walkthrough: [Issue a certificate](stories/issue-a-certificate.md).
 ```bash
 target/debug/signer-cli audit verify evidence/audit.jsonl
 target/debug/signer-cli audit verify --json evidence/audit.jsonl
+target/debug/signer-cli audit verify --expect-head "$(cat evidence/audit.head)" evidence/audit.jsonl
 ```
 
 Each record of the device's audit log carries the tag of the record before
@@ -154,10 +156,87 @@ and a line that is not a record as the device writes one: its twelve fields
 in their order, each a number, a string or `null`, and last the tag. A line
 that only ends as a record is not one. It does not find a
 log cut short at its end, nor one rewritten from its first line: both
-verify, to another head tag. Keep the head tag when a log is taken, and hold
-the next one to it; that is the only thing that tells.
+verify, to another head tag. For those there is the head tag, as
+[`--expect-head`](#holding-a-log-to-its-head-tag) names it.
 
-The JSON output holds `verified`, `records` and `head_tag`. Walkthrough:
+The JSON output holds `verified`, `records` and `head_tag`, and
+`expected_head` with `--expect-head`. Walkthrough:
+[Verify the audit log](stories/verify-the-audit-log.md).
+
+## Holding a log to its head tag
+
+```bash
+target/debug/signer-cli audit verify --expect-head <64 hex digits> evidence/audit.jsonl
+```
+
+The head tag is a contract, not a convention. An auditor keeps it when a
+log is taken ([Taking a log](#taking-a-log)); this command holds a log to
+it. The chain is checked first, and named if it breaks. Then a log whose
+chain verifies, but to another head tag than the one expected, is refused
+with exit 1, and both tags are shown:
+
+```console
+$ head=$(target/debug/signer-cli audit verify evidence/audit.jsonl | sed -n 's/^head tag: //p')
+$ sed -i '$d' evidence/audit.jsonl
+$ target/debug/signer-cli audit verify evidence/audit.jsonl
+audit chain OK (5 records)
+head tag: <64 hex digits>
+$ target/debug/signer-cli audit verify --expect-head "$head" evidence/audit.jsonl
+signer-cli: evidence/audit.jsonl: 5 records verify among themselves, but to another head tag than the one expected: the log is cut short at its end, its last record was changed, or it was rewritten from its first line
+  head tag: <64 hex digits>
+  expected: <64 hex digits>
+```
+
+The first line is the auditor keeping the tag, from the command's own output
+while the log was whole. That is the gap the chain alone leaves: a log cut
+short at its end, cut to nothing, or with its last record changed verifies
+on its own. A log that is the one expected says so (`head tag is the one
+expected`). The tag is read as thirty-two bytes, so its case does not
+matter; anything that is not sixty-four hexadecimal digits is refused
+before the log is checked.
+
+What this does not prove: the tag is only as good as where it was kept. It
+must come from somewhere a rewrite of the log cannot reach, such as an
+auditor's own record or the output of the command that took the log. The
+`audit.head` written beside an export is convenience, not that record:
+whatever can cut `audit.jsonl` can rewrite `audit.head`. A log rewritten
+whole, from its first line, verifies against itself and against any tag
+taken from it. The head still has no home on the device
+([threat-model.md](threat-model.md#4-explicit-gaps)).
+
+## Taking a log
+
+```bash
+target/debug/signer-cli audit export --out taken-2026-12-30 evidence/audit.jsonl
+target/debug/signer-cli audit export --json --out taken-2026-12-30 evidence/audit.jsonl
+```
+
+`audit export` gives an auditor the records and the head tag from one
+command, for a log already on disk: one a simulator started by hand keeps
+([One identity across commands](#one-identity-across-commands)), or the
+`audit.jsonl` of an evidence directory. It starts no simulator. It checks
+the chain first: a log that does not verify is not exported, nothing is
+written, and the message is the one `audit verify` gives. A log that
+verifies is written into `DIR`:
+
+| File | Content |
+|---|---|
+| `audit.jsonl` | the log, byte for byte as it was read: never written again from its lines |
+| `audit.head` | the head tag of exactly those lines, and a line break |
+
+The head tag is printed too. An export does not replace an earlier one: if
+either file is in `DIR` already, the command exits 1 and says so. The tag
+is a file beside the log and not a last line of it, since whatever could cut
+the log could rewrite a line in it; and beside is still not out of band
+([above](#holding-a-log-to-its-head-tag)). Keep the tag the command prints,
+and hold the log to it later:
+
+```bash
+target/debug/signer-cli audit verify --expect-head <the tag kept> taken-2026-12-30/audit.jsonl
+```
+
+The JSON output holds `verified`, `records`, `head_tag`, and the paths
+`log` and `head`. Walkthrough:
 [Verify the audit log](stories/verify-the-audit-log.md).
 
 ## Keys and status
