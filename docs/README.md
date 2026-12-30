@@ -65,6 +65,9 @@ pick by what you need.
 - **[Key storage](key-storage.md)**: the options for keys in hardware on the
   STM32F469, and the decision memo for milestone 2: what each option would
   protect and cost, with a recommended default that is the owner's to take.
+- **[The audit head's home](audit-storage.md)**: a design note for where the
+  device would keep the head tag of its audit chain, in a reserved flash
+  sector, on the keystore record format.
 - **[The firmware](../firmware/README.md)**: what runs on the STM32F469,
   its console, the two images, the Renode lanes, and the bring-up order for
   a board.
