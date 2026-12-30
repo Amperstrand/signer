@@ -58,6 +58,13 @@ struct Tlv<'a> {
     content: &'a [u8],
 }
 
+/// One TLV from the start of `input`: it, and what comes after it.
+///
+/// A cursor walks the input, and every read is compared with what remains
+/// before it is taken. Nothing is added to a length: four bytes of length
+/// do not fit beside a cursor in the 32-bit `usize` of the firmware, and a
+/// sum that wraps says a content fits where it does not. Whatever is wrong
+/// with `input` is an error; nothing here panics.
 fn read_tlv<'a>(input: &'a [u8]) -> Result<(Tlv<'a>, &'a [u8]), TerminalError> {
     if input.is_empty() {
         return Err(TerminalError::MalformedContent("der: empty"));
@@ -68,46 +75,47 @@ fn read_tlv<'a>(input: &'a [u8]) -> Result<(Tlv<'a>, &'a [u8]), TerminalError> {
             "der: multi-byte tags unsupported",
         ));
     }
-    let mut pos = 1;
-    if input.len() <= pos {
-        return Err(TerminalError::MalformedContent("der: truncated length"));
-    }
-    let b0 = input[pos];
-    pos += 1;
-    let len: usize = if b0 < 0x80 {
-        b0 as usize
-    } else if b0 == 0x80 {
+    let mut at = 1;
+    let first = *input
+        .get(at)
+        .ok_or(TerminalError::MalformedContent("der: truncated length"))?;
+    at += 1;
+    let len = if first < 0x80 {
+        first as usize
+    } else if first == 0x80 {
         return Err(TerminalError::MalformedContent(
             "der: indefinite length forbidden",
         ));
     } else {
-        let n = (b0 & 0x7F) as usize;
+        let n = (first & 0x7F) as usize;
         if n > 4 {
             return Err(TerminalError::MalformedContent("der: length too large"));
         }
-        if input.len() < pos + n {
+        let length = &input[at..];
+        if length.len() < n {
             return Err(TerminalError::MalformedContent("der: truncated length"));
         }
-        if input[pos] == 0 {
+        if length[0] == 0 {
             return Err(TerminalError::MalformedContent("der: non-minimal length"));
         }
-        let mut val: usize = 0;
-        for i in 0..n {
-            val = (val << 8) | input[pos + i] as usize;
+        let mut len = 0usize;
+        for &byte in &length[..n] {
+            len = (len << 8) | byte as usize;
         }
-        pos += n;
-        val
+        at += n;
+        len
     };
-    if input.len() < pos + len {
+    let rest = &input[at..];
+    if rest.len() < len {
         return Err(TerminalError::MalformedContent(
             "der: content out of bounds",
         ));
     }
     let tlv = Tlv {
         tag,
-        content: &input[pos..pos + len],
+        content: &rest[..len],
     };
-    Ok((tlv, &input[pos + len..]))
+    Ok((tlv, &rest[len..]))
 }
 
 fn tlv_of<'a>(input: &'a [u8], expect: u8, why: &'static str) -> Result<Tlv<'a>, TerminalError> {
@@ -1305,5 +1313,323 @@ mod tests {
         // Non-minimal base-128 and truncated subidentifiers are rejected.
         assert!(oid_to_string(&[0x80]).is_none());
         assert!(oid_to_string(&[0x2A, 0x80]).is_none());
+    }
+
+    // ------------------------------------------- the walker on bytes that are not a CSR
+
+    /// Why `read_tlv` refuses `input`, or `None` if it takes it.
+    fn refusal(input: &[u8]) -> Option<&'static str> {
+        match read_tlv(input) {
+            Ok(_) => None,
+            Err(TerminalError::MalformedContent(why)) => Some(why),
+            Err(other) => panic!("refused as {other}, not as malformed content"),
+        }
+    }
+
+    #[test]
+    fn a_tlv_is_read_only_within_its_bytes() {
+        let cases: [(&[u8], Option<&str>); 20] = [
+            (&[], Some("der: empty")),
+            (&[0x30], Some("der: truncated length")),
+            (&[0x30, 0x80], Some("der: indefinite length forbidden")),
+            (&[0x30, 0x81], Some("der: truncated length")),
+            (&[0x30, 0x82, 0x01], Some("der: truncated length")),
+            (
+                &[0x30, 0x84, 0x01, 0x02, 0x03],
+                Some("der: truncated length"),
+            ),
+            (&[0x30, 0x81, 0x00], Some("der: non-minimal length")),
+            (&[0x30, 0x82, 0x00, 0x05], Some("der: non-minimal length")),
+            (
+                &[0x30, 0x84, 0x00, 0x00, 0x00, 0x05],
+                Some("der: non-minimal length"),
+            ),
+            (
+                &[0x30, 0x85, 0x00, 0x00, 0x00, 0x00, 0x01],
+                Some("der: length too large"),
+            ),
+            (&[0x30, 0xFF, 0x01], Some("der: length too large")),
+            (&[0x30, 0x01], Some("der: content out of bounds")),
+            (
+                &[0x30, 0x81, 0x05, 0x01],
+                Some("der: content out of bounds"),
+            ),
+            (&[0x04, 0x7F, 0x41], Some("der: content out of bounds")),
+            (&[0x1F, 0x00], Some("der: multi-byte tags unsupported")),
+            (
+                &[0x3F, 0x01, 0x00],
+                Some("der: multi-byte tags unsupported"),
+            ),
+            (&[0xFF, 0x00], Some("der: multi-byte tags unsupported")),
+            (&[0x30, 0x00], None),
+            (&[0x05, 0x00], None),
+            (&[0x04, 0x01, 0x41], None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(refusal(input), expected, "{input:02x?}");
+        }
+        // What follows an element is where the next one starts.
+        let (first, rest) = read_tlv(&[0x02, 0x01, 0x00, 0x02, 0x01, 0x01]).unwrap();
+        assert_eq!(first.content, [0x00]);
+        assert_eq!(rest, [0x02, 0x01, 0x01]);
+    }
+
+    #[test]
+    fn the_largest_length_of_every_form_is_compared_with_what_remains() {
+        // Each long form with the largest value its bytes can hold, on a
+        // buffer too small for it. The last is the largest length the walker
+        // reads. The check is a subtraction, so it is refused on the
+        // firmware's 32-bit `usize` too, where a sum of the cursor and that
+        // length wraps and says the content fits. (Proven here on a 64-bit
+        // host only: the firmware's tests do not run on its target.)
+        let forms: [&[u8]; 4] = [
+            &[0x81, 0xFF],
+            &[0x82, 0xFF, 0xFF],
+            &[0x83, 0xFF, 0xFF, 0xFF],
+            &[0x84, 0xFF, 0xFF, 0xFF, 0xFF],
+        ];
+        for form in forms {
+            let n = form.len();
+            let mut input = vec![0x04];
+            input.extend_from_slice(form);
+            input.extend_from_slice(&[0xA5; 16]);
+            assert_eq!(
+                refusal(&input),
+                Some("der: content out of bounds"),
+                "{form:02x?}"
+            );
+            // Truncated: inside the length, then with the length whole and
+            // the content short.
+            for cut in 1..=n {
+                assert_eq!(
+                    refusal(&input[..cut]),
+                    Some("der: truncated length"),
+                    "{form:02x?} cut at {cut}"
+                );
+            }
+            for cut in n + 1..input.len() {
+                assert_eq!(
+                    refusal(&input[..cut]),
+                    Some("der: content out of bounds"),
+                    "{form:02x?} cut at {cut}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_length_form_round_trips_at_its_boundaries() {
+        for n in [0usize, 1, 127, 128, 255, 256, 65_535, 65_536] {
+            let content = vec![0xA5u8; n];
+            let encoded = tlv(0x04, &content);
+            let (read, rest) = read_tlv(&encoded).unwrap_or_else(|e| panic!("{n}: {e}"));
+            assert!(rest.is_empty(), "{n} bytes");
+            assert_eq!(read.content, content.as_slice(), "{n} bytes");
+            // Every truncation of it is refused.
+            for cut in 0..encoded.len() {
+                assert!(
+                    refusal(&encoded[..cut]).is_some(),
+                    "{n} bytes, cut at {cut}"
+                );
+            }
+        }
+    }
+
+    /// Why the walker refuses `request` as a CSR.
+    fn csr_refusal(request: &[u8]) -> TerminalError {
+        parse_and_verify_csr(request)
+            .err()
+            .expect("taken for a CSR")
+    }
+
+    #[test]
+    fn every_truncation_of_a_csr_is_malformed() {
+        for cut in 0..CSR_GOOD.len() {
+            let err = csr_refusal(&CSR_GOOD[..cut]);
+            assert!(
+                matches!(err, TerminalError::MalformedContent(_)),
+                "cut at {cut}: {err}"
+            );
+        }
+        assert!(parse_and_verify_csr(CSR_GOOD).is_ok(), "whole");
+        assert_eq!(
+            csr_refusal(&[]),
+            TerminalError::MalformedContent("der: empty")
+        );
+    }
+
+    /// `depth` SEQUENCEs, one round the next, round a NULL: the length of
+    /// every level is worked out first, then the bytes are written once.
+    fn nested(depth: usize) -> Vec<u8> {
+        fn header_len(content: usize) -> usize {
+            if content < 128 {
+                2
+            } else if content < 256 {
+                3
+            } else if content < 65_536 {
+                4
+            } else {
+                5
+            }
+        }
+        fn length_of(n: usize) -> Vec<u8> {
+            if n < 128 {
+                vec![n as u8]
+            } else if n < 256 {
+                vec![0x81, n as u8]
+            } else if n < 65_536 {
+                vec![0x82, (n >> 8) as u8, n as u8]
+            } else {
+                vec![0x83, (n >> 16) as u8, (n >> 8) as u8, n as u8]
+            }
+        }
+        let mut sizes = vec![2usize];
+        while sizes.len() < depth {
+            let inner = sizes[sizes.len() - 1];
+            sizes.push(inner + header_len(inner));
+        }
+        let mut out = Vec::with_capacity(sizes[sizes.len() - 1]);
+        for &inner in sizes.iter().rev().skip(1) {
+            out.push(0x30);
+            out.extend_from_slice(&length_of(inner));
+        }
+        out.extend_from_slice(&[0x05, 0x00]);
+        out
+    }
+
+    #[test]
+    fn nesting_is_not_descended() {
+        // The walker reads a level at a time and goes only where the CSR's
+        // shape says: a structure nested a hundred thousand deep is refused
+        // as a CSR of one element, on a stack that does not grow with it.
+        assert_eq!(nested(1), [0x05, 0x00]);
+        assert_eq!(nested(2), [0x30, 0x02, 0x05, 0x00]);
+        assert_eq!(nested(3), [0x30, 0x04, 0x30, 0x02, 0x05, 0x00]);
+        assert_eq!(
+            csr_refusal(&nested(1)),
+            TerminalError::MalformedContent("csr not a SEQUENCE")
+        );
+        for depth in [2usize, 3, 10, 1_000, 100_000] {
+            assert_eq!(
+                csr_refusal(&nested(depth)),
+                TerminalError::MalformedContent("csr must have 3 elements"),
+                "depth {depth}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_der_signature_is_read_only_as_two_bounded_integers() {
+        fn int(bytes: &[u8]) -> Vec<u8> {
+            tlv(0x02, bytes)
+        }
+        fn sig(parts: &[&[u8]]) -> Vec<u8> {
+            der_seq(parts)
+        }
+        // The largest component: 32 bytes with the high bit set, which
+        // DER writes with a leading zero.
+        let mut widest = vec![0x00];
+        widest.extend_from_slice(&[0xFF; 32]);
+        let largest = int(&widest);
+        let one = int(&[0x01]);
+        let mut expected = [0xFFu8; 64];
+        expected[32..].fill(0);
+        expected[63] = 1;
+        assert_eq!(der_sig_to_raw64(&sig(&[&largest, &one])).unwrap(), expected);
+        // The smallest.
+        let good = sig(&[&one, &one]);
+        assert_eq!(good, [0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]);
+        let mut smallest = [0u8; 64];
+        smallest[31] = 1;
+        smallest[63] = 1;
+        assert_eq!(der_sig_to_raw64(&good).unwrap(), smallest);
+        for cut in 0..good.len() {
+            assert!(der_sig_to_raw64(&good[..cut]).is_err(), "cut at {cut}");
+        }
+        assert_eq!(
+            der_sig_to_raw64(&[]).unwrap_err(),
+            TerminalError::MalformedContent("der: empty")
+        );
+        let octet = tlv(0x04, &[0x01]);
+        for parts in [
+            vec![],
+            vec![&one[..]],
+            vec![&one[..], &one[..], &one[..]],
+            vec![&octet[..], &one[..]],
+        ] {
+            assert_eq!(
+                der_sig_to_raw64(&sig(&parts)).unwrap_err(),
+                TerminalError::MalformedContent("signature malformed"),
+                "{parts:02x?}"
+            );
+        }
+        let bad_int = |r: &[u8], why: &'static str| {
+            let r = int(r);
+            assert_eq!(
+                der_sig_to_raw64(&sig(&[&r, &one])).unwrap_err(),
+                TerminalError::MalformedContent(why),
+                "{r:02x?}"
+            );
+        };
+        bad_int(&[], "signature integer length");
+        bad_int(&[0x00; 34], "signature integer length");
+        bad_int(&[0x80], "signature integer negative");
+        bad_int(&[0x00], "signature integer zero");
+        bad_int(&[0x00, 0x01], "signature integer non-minimal");
+        bad_int(&[0x00, 0x00, 0x80], "signature integer non-minimal");
+        bad_int(&[0x00; 32], "signature integer non-minimal");
+        // Thirty-three bytes with no leading zero: wider than the curve.
+        bad_int(&[0x01; 33], "signature integer out of range");
+        // Something after the SEQUENCE.
+        let mut trailing = good.clone();
+        trailing.push(0x00);
+        assert_eq!(
+            der_sig_to_raw64(&trailing).unwrap_err(),
+            TerminalError::MalformedContent("der: trailing bytes")
+        );
+    }
+
+    #[test]
+    fn an_oid_is_read_only_as_whole_minimal_subidentifiers() {
+        // 1.2.840.113549.1.9.14, as its subidentifiers: 2A | 86 48 | 86 F7
+        // 0D | 01 | 09 | 0E. Cut inside one, it is refused; cut after one,
+        // it is the shorter OID, which is a whole OID too.
+        let body = encode_oid(OID_EXT_REQ);
+        assert_eq!(body.len(), 9);
+        for cut in [0, 2, 4, 5] {
+            assert!(oid_to_string(&body[..cut]).is_none(), "cut at {cut}");
+        }
+        for (cut, dotted) in [
+            (1, "1.2"),
+            (3, "1.2.840"),
+            (6, "1.2.840.113549"),
+            (7, "1.2.840.113549.1"),
+            (8, "1.2.840.113549.1.9"),
+            (9, OID_EXT_REQ),
+        ] {
+            assert_eq!(
+                oid_to_string(&body[..cut]).as_deref(),
+                Some(dotted),
+                "cut at {cut}"
+            );
+        }
+        // A subidentifier of more than ten bytes, and one too large for u64.
+        assert!(oid_to_string(&[0xFF; 10]).is_none());
+        let mut huge = vec![0xFF; 9];
+        huge.push(0x7F);
+        assert!(oid_to_string(&huge).is_none());
+        // Not minimal, or not finished.
+        assert!(oid_to_string(&[0x80, 0x01]).is_none());
+        assert!(oid_to_string(&[0x2A, 0x80, 0x01]).is_none());
+        assert!(oid_to_string(&[0x2A, 0x81]).is_none());
+        // Many arcs: read, each one whole.
+        let mut dotted = OID_EXT_REQ.to_string();
+        for _ in 0..300 {
+            dotted.push_str(".1");
+        }
+        assert_eq!(
+            oid_to_string(&encode_oid(&dotted)).as_deref(),
+            Some(dotted.as_str())
+        );
     }
 }
