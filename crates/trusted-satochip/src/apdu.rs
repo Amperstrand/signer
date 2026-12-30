@@ -80,4 +80,66 @@ mod tests {
         bad[2] = 0x02;
         assert!(parse_bypass_response(&bad).is_err());
     }
+
+    #[test]
+    fn a_bypass_response_is_read_only_within_its_bytes() {
+        let short = BackendError::OperationFailed("bypass response too short");
+        let length = BackendError::OperationFailed("bypass pubkey length");
+        let bare = BackendError::OperationFailed("bypass pubkey not uncompressed");
+        let mut resp = std::vec![0x00, 0x41, 0x04];
+        resp.extend_from_slice(&[0x11; 64]);
+        resp.extend_from_slice(&[0x00, 0x02, 0x30, 0x31]);
+        assert_eq!(parse_bypass_response(&resp), Ok([0x11; 32]));
+        // The public key alone, with no signature after it: read. Fewer
+        // bytes than that: refused, at every length, by what remains.
+        assert_eq!(parse_bypass_response(&resp[..67]), Ok([0x11; 32]));
+        for cut in 0..67 {
+            let expected = if cut < 4 {
+                short.clone()
+            } else {
+                length.clone()
+            };
+            assert_eq!(
+                parse_bypass_response(&resp[..cut]),
+                Err(expected),
+                "cut at {cut}"
+            );
+        }
+        // The size the card names: anything but 65 is refused before a
+        // byte of the key is read, to the largest a u16 can hold.
+        for size in [0u16, 1, 2, 32, 33, 64, 66, 0x0100, 0x7FFF, 0x8000, 0xFFFF] {
+            let mut other = resp.clone();
+            other[0..2].copy_from_slice(&size.to_be_bytes());
+            assert_eq!(
+                parse_bypass_response(&other),
+                Err(length.clone()),
+                "size {size}"
+            );
+        }
+        // The point not uncompressed: every first byte but 0x04.
+        for first in 0u8..=255 {
+            let mut other = resp.clone();
+            other[2] = first;
+            let answer = parse_bypass_response(&other);
+            if first == 0x04 {
+                assert_eq!(answer, Ok([0x11; 32]));
+            } else {
+                assert_eq!(answer, Err(bare.clone()), "first byte {first:#04x}");
+            }
+        }
+        // Anything after the key is not looked at: more, or nothing.
+        let mut longer = resp.clone();
+        longer.extend_from_slice(&[0xEE; 1000]);
+        assert_eq!(parse_bypass_response(&longer), Ok([0x11; 32]));
+        // A signature: 64 bytes, and only 64.
+        let signature = [0x33u8; 64];
+        assert_eq!(parse_schnorr_signature(&signature), Ok(signature));
+        for len in [0usize, 1, 63, 65, 1000] {
+            assert_eq!(
+                parse_schnorr_signature(&[0x33u8; 1000][..len]).err(),
+                Some(BackendError::OperationFailed("schnorr signature length")),
+                "{len} bytes"
+            );
+        }
+    }
 }
