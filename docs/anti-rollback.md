@@ -226,7 +226,7 @@ question for the owner, not a recommendation.
 **A fact about the tree that bounds all of this.** The release manifest and
 an opaque digest are signed by the same key, key 1, and the digest
 application signs "the 32 chunk bytes, unchanged"
-([key-roles.md, §3.1](key-roles.md#3-the-request)). A manifest's signature
+([key-roles.md, §3.1](key-roles.md#31-the-request)). A manifest's signature
 is ECDSA over `SHA-256(manifest)`
 ([apdu.md](apdu.md#firmware-manifest-flow)). So a host can hash a manifest
 with a lower counter itself, submit those 32 bytes to the digest
